@@ -279,25 +279,34 @@ async function creditAgentForPayment(event: PaymentSucceededWebhookEvent) {
   );
 
   const result = await depositTreasuryToEncryptedAccount({
-    etaAddress: agent.etaAddress,
+    subject: "agent",
+    subjectId: agent.id,
     amountMicros: usdgMicros,
   });
 
-  if (!result.callbackSignature) {
+  // Success is gated on finalization status, not on the callback signature:
+  // v5 can finalize a deposit without returning a callback signature, so gating
+  // on the signature would falsely flag a landed deposit for reconciliation.
+  if (result.callbackStatus !== "finalized") {
     throw new Error(
-      `umbra deposit callback ${result.callbackStatus ?? "missing"}: ` +
+      `umbra deposit not finalized (status=${result.callbackStatus ?? "missing"}): ` +
         `queue=${result.queueSignature} — in-flight memo retained, ` +
         `manual reconciliation needed`,
     );
   }
 
+  // Prefer the callback signature (proves encrypted-state finalised); fall back
+  // to the queue signature when v5 finalizes without one.
+  const solanaSig = String(result.callbackSignature ?? result.queueSignature);
   await db
     .update(transactions)
     .set({
       status: "confirmed",
-      solanaSig: String(result.callbackSignature),
+      solanaSig,
       queueSignature: String(result.queueSignature),
-      callbackSignature: String(result.callbackSignature),
+      callbackSignature: result.callbackSignature
+        ? String(result.callbackSignature)
+        : null,
       callbackStatus: result.callbackStatus ?? null,
       memo: null,
       confirmedAt: new Date(),
@@ -306,7 +315,7 @@ async function creditAgentForPayment(event: PaymentSucceededWebhookEvent) {
   console.info(
     `[topup ${paymentId}] ✓ tx ${pendingTxId} confirmed — ` +
       `$${(Number(usdgMicros) / 1_000_000).toFixed(2)} USDC landed in encrypted account ` +
-      `${agent.etaAddress} callbackSig=${result.callbackSignature}`,
+      `${agent.etaAddress} callbackSig=${result.callbackSignature ?? "(none)"}`,
   );
 }
 

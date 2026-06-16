@@ -1,10 +1,10 @@
 import { eq } from "drizzle-orm";
+import { getUmbraRelayer } from "@umbra-privacy/sdk";
 import {
-  getClaimableUtxoScannerFunction,
-  getReceiverClaimableUtxoToEncryptedBalanceClaimerFunction,
-  getUmbraRelayer,
-} from "@umbra-privacy/sdk";
-import { getClaimReceiverClaimableUtxoIntoEncryptedBalanceProver } from "@umbra-privacy/web-zk-prover";
+  getBurnableStealthPoolNoteScannerFunction,
+  getReceiverBurnableStealthPoolNoteIntoETABurnerFunction,
+} from "@umbra-privacy/sdk/burn";
+import { getClaimReceiverClaimableUtxoIntoEncryptedBalanceProver } from "@umbra-privacy/sdk/zk-prover";
 import { db, merchants } from "@/lib/db";
 import { apiOk } from "@/lib/api";
 import { env } from "@/lib/env";
@@ -72,11 +72,31 @@ async function claimForMerchant(
   const startedAt = Date.now();
   try {
     const client = await buildSubjectUmbraClient("merchant", merchantId);
-    const scan = getClaimableUtxoScannerFunction({ client });
-    // No persistent cursor: relayer rejects spent-nullifier double-claims, so correctness is fine; one redundant prove per spent UTXO.
-    const scanResult = await scan(0n as never, 0n as never);
+    const scan = getBurnableStealthPoolNoteScannerFunction({ client });
+    // Zero-arg scanner; the SDK manages the cursor internally. We keep no
+    // persistent cursor: the relayer rejects spent-nullifier double-claims, so
+    // correctness holds; cost is at most one redundant prove per spent note.
+    const scanResult = await scan();
+    // Notes addressed to this merchant as receiver, created from a sender's ETA.
+    // Our pay flow only ever creates ETA-sourced receiver notes, so the other
+    // receiver buckets should always be empty. Warn loudly if not — otherwise
+    // those funds would sit unswept with no error.
+    const unexpectedReceiver =
+      scanResult.ataToStealthPoolReceiverBurnable.length +
+      scanResult.networkBalanceToStealthPoolReceiverBurnableWithEncryptedAddress
+        .length;
+    if (unexpectedReceiver > 0) {
+      console.warn(
+        `[claim-daemon] merchant=${merchantId}: ${unexpectedReceiver} receiver note(s) ` +
+          `in non-ETA buckets (ata/networkBalance) are NOT being swept — investigate`,
+      );
+    }
+    const notes = scanResult.etaToStealthPoolReceiverBurnable.map((n) => ({
+      ...n,
+      kind: "receiver-burnable" as const,
+    }));
 
-    if (scanResult.received.length === 0) {
+    if (notes.length === 0) {
       return {
         merchantId,
         scanned: 0,
@@ -92,19 +112,19 @@ async function claimForMerchant(
       );
     }
     const relayer = getUmbraRelayer({ apiEndpoint: env.UMBRA_RELAYER_URL! });
-    const claim = getReceiverClaimableUtxoToEncryptedBalanceClaimerFunction(
+    const burn = getReceiverBurnableStealthPoolNoteIntoETABurnerFunction(
       { client },
       {
         fetchBatchMerkleProof: client.fetchBatchMerkleProof,
         zkProver: getClaimReceiverClaimableUtxoIntoEncryptedBalanceProver(),
         relayer: {
-          submitClaim: relayer.submitClaim,
-          pollClaimStatus: relayer.pollClaimStatus,
+          submitBurn: relayer.submitClaim,
+          pollBurnStatus: relayer.pollClaimStatus,
           getRelayerAddress: relayer.getRelayerAddress,
         },
       },
     );
-    const result = await claim(scanResult.received);
+    const result = await burn(notes);
 
     let claimedBatches = 0;
     let failedBatches = 0;
@@ -114,7 +134,7 @@ async function claimForMerchant(
     }
     return {
       merchantId,
-      scanned: scanResult.received.length,
+      scanned: notes.length,
       claimedBatches,
       failedBatches,
       elapsedMs: Date.now() - startedAt,

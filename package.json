@@ -28,12 +28,5 @@
   "packageManager": "pnpm@10.28.2",
   "engines": {
     "node": ">=22"
-  },
-  "pnpm": {
-    "peerDependencyRules": {
-      "allowedVersions": {
-        "@umbra-privacy/web-zk-prover>@umbra-privacy/sdk": "4.0.0"
-      }
-    }
   }
 }

@@ -133,7 +133,7 @@ v2 splits this: clients hold their own Umbra keys client-side, and Obscura becom
 
 This is the section the privacy-track judges should read carefully. Every Umbra SDK function we call, where it's called from, and why.
 
-The bulk of the Umbra integration lives in **`apps/web/lib/umbra.ts`** (~390 lines). Two carve-outs intentionally import the SDK directly: `apps/web/app/api/cron/claim-daemon/route.ts` (scanner + claimer + relayer + claim prover, kept self-contained so the cron has no extra module graph) and `apps/web/app/api/webhooks/dodo/route.ts` (`assertU64` for the deposit amount brand). Anywhere else, fold imports back through `lib/umbra.ts`.
+The bulk of the Umbra integration lives in **`apps/web/lib/umbra.ts`** (~390 lines). Two carve-outs intentionally import the SDK directly: `apps/web/app/api/cron/claim-daemon/route.ts` (scanner + burner + relayer + claim prover, kept self-contained so the cron has no extra module graph) and `apps/web/app/api/webhooks/dodo/route.ts` (`assertU64` for the deposit amount brand). Anywhere else, fold imports back through `lib/umbra.ts`.
 
 ### 1. Identity and key derivation
 
@@ -187,10 +187,10 @@ We discovered the dual-mode requirement empirically — the SDK throws Umbra err
 ```ts
 import {
   getUserRegistrationFunction,
-} from "@umbra-privacy/sdk";
+} from "@umbra-privacy/sdk/registration";
 import {
   getUserRegistrationProver,
-} from "@umbra-privacy/web-zk-prover";
+} from "@umbra-privacy/sdk/zk-prover";
 
 export async function registerSubjectOnUmbra(
   subject: UmbraSubject,
@@ -206,7 +206,7 @@ export async function registerSubjectOnUmbra(
 }
 ```
 
-The anonymous step requires a Groth16 ZK proof — supplied by `getUserRegistrationProver()` from `@umbra-privacy/web-zk-prover`. Cold-cache prove time on a laptop: ~30s. Warm: ~5s. Idempotent on re-call: the SDK reads the on-chain status bits per step and skips work that's already done.
+The anonymous step requires a Groth16 ZK proof — supplied by `getUserRegistrationProver()` from `@umbra-privacy/sdk/zk-prover`. Cold-cache prove time on a laptop: ~30s. Warm: ~5s. Idempotent on re-call: the SDK reads the on-chain status bits per step and skips work that's already done.
 
 **Where this is called from:**
 
@@ -219,23 +219,30 @@ Before registering, we lazy-fund the subject's derived address with ~0.05 SOL fr
 
 When a user tops up their agent via Dodo (fiat → INR → USDC equivalent), the Dodo webhook handler receives `payment.succeeded`, parses the metadata, and calls our deposit helper to credit the agent's encrypted balance.
 
-**File: `apps/web/lib/umbra.ts:303-329`**
+**Why this changed under v5:** the treasury is no longer used as the Umbra depositor. The treasury's encrypted account was registered under SDK v4, and v5's `assertUserAccountKeyConsistency` rejects v4-registered subjects with a `KeyConsistencyError`. So the deposit is now split into two ordinary moves:
+
+1. A **plain SPL token transfer** of the stablecoin from the treasury's ATA to the **subject's** ATA. This is an ordinary token move — no Umbra key check is involved.
+2. The **subject self-deposits** ATA → its own ETA via `getATAIntoETADirectDepositorFunction`, using the subject's *own* Umbra client. The subject is registered under v5, so its key-consistency check passes.
+
+**File: `apps/web/lib/umbra.ts` (`depositTreasuryToEncryptedAccount`)**
 
 ```ts
 import {
-  getPublicBalanceToEncryptedBalanceDirectDepositorFunction,
-} from "@umbra-privacy/sdk";
+  getATAIntoETADirectDepositorFunction,
+} from "@umbra-privacy/sdk/deposit";
 
 export async function depositTreasuryToEncryptedAccount(input: {
-  etaAddress: string;
+  subject: UmbraSubject;
+  subjectId: string;
   amountMicros: bigint;
 }): Promise<DepositResult> {
-  const client = await getTreasuryUmbraClient();
-  const deposit = getPublicBalanceToEncryptedBalanceDirectDepositorFunction({
-    client,
-  });
+  // 1. Plain SPL transfer: treasury ATA → subject ATA (no Umbra key check).
+  await transferStablecoinToSubjectAta(input.subject, input.subjectId, input.amountMicros);
+
+  // 2. Subject self-deposits ATA → its own ETA (subject is v5-registered).
+  const client = await buildSubjectUmbraClient(input.subject, input.subjectId);
+  const deposit = getATAIntoETADirectDepositorFunction({ client });
   const result = await deposit(
-    address(input.etaAddress),
     address(getStablecoinMint().toBase58()),
     input.amountMicros as U64,
   );
@@ -243,7 +250,7 @@ export async function depositTreasuryToEncryptedAccount(input: {
 }
 ```
 
-This is a **direct deposit** — the deposit event is publicly visible on chain (sender, recipient, mint, gross amount), but the resulting encrypted balance value is hidden. The trade-off: the top-up source (Dodo → treasury) is naturally public anyway because it touches fiat-to-crypto rails; only the agent's *spending pattern* needs hiding.
+This is still a **direct deposit** — the deposit event is publicly visible on chain (sender, recipient, mint, gross amount), but the resulting encrypted balance value is hidden. The trade-off: the top-up source (Dodo → treasury) is naturally public anyway because it touches fiat-to-crypto rails; only the agent's *spending pattern* needs hiding. (The dead `getTreasuryUmbraClient`/`buildTreasuryUmbraClient` helpers were removed in the v5 migration, since the treasury is no longer an Umbra depositor.)
 
 **Caller:** `apps/web/app/api/webhooks/dodo/route.ts` (the Dodo `payment.succeeded` handler).
 
@@ -253,6 +260,8 @@ The returned `DepositResult` carries:
 - `callbackStatus` — `"finalized"` is the only success state
 
 We persist all three on the corresponding `transactions` row (`kind='topup'`).
+
+> **v4 → v5 key incompatibility.** Any Umbra subject registered under SDK v4 — old agents, the treasury's own encrypted account, old merchants — cannot be operated on by v5: v5's `assertUserAccountKeyConsistency` rejects them with a `KeyConsistencyError`, and existing v4 encrypted balances are not readable by v5. Such subjects must be re-provisioned (freshly registered) under v5. Two devnet helper scripts support this: `apps/web/scripts/deposit-to-agent.ts` (fund an agent: treasury SPL-transfer → agent self-deposit) and `apps/web/scripts/provision-merchant.ts` (register a fresh v5 merchant + insert its DB row).
 
 ### 4. Mixer transfers — agent → merchant (Path B)
 
@@ -271,11 +280,11 @@ Latency cost of Path B: ~10–25s per transfer (Groth16 prove + Arcium MPC callb
 
 ```ts
 import {
-  getEncryptedBalanceToReceiverClaimableUtxoCreatorFunction,
-} from "@umbra-privacy/sdk";
+  getETAIntoReceiverBurnableStealthPoolNoteCreatorFunction,
+} from "@umbra-privacy/sdk/deposit";
 import {
-  getCreateReceiverClaimableUtxoFromEncryptedBalanceProver,
-} from "@umbra-privacy/web-zk-prover";
+  getETAIntoStealthPoolNoteCreatorProver,
+} from "@umbra-privacy/sdk/zk-prover";
 
 export async function createReceiverClaimableUtxo(input: {
   fromSubject: UmbraSubject;
@@ -287,8 +296,8 @@ export async function createReceiverClaimableUtxo(input: {
     input.fromSubject,
     input.fromSubjectId,
   );
-  const zkProver = getCreateReceiverClaimableUtxoFromEncryptedBalanceProver();
-  const createUtxo = getEncryptedBalanceToReceiverClaimableUtxoCreatorFunction(
+  const zkProver = getETAIntoStealthPoolNoteCreatorProver();
+  const createUtxo = getETAIntoReceiverBurnableStealthPoolNoteCreatorFunction(
     { client },
     { zkProver },
   );
@@ -325,43 +334,36 @@ UTXOs sitting in the mixer tree don't automatically credit the recipient — the
 **`apps/web/lib/umbra.ts:518-553`**
 
 ```ts
-import { getClaimableUtxoScannerFunction } from "@umbra-privacy/sdk";
+import { getBurnableStealthPoolNoteScannerFunction } from "@umbra-privacy/sdk/burn";
 
 export async function scanReceiverClaimableUtxos(input: {
   subject: UmbraSubject;
   subjectId: string;
-  treeIndex: number;
-  startInsertionIndex: number;
 }) {
   const client = await buildSubjectUmbraClient(input.subject, input.subjectId);
-  const scan = getClaimableUtxoScannerFunction({ client });
-  const result = await scan(
-    BigInt(input.treeIndex) as ...,
-    BigInt(input.startInsertionIndex) as ...,
-  );
+  const scan = getBurnableStealthPoolNoteScannerFunction({ client });
+  const result = await scan();   // zero-arg in v5: scans the whole tree
   return {
-    received: result.received,
-    nextScanStartIndex: Number(result.nextScanStartIndex),
+    received: result.etaToStealthPoolReceiverBurnable,
+    scannedTrees: result.scannedTrees,
   };
 }
 ```
 
-The scanner walks the on-chain mixer tree from a `(treeIndex, startInsertionIndex)` cursor, decrypting commitment leaves with the merchant's key. Returns only the `received` slice — UTXOs addressed to this merchant via the receiver-claimable path. Other categories (`selfBurnable`, public variants) are ignored.
-
-**Note on the SDK's branded types:** the `treeIndex` and `startInsertionIndex` parameters are typed as `U32` (a brand on `bigint`, not `number`). Passing a JS `number` throws `Cannot mix BigInt and other types` at runtime — caught during validation, fixed with `BigInt(...)`.
+The scanner walks the on-chain mixer tree, decrypting commitment leaves with the merchant's key. In v5 `scan()` is **zero-arg** — it scans the full tree and returns categorized notes: `etaToStealthPoolReceiverBurnable`, `ataToStealthPoolReceiverBurnable`, `etaToStealthPoolSelfBurnable`, `ataToStealthPoolSelfBurnable`, a `networkBalance…` summary, and `scannedTrees`. We use only `etaToStealthPoolReceiverBurnable` — notes addressed to this merchant via the receiver-burnable path. The self-burnable and ATA variants are ignored.
 
 #### Claim: produce ZK proof and submit through the relayer
 
 **`apps/web/lib/umbra.ts:564-605`**
 
 ```ts
+import { getUmbraRelayer } from "@umbra-privacy/sdk";
 import {
-  getReceiverClaimableUtxoToEncryptedBalanceClaimerFunction,
-  getUmbraRelayer,
-} from "@umbra-privacy/sdk";
+  getReceiverBurnableStealthPoolNoteIntoETABurnerFunction,
+} from "@umbra-privacy/sdk/burn";
 import {
   getClaimReceiverClaimableUtxoIntoEncryptedBalanceProver,
-} from "@umbra-privacy/web-zk-prover";
+} from "@umbra-privacy/sdk/zk-prover";
 
 export async function claimReceiverClaimableUtxos(input: {
   subject: UmbraSubject;
@@ -371,14 +373,14 @@ export async function claimReceiverClaimableUtxos(input: {
   const client = await buildSubjectUmbraClient(input.subject, input.subjectId);
   const relayer = getUmbraRelayer({ apiEndpoint: env.UMBRA_RELAYER_URL });
   const zkProver = getClaimReceiverClaimableUtxoIntoEncryptedBalanceProver();
-  const claim = getReceiverClaimableUtxoToEncryptedBalanceClaimerFunction(
+  const claim = getReceiverBurnableStealthPoolNoteIntoETABurnerFunction(
     { client },
     {
       fetchBatchMerkleProof: client.fetchBatchMerkleProof,
       zkProver,
       relayer: {
-        submitClaim: relayer.submitClaim,
-        pollClaimStatus: relayer.pollClaimStatus,
+        submitBurn: relayer.submitClaim,
+        pollBurnStatus: relayer.pollClaimStatus,
         getRelayerAddress: relayer.getRelayerAddress,
       },
     },
@@ -403,15 +405,16 @@ const merchants = await db.select().from(merchants)
 
 for (const m of merchants) {
   const client = await buildSubjectUmbraClient("merchant", m.id);
-  const scanResult = await scan(0n, 0n);  // scan from start; nullifier check filters spent UTXOs
-  if (scanResult.received.length === 0) continue;
-  await claim(scanResult.received);
+  const scanResult = await scan();  // zero-arg: scans whole tree; nullifier check filters spent notes
+  const received = scanResult.etaToStealthPoolReceiverBurnable;
+  if (received.length === 0) continue;
+  await burn(received);
 }
 ```
 
 Notes on this implementation:
 
-- **No persistent scan cursor (v1).** The daemon scans from `(0, 0)` every run; the relayer's nullifier check rejects double-claims, so correctness holds and we trade a few redundant seconds for zero infra. Persistent cursor is one Redis read away — listed in Known limitations.
+- **No persistent scan cursor (v1).** The v5 scanner is zero-arg and scans the whole tree every run; the relayer's nullifier check rejects double-claims, so correctness holds and we trade a few redundant seconds for zero infra. A persistent cursor is listed in Known limitations.
 - **Idempotency.** Submitting the same UTXO claim twice fails on-circuit at the second submission. Safe under cold-start retries.
 
 ### 6. Encrypted balance reads
@@ -421,7 +424,7 @@ For the agent dashboard, the agent's encrypted balance is decrypted **locally in
 **File: `apps/web/lib/umbra.ts:376-390`**
 
 ```ts
-import { getEncryptedBalanceQuerierFunction } from "@umbra-privacy/sdk";
+import { getEncryptedBalanceQuerierFunction } from "@umbra-privacy/sdk/query";
 
 export async function getEncryptedBalance(
   subject: UmbraSubject,

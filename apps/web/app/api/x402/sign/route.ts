@@ -132,9 +132,9 @@ async function performSign(input: {
     );
   }
 
-  // neon-http has no .transaction(). Atomicity is SQL-level: the UPDATE's
-  // cap predicate makes empty RETURNING ⇒ over_cap; if the INSERT fails,
-  // safeRevertCap undoes the increment via GREATEST(.., 0).
+  // Atomicity is SQL-level (no wrapping tx): the UPDATE's cap predicate makes
+  // empty RETURNING ⇒ over_cap; if the INSERT fails, safeRevertCap undoes the
+  // increment via GREATEST(.., 0).
   const merchantHost = safeHost(body.resourceUrl);
   const [updatedBudget] = await db
     .update(budgets)
@@ -217,7 +217,7 @@ async function performSign(input: {
       resource: body.resourceUrl,
       proofSignature: result.createProofAccountSignature,
       queueSignature: result.queueSignature,
-      callbackSignature: result.callbackSignature,
+      callbackSignature: result.callbackSignature ?? undefined,
     });
     return apiOk({ paymentSignatureHeader });
   } catch (err) {

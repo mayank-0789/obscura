@@ -11,33 +11,33 @@ import {
   Transaction,
   sendAndConfirmTransaction,
 } from "@solana/web3.js";
+import {
+  TOKEN_PROGRAM_ID,
+  createAssociatedTokenAccountIdempotentInstruction,
+  createTransferInstruction,
+  getAssociatedTokenAddress,
+} from "@solana/spl-token";
 import { address } from "@solana/kit";
 import {
   createSignerFromPrivateKeyBytes,
-  getClaimableUtxoScannerFunction,
-  getEncryptedBalanceQuerierFunction,
-  getEncryptedBalanceToReceiverClaimableUtxoCreatorFunction,
-  getPublicBalanceToEncryptedBalanceDirectDepositorFunction,
-  getReceiverClaimableUtxoToEncryptedBalanceClaimerFunction,
   getUmbraClient,
-  getUmbraRelayer,
-  getUserRegistrationFunction,
+  type IUmbraClient,
+  type IUmbraSigner,
 } from "@umbra-privacy/sdk";
-import type {
-  ClaimUtxoIntoEncryptedBalanceResult,
-  CreateUtxoFromEncryptedBalanceResult,
-  DepositResult,
-  IUmbraClient,
-  IUmbraRelayer,
-  IUmbraSigner,
-  ScannedUtxoData,
-} from "@umbra-privacy/sdk/interfaces";
+// v5 splits the single barrel into operation subpaths; the receiver-claimable
+// "UTXO" model is now the receiver-burnable "Stealth Pool Note" model, and the
+// web-zk-prover package is folded into @umbra-privacy/sdk/zk-prover.
+import { getUserRegistrationFunction } from "@umbra-privacy/sdk/registration";
+import {
+  getATAIntoETADirectDepositorFunction,
+  getETAIntoReceiverBurnableStealthPoolNoteCreatorFunction,
+} from "@umbra-privacy/sdk/deposit";
+import { getEncryptedBalanceQuerierFunction } from "@umbra-privacy/sdk/query";
 import type { U64 } from "@umbra-privacy/sdk/types";
 import {
-  getClaimReceiverClaimableUtxoIntoEncryptedBalanceProver,
-  getCreateReceiverClaimableUtxoFromEncryptedBalanceProver,
+  getETAIntoStealthPoolNoteCreatorProver,
   getUserRegistrationProver,
-} from "@umbra-privacy/web-zk-prover";
+} from "@umbra-privacy/sdk/zk-prover";
 import { env } from "@/lib/env";
 import { getConnection, getStablecoinMint, getTreasury } from "@/lib/solana";
 
@@ -102,31 +102,6 @@ export async function buildSubjectUmbraClient(
   subjectId: string,
 ): Promise<IUmbraClient> {
   const signer = await getSubjectSigner(subject, subjectId);
-  return getUmbraClient({
-    signer,
-    network: env.UMBRA_NETWORK,
-    rpcUrl: env.HELIUS_RPC_URL,
-    rpcSubscriptionsUrl: resolveRpcSubscriptionsUrl(),
-    indexerApiEndpoint: env.UMBRA_INDEXER_URL,
-  });
-}
-
-let cachedTreasuryClient: Promise<IUmbraClient> | null = null;
-
-/** Treasury client, cached process-wide. Rejection clears cache so a transient boot failure doesn't poison the singleton. */
-export function getTreasuryUmbraClient(): Promise<IUmbraClient> {
-  if (!cachedTreasuryClient) {
-    cachedTreasuryClient = buildTreasuryUmbraClient().catch((err) => {
-      cachedTreasuryClient = null;
-      throw err;
-    });
-  }
-  return cachedTreasuryClient;
-}
-
-async function buildTreasuryUmbraClient(): Promise<IUmbraClient> {
-  const treasury = getTreasury();
-  const signer = await createSignerFromPrivateKeyBytes(treasury.secretKey);
   return getUmbraClient({
     signer,
     network: env.UMBRA_NETWORK,
@@ -204,33 +179,115 @@ async function sendSolFromTreasury(
   return sendAndConfirmTransaction(connection, tx, [treasury]);
 }
 
-/** Treasury → encrypted balance. Only `callbackStatus = 'finalized'` is a confirmed success; other states are uncertain. */
+// v5 nests the callback signature/status under `result.callback`. We keep the
+// flat `{ queueSignature, callbackSignature, callbackStatus }` shape that callers
+// (Dodo webhook, x402/sign route) already consume, so the migration stays inside
+// this module. Only `callbackStatus === "finalized"` is a confirmed success.
+type CallbackStatus = "finalized" | "pruned" | "timed-out";
+
+export interface MixerSettlement {
+  queueSignature: string;
+  callbackSignature: string | null;
+  callbackStatus: CallbackStatus | null;
+}
+
+function adaptSettlement(result: {
+  queueSignature: unknown;
+  callback?: { status: CallbackStatus; signature?: unknown };
+}): MixerSettlement {
+  return {
+    queueSignature: String(result.queueSignature),
+    callbackSignature:
+      result.callback?.signature != null
+        ? String(result.callback.signature)
+        : null,
+    callbackStatus: result.callback?.status ?? null,
+  };
+}
+
+/**
+ * Fund a subject's encrypted balance from the treasury.
+ *
+ * The treasury is registered on Umbra under the legacy (v4) key pipeline, so it
+ * fails v5's `assertUserAccountKeyConsistency` and can no longer act as an Umbra
+ * depositor directly. Instead we (1) move the stablecoin to the subject's own
+ * token account with a plain SPL transfer — an ordinary token move with no Umbra
+ * key check — then (2) have the subject self-deposit ATA → its own ETA. The
+ * subject is registered under the current (v5) scheme, so its key check passes.
+ *
+ * Only `callbackStatus = 'finalized'` is a confirmed success; other states are
+ * uncertain.
+ */
 export async function depositTreasuryToEncryptedAccount(input: {
-  etaAddress: string;
+  subject: UmbraSubject;
+  subjectId: string;
   amountMicros: bigint;
-}): Promise<DepositResult> {
-  const mintBase58 = getStablecoinMint().toBase58();
+}): Promise<MixerSettlement> {
+  const mint = getStablecoinMint();
+  const mintBase58 = mint.toBase58();
+  const treasury = getTreasury();
+  const subjectPubkey = deriveKeypair(input.subject, input.subjectId).publicKey;
+
+  // Step 1: plain SPL transfer treasury → subject's stablecoin ATA. An ordinary
+  // token transfer (no Umbra account / key-consistency check), so the treasury's
+  // legacy registration is irrelevant here.
+  const connection = getConnection();
+  const treasuryAta = await getAssociatedTokenAddress(
+    mint,
+    treasury.publicKey,
+    false,
+    TOKEN_PROGRAM_ID,
+  );
+  const subjectAta = await getAssociatedTokenAddress(
+    mint,
+    subjectPubkey,
+    false,
+    TOKEN_PROGRAM_ID,
+  );
   console.info(
-    `[umbra/deposit] → SDK call address=${input.etaAddress} ` +
+    `[umbra/deposit] SPL transfer treasury → ${input.subject}=${input.subjectId} ` +
       `mint=${mintBase58} amountMicros=${input.amountMicros}`,
   );
+  const transferTx = new Transaction().add(
+    createAssociatedTokenAccountIdempotentInstruction(
+      treasury.publicKey,
+      subjectAta,
+      subjectPubkey,
+      mint,
+      TOKEN_PROGRAM_ID,
+    ),
+    createTransferInstruction(
+      treasuryAta,
+      subjectAta,
+      treasury.publicKey,
+      input.amountMicros,
+      [],
+      TOKEN_PROGRAM_ID,
+    ),
+  );
+  const transferSig = await sendAndConfirmTransaction(connection, transferTx, [
+    treasury,
+  ]);
+  console.info(`[umbra/deposit] transfer sig=${transferSig}`);
+
+  // Step 2: subject self-deposits ATA → its own ETA. The subject is registered
+  // under the current scheme, so v5's key-consistency check passes.
   const startedAt = Date.now();
-  const client = await getTreasuryUmbraClient();
-  const deposit = getPublicBalanceToEncryptedBalanceDirectDepositorFunction({
-    client,
-  });
+  const client = await buildSubjectUmbraClient(input.subject, input.subjectId);
+  const deposit = getATAIntoETADirectDepositorFunction({ client });
   const result = await deposit(
-    address(input.etaAddress),
+    address(subjectPubkey.toBase58()),
     address(mintBase58),
     input.amountMicros as U64,
   );
+  const settlement = adaptSettlement(result);
   console.info(
-    `[umbra/deposit] address=${input.etaAddress} took=${Date.now() - startedAt}ms ` +
-      `queueSig=${result.queueSignature} ` +
-      `callbackSig=${result.callbackSignature ?? "(none)"} ` +
-      `callbackStatus=${result.callbackStatus ?? "(none)"}`,
+    `[umbra/deposit] ${input.subject}=${input.subjectId} took=${Date.now() - startedAt}ms ` +
+      `queueSig=${settlement.queueSignature} ` +
+      `callbackSig=${settlement.callbackSignature ?? "(none)"} ` +
+      `callbackStatus=${settlement.callbackStatus ?? "(none)"}`,
   );
-  return result;
+  return settlement;
 }
 
 /** Subject's encrypted balance, or null when not registered/funded. */
@@ -248,37 +305,19 @@ export async function getEncryptedBalance(
   return null;
 }
 
-function requireIndexerEndpoint(): string {
-  if (!env.UMBRA_INDEXER_URL) {
-    throw new Error(
-      "UMBRA_INDEXER_URL is required for mixer flows (UTXO scan/claim). " +
-        "Set it in apps/web/.env.",
-    );
-  }
-  return env.UMBRA_INDEXER_URL;
-}
-
-function requireRelayer(): IUmbraRelayer {
-  if (!env.UMBRA_RELAYER_URL) {
-    throw new Error(
-      "UMBRA_RELAYER_URL is required for mixer claim flows. " +
-        "Set it in apps/web/.env.",
-    );
-  }
-  return getUmbraRelayer({ apiEndpoint: env.UMBRA_RELAYER_URL });
-}
-
 /**
- * Sender-side mixer hop: debit sender, insert UTXO addressed to recipient.
- * Recipient must already be Umbra-registered. Only `callbackStatus =
- * 'finalized'` confirms on-chain credit.
+ * Sender-side mixer hop: debit sender's encrypted balance, insert a
+ * receiver-burnable Stealth Pool Note addressed to recipient. Recipient must
+ * already be Umbra-registered. Only `callbackStatus = 'finalized'` confirms
+ * on-chain credit. (Receiver-side scan + burn live self-contained in the
+ * claim-daemon cron route.)
  */
 export async function createReceiverClaimableUtxo(input: {
   fromSubject: UmbraSubject;
   fromSubjectId: string;
   recipientEtaAddress: string;
   amountMicros: bigint;
-}): Promise<CreateUtxoFromEncryptedBalanceResult> {
+}): Promise<MixerSettlement & { createProofAccountSignature: string }> {
   const mintBase58 = getStablecoinMint().toBase58();
   // Privacy: never log full recipient ETA or exact amount (mixer threat model).
   console.info(
@@ -290,103 +329,27 @@ export async function createReceiverClaimableUtxo(input: {
     input.fromSubject,
     input.fromSubjectId,
   );
-  const zkProver = getCreateReceiverClaimableUtxoFromEncryptedBalanceProver();
-  const createUtxo = getEncryptedBalanceToReceiverClaimableUtxoCreatorFunction(
+  const zkProver = getETAIntoStealthPoolNoteCreatorProver();
+  const createNote = getETAIntoReceiverBurnableStealthPoolNoteCreatorFunction(
     { client },
     { zkProver },
   );
-  const result = await createUtxo({
+  const result = await createNote({
     amount: input.amountMicros as U64,
     destinationAddress: address(input.recipientEtaAddress),
     mint: address(mintBase58),
   });
+  const settlement = adaptSettlement(result);
+  const createProofAccountSignature = String(
+    result.populateProofAccountSignature,
+  );
   console.info(
     `[umbra/utxo-create] ${input.fromSubject}=${input.fromSubjectId} ` +
       `took=${Date.now() - startedAt}ms ` +
-      `proofSig=${result.createProofAccountSignature} ` +
-      `queueSig=${result.queueSignature} ` +
-      `callbackSig=${result.callbackSignature ?? "(none)"} ` +
-      `callbackStatus=${result.callbackStatus ?? "(none)"}`,
+      `proofSig=${createProofAccountSignature} ` +
+      `queueSig=${settlement.queueSignature} ` +
+      `callbackSig=${settlement.callbackSignature ?? "(none)"} ` +
+      `callbackStatus=${settlement.callbackStatus ?? "(none)"}`,
   );
-  return result;
-}
-
-/** Receiver-side scan from `startInsertionIndex`. Caller persists `nextScanStartIndex`. */
-export async function scanReceiverClaimableUtxos(input: {
-  subject: UmbraSubject;
-  subjectId: string;
-  treeIndex: number;
-  startInsertionIndex: number;
-}): Promise<{
-  received: ScannedUtxoData[];
-  nextScanStartIndex: number;
-}> {
-  requireIndexerEndpoint();
-  console.info(
-    `[umbra/utxo-scan] → SDK call ${input.subject}=${input.subjectId} ` +
-      `tree=${input.treeIndex} start=${input.startInsertionIndex}`,
-  );
-  const startedAt = Date.now();
-  const client = await buildSubjectUmbraClient(input.subject, input.subjectId);
-  const scan = getClaimableUtxoScannerFunction({ client });
-  // SDK's internal `treeIndex * 1_048_576n` requires BigInt — number throws.
-  const result = await scan(
-    BigInt(input.treeIndex) as unknown as Parameters<typeof scan>[0],
-    BigInt(input.startInsertionIndex) as unknown as Parameters<typeof scan>[1],
-  );
-  console.info(
-    `[umbra/utxo-scan] ${input.subject}=${input.subjectId} ` +
-      `took=${Date.now() - startedAt}ms ` +
-      `received=${result.received.length} ` +
-      `selfBurnable=${result.selfBurnable.length} ` +
-      `next=${result.nextScanStartIndex}`,
-  );
-  return {
-    received: result.received,
-    nextScanStartIndex: Number(result.nextScanStartIndex),
-  };
-}
-
-/** Receiver-side claim via relayer. No-op when `utxos` is empty. */
-export async function claimReceiverClaimableUtxos(input: {
-  subject: UmbraSubject;
-  subjectId: string;
-  utxos: readonly ScannedUtxoData[];
-}): Promise<ClaimUtxoIntoEncryptedBalanceResult> {
-  if (input.utxos.length === 0) {
-    return { batches: new Map() };
-  }
-  console.info(
-    `[umbra/utxo-claim] → SDK call ${input.subject}=${input.subjectId} ` +
-      `utxos=${input.utxos.length}`,
-  );
-  const startedAt = Date.now();
-  requireIndexerEndpoint();
-  const client = await buildSubjectUmbraClient(input.subject, input.subjectId);
-  if (!client.fetchBatchMerkleProof) {
-    throw new Error(
-      "Umbra client missing fetchBatchMerkleProof — UMBRA_INDEXER_URL is set " +
-        "but the SDK didn't wire the proof fetcher. Verify the URL is reachable.",
-    );
-  }
-  const relayer = requireRelayer();
-  const zkProver = getClaimReceiverClaimableUtxoIntoEncryptedBalanceProver();
-  const claim = getReceiverClaimableUtxoToEncryptedBalanceClaimerFunction(
-    { client },
-    {
-      fetchBatchMerkleProof: client.fetchBatchMerkleProof,
-      zkProver,
-      relayer: {
-        submitClaim: relayer.submitClaim,
-        pollClaimStatus: relayer.pollClaimStatus,
-        getRelayerAddress: relayer.getRelayerAddress,
-      },
-    },
-  );
-  const result = await claim(input.utxos);
-  console.info(
-    `[umbra/utxo-claim] ${input.subject}=${input.subjectId} ` +
-      `took=${Date.now() - startedAt}ms batches=${result.batches.size}`,
-  );
-  return result;
+  return { ...settlement, createProofAccountSignature };
 }
