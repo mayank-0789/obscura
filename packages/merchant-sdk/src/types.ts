@@ -1,14 +1,10 @@
 export type MerchantSdkConfig = {
   /** Merchant's Umbra-side ETA address (Solana pubkey, base58). NOT a regular SPL wallet. */
   merchantEtaAddress: string;
-  /**
-   * Obscura's published attestation PUBLIC key (base58). REQUIRED: the mixer
-   * hides recipient/amount on-chain, so the merchant verifies an Obscura-signed
-   * attestation instead. Without this, a forged envelope with a borrowed
-   * on-chain signature could buy access for free. Get it from Obscura's docs.
-   */
+  // Obscura's published attestation pubkey (base58). Required — the SDK verifies
+  // each payment against it (the mixer hides amount/recipient on-chain).
   obscuraAttestationPublicKey: string;
-  /** Max age of an attestation before it's rejected, ms. Default 10 min. */
+  // Max age of an attestation before it's rejected, ms. Default 10 min.
   attestationMaxAgeMs?: number;
   /** "solana" (mainnet) or "solana-devnet". Defaults to devnet. */
   network?: "solana" | "solana-devnet";
@@ -18,19 +14,11 @@ export type MerchantSdkConfig = {
   decimals?: number;
   /** Solana RPC URL. Defaults to the public endpoint — bring your own for prod load. */
   rpcUrl?: string;
-  /**
-   * Replay window for queueSignatures, ms. Default 5 min. NOTE: replay tracking
-   * is in-memory per process — across multiple SDK instances or after a restart,
-   * a captured envelope could be replayed once within this window. Single-instance
-   * deployments are unaffected; a durable shared store is planned.
-   */
+  // How long a queueSig is remembered to block replay (in-memory per process).
+  // Default 5 min. Single-instance only; a durable shared store is planned.
   replayWindowMs?: number;
-  /**
-   * Set true ONLY when running behind a trusted TLS-terminating proxy
-   * (Railway, Cloudflare, etc.). Honors `X-Forwarded-Proto` so the resource URL
-   * is rebuilt as https to match the agent's request. Leave false (default) when
-   * the app is directly internet-exposed — the header is otherwise spoofable.
-   */
+  // Honor X-Forwarded-Proto — set only behind a trusted TLS proxy (Railway etc.),
+  // else it's spoofable. Default false.
   trustProxy?: boolean;
 };
 

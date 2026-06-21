@@ -8,13 +8,8 @@ const PSEUDONYM_KEY = createHmac("sha256", env.AUTH_SECRET)
   .update("obscura/payer-pseudonym/v1")
   .digest();
 
-/**
- * Stable, per-merchant, non-reversible reference for a payer. Keyed by both the
- * merchant id and a server secret so a merchant cannot (a) recover the real
- * agentId, nor (b) correlate the same payer across different merchants. Same
- * (merchant, agent) always maps to the same ref, so per-merchant payer history
- * still reads consistently.
- */
+// Stable, non-reversible per-merchant payer ref: a merchant can't recover the
+// real agentId or correlate a payer across merchants.
 export function payerPseudonym(merchantId: string, agentId: string): string {
   const digest = createHmac("sha256", PSEUDONYM_KEY)
     .update(merchantId)

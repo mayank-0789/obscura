@@ -4,14 +4,8 @@ export type CallbackStatus = "finalized" | "pruned" | "timed-out" | null | undef
 /** What to do with a spend given its callback status. */
 export type SignSettlement = "confirmed" | "failed" | "pending";
 
-/**
- * Classify a spend's MPC callback outcome at sign time.
- *  - "finalized" → credit landed → confirm + issue the receipt.
- *  - "pruned"    → computation dropped before the callback → nothing moved →
- *                  fail and refund the cap (the agent was not charged).
- *  - anything else (timed-out / null) → ambiguous, may still finalize async →
- *                  leave pending for reconcile/Helius; never wrongly refund.
- */
+// finalized → confirm; pruned → fail + refund (nothing moved);
+// else pending — may still finalize async, so never refund.
 export function classifyCallback(status: CallbackStatus): SignSettlement {
   if (status === "finalized") return "confirmed";
   if (status === "pruned") return "failed";

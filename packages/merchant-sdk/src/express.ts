@@ -198,10 +198,8 @@ type VerifyResult =
   | { ok: true; queueSignature: string; callbackSignature?: string }
   | { ok: false; reason: string };
 
-// Verifies the umbra-mixer-v1 envelope against route config + on-chain state.
-// We do NOT parse the codama instruction layout — the Umbra program enforces
-// consistency by construction; deferred-hardening for v2.
-// Exported for tests; not re-exported from the package index (internal surface).
+// Verify the envelope against route config, the Obscura attestation, replay, and
+// on-chain state. Exported for tests (not re-exported from the package index).
 export async function verifyEnvelope(ctx: VerifyContext): Promise<VerifyResult> {
   let envelope: UmbraMixerEnvelope;
   try {
@@ -239,9 +237,8 @@ export async function verifyEnvelope(ctx: VerifyContext): Promise<VerifyResult> 
     return { ok: false, reason: "queueSignature missing" };
   }
 
-  // S2: the mixer hides recipient/amount on-chain, so we verify Obscura's signed
-  // attestation over the payment. A forged envelope (e.g. a borrowed queueSig)
-  // has no valid Obscura signature and is rejected here.
+  // The mixer hides recipient/amount on-chain, so verify Obscura's signature;
+  // a forged/borrowed envelope has no valid signature and is rejected.
   const attestation = checkAttestation(
     envelope,
     ctx.obscuraAttestationPublicKey,
@@ -253,69 +250,76 @@ export async function verifyEnvelope(ctx: VerifyContext): Promise<VerifyResult> 
   }
 
   const now = Date.now();
+  // Keep a seen sig at least as long as an envelope stays acceptable, else it
+  // could be replayed in the gap between the two windows.
+  const replayTtl = Math.max(ctx.replayWindowMs, ctx.attestationMaxAgeMs);
   for (const [sig, when] of ctx.seenQueueSigs) {
-    if (now - when > ctx.replayWindowMs) ctx.seenQueueSigs.delete(sig);
+    if (now - when > replayTtl) ctx.seenQueueSigs.delete(sig);
   }
   if (ctx.seenQueueSigs.has(envelope.queueSignature)) {
     return { ok: false, reason: "queueSignature already used (replay)" };
   }
+  // Reserve up front so a concurrent duplicate sees it in-flight; release on failure.
+  ctx.seenQueueSigs.set(envelope.queueSignature, now);
 
-  let queueTx: Awaited<ReturnType<Connection["getTransaction"]>>;
+  let verified = false;
   try {
-    queueTx = await ctx.connection.getTransaction(envelope.queueSignature, {
-      maxSupportedTransactionVersion: 0,
-      commitment: "confirmed",
-    });
-  } catch (err) {
-    return {
-      ok: false,
-      reason: `RPC error fetching queue tx: ${err instanceof Error ? err.message : String(err)}`,
-    };
-  }
-  if (!queueTx) {
-    return { ok: false, reason: "queue tx not found on chain" };
-  }
-  if (queueTx.meta?.err) {
-    return {
-      ok: false,
-      reason: `queue tx failed on chain: ${JSON.stringify(queueTx.meta.err)}`,
-    };
-  }
-
-  if (envelope.callbackSignature) {
+    let queueTx: Awaited<ReturnType<Connection["getTransaction"]>>;
     try {
-      const cbTx = await ctx.connection.getTransaction(
-        envelope.callbackSignature,
-        {
-          maxSupportedTransactionVersion: 0,
-          commitment: "confirmed",
-        },
-      );
-      if (!cbTx) {
-        return { ok: false, reason: "callback tx not found on chain" };
-      }
-      if (cbTx.meta?.err) {
-        return {
-          ok: false,
-          reason: `callback tx failed on chain: ${JSON.stringify(cbTx.meta.err)}`,
-        };
-      }
+      queueTx = await ctx.connection.getTransaction(envelope.queueSignature, {
+        maxSupportedTransactionVersion: 0,
+        commitment: "confirmed",
+      });
     } catch (err) {
       return {
         ok: false,
-        reason: `RPC error fetching callback tx: ${err instanceof Error ? err.message : String(err)}`,
+        reason: `RPC error fetching queue tx: ${err instanceof Error ? err.message : String(err)}`,
       };
     }
-  }
+    if (!queueTx) {
+      return { ok: false, reason: "queue tx not found on chain" };
+    }
+    if (queueTx.meta?.err) {
+      return {
+        ok: false,
+        reason: `queue tx failed on chain: ${JSON.stringify(queueTx.meta.err)}`,
+      };
+    }
 
-  ctx.seenQueueSigs.set(envelope.queueSignature, now);
-  return {
-    ok: true,
-    queueSignature: envelope.queueSignature,
-    ...(envelope.callbackSignature
-      ? { callbackSignature: envelope.callbackSignature }
-      : {}),
-  };
+    if (envelope.callbackSignature) {
+      try {
+        const cbTx = await ctx.connection.getTransaction(
+          envelope.callbackSignature,
+          { maxSupportedTransactionVersion: 0, commitment: "confirmed" },
+        );
+        if (!cbTx) {
+          return { ok: false, reason: "callback tx not found on chain" };
+        }
+        if (cbTx.meta?.err) {
+          return {
+            ok: false,
+            reason: `callback tx failed on chain: ${JSON.stringify(cbTx.meta.err)}`,
+          };
+        }
+      } catch (err) {
+        return {
+          ok: false,
+          reason: `RPC error fetching callback tx: ${err instanceof Error ? err.message : String(err)}`,
+        };
+      }
+    }
+
+    verified = true;
+    return {
+      ok: true,
+      queueSignature: envelope.queueSignature,
+      ...(envelope.callbackSignature
+        ? { callbackSignature: envelope.callbackSignature }
+        : {}),
+    };
+  } finally {
+    if (!verified) ctx.seenQueueSigs.delete(envelope.queueSignature);
+  }
 }
 
 function extractPaymentHeader(
@@ -353,9 +357,8 @@ export function buildResourceUrl(
   const headerHost = req.headers["host"];
   const rawHost = Array.isArray(headerHost) ? headerHost[0] : headerHost;
   const host = req.get?.("host") ?? rawHost ?? "localhost";
-  // S3: behind a TLS-terminating proxy req.protocol is "http"; honor the
-  // proxy's X-Forwarded-Proto — but only when the merchant opts in, since the
-  // header is client-settable and spoofable on a directly-exposed app.
+  // Behind a TLS proxy req.protocol is "http"; honor X-Forwarded-Proto, but only
+  // when trustProxy is set (the header is spoofable on a directly-exposed app).
   let proto = req.protocol ?? "http";
   if (opts?.trustProxy) {
     const fwd = req.headers["x-forwarded-proto"];

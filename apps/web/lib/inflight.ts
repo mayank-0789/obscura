@@ -1,14 +1,10 @@
-/**
- * Multi-instance-safe in-flight guard for the spend path. Orchestration is
- * store-agnostic: backed by Redis in production (so two app instances can't both
- * admit the same spend) and by an in-memory map in dev / when Redis is absent.
- * No "server-only" / env imports here so it stays unit-testable.
- */
+// In-flight spend guard: dedup retries + cap per-agent concurrency. Store-agnostic
+// (Redis in prod, in-memory in dev); env-free so it's unit-testable.
 export interface InFlightStore {
-  /** Reserve a fingerprint. Returns false if it's already reserved. */
+  // Reserve a fingerprint; false if already reserved.
   reserveFingerprint(fp: string, ttlMs: number): Promise<boolean>;
   releaseFingerprint(fp: string): Promise<void>;
-  /** Increment the agent's in-flight count; returns the NEW count. */
+  // Increment the agent's in-flight count; returns the new count.
   incrAgent(agentId: string, ttlMs: number): Promise<number>;
   decrAgent(agentId: string): Promise<void>;
 }

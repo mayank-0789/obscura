@@ -29,6 +29,7 @@ const pay = obscura({
   // Obscura's published attestation public key — how the SDK verifies a payment
   // (the mixer hides amount/recipient on-chain). Get it from obscurapp.com docs.
   obscuraAttestationPublicKey: process.env.OBSCURA_ATTESTATION_PUBKEY!,
+  // trustProxy: true,  // set when behind a TLS proxy (Railway/Cloudflare)
   network: "solana-devnet",                    // or "solana"
   rpcUrl: process.env.HELIUS_RPC_URL,          // any Solana RPC works
 });

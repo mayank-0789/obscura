@@ -1,9 +1,5 @@
-/**
- * Resolve the client IP for rate-limit keying. The LEFTMOST X-Forwarded-For
- * entry is client-supplied (spoofable); the RIGHTMOST is appended by our trusted
- * edge proxy (Railway), so we key on that. Assumes a single trusted proxy hop.
- * Pure (header values passed in) so it's unit-testable.
- */
+// Rate-limit IP: take the RIGHTMOST X-Forwarded-For entry (added by our trusted
+// proxy); the leftmost is client-spoofable. Assumes one proxy hop.
 export function clientIp(
   xForwardedFor: string | null,
   xRealIp: string | null,

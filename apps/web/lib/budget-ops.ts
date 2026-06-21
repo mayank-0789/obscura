@@ -1,14 +1,10 @@
 import { and, eq, sql } from "drizzle-orm";
 import { budgets, type DB } from "@obscura-app/db";
 
-// Money-path cap operations, taking an injectable DB so they're integration-
-// tested against a real Postgres (pglite). Imports tables from @obscura-app/db
-// (not @/lib/db) so importing this never constructs the env-bound singleton.
+// Cap ops on an injectable DB so they're integration-tested against real Postgres.
+// Import tables from @obscura-app/db, not @/lib/db (avoids the env-bound singleton).
 
-/**
- * Atomically debit the agent's monthly cap. The cap predicate lives in the SQL
- * WHERE, so an over-cap debit affects no rows. Returns true if debited.
- */
+// Atomically debit the monthly cap; over-cap affects no rows. True if debited.
 export async function debitCap(
   db: DB,
   opts: { agentId: string; amount: bigint },
@@ -23,11 +19,8 @@ export async function debitCap(
   return Boolean(row);
 }
 
-/**
- * Revert a failed spend's cap usage, but ONLY against the period it was charged
- * in: if the budget has since reset (periodStart now after the spend), skip —
- * reverting would under-count the fresh period and inflate the cap.
- */
+// Revert a failed spend's cap, but only against the period it was charged in
+// (skip if the budget reset since — avoids inflating the fresh period).
 export async function revertCapForPeriod(
   db: DB,
   opts: { agentId: string; amount: bigint; chargedAt: Date },

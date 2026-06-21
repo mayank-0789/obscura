@@ -115,4 +115,20 @@ describe("verifyEnvelope", () => {
     const r = await verifyEnvelope(ctx({ connection: notFound }));
     expect(r).toMatchObject({ ok: false });
   });
+
+  it("keeps a seen sig until the attestation window expires, not just the replay window", async () => {
+    // 6 min ago: past replayWindow (5m) but still within attestation freshness (10m)
+    const seen = new Map<string, number>([[QUEUE_SIG, Date.now() - 6 * 60 * 1000]]);
+    const r = await verifyEnvelope(
+      ctx({ seenQueueSigs: seen, replayWindowMs: 5 * 60 * 1000, attestationMaxAgeMs: 10 * 60 * 1000 }),
+    );
+    expect(r).toMatchObject({ ok: false, reason: expect.stringContaining("replay") });
+  });
+
+  it("releases the reservation when verification fails (a legit retry can still succeed)", async () => {
+    const seen = new Map<string, number>();
+    const notFound = { getTransaction: async () => null } as unknown as Connection;
+    await verifyEnvelope(ctx({ seenQueueSigs: seen, connection: notFound }));
+    expect(seen.has(QUEUE_SIG)).toBe(false);
+  });
 });

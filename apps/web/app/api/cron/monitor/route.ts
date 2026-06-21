@@ -3,9 +3,8 @@ import { db, transactions } from "@/lib/db";
 import { apiOk } from "@/lib/api";
 import { cronAuthGuard } from "@/lib/cron-auth";
 
-// "Shout when money is wedged." Read-only: counts payments that should have
-// resolved but haven't, and logs an error-level ALERT (surfaces in log
-// aggregation / external alerting) when anything is stuck. Run on a cron.
+// Read-only: counts unresolved payments and logs an error-level ALERT so
+// log-aggregation alerting can fire. Run on a cron.
 const STUCK_AFTER_MINUTES = 30;
 
 async function countWhere(...clauses: Parameters<typeof and>): Promise<number> {

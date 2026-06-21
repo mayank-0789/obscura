@@ -1,11 +1,7 @@
 import "server-only";
 
-/**
- * Truncate an on-chain address for logs so the payment graph can't be
- * reconstructed from log output. Keeps a short prefix for grep/debugging.
- * Exact amounts must simply be omitted from logs — there is no safe truncation
- * for a number, so don't log it at all on routine paths.
- */
+// Truncate an on-chain address in logs (keep a short prefix) so the payment graph
+// can't be rebuilt from logs. Amounts: just don't log them.
 export function shortAddr(addr: string | null | undefined): string {
   if (!addr) return "(none)";
   if (addr.length <= 12) return addr;

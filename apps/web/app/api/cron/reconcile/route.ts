@@ -81,9 +81,7 @@ export async function GET(req: Request): Promise<Response> {
       continue;
     }
 
-    // S1: queue-tx success does NOT prove the MPC callback delivered funds, so
-    // reconcile never confirms here — that's the Helius webhook's job. We fail+revert
-    // only on a failed queue tx; aged-out rows are dead-lettered to `uncertain`.
+    // Queue success doesn't prove funds landed, so never confirm here.
     const agedOut =
       row.createdAt.getTime() <
       Date.now() - DEAD_LETTER_AFTER_HOURS * 60 * 60 * 1000;

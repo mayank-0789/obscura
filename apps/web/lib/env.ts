@@ -32,9 +32,8 @@ export const env = createEnv({
     DEMO_AGENT_API_KEY: z.string().min(1).optional(),
     DEMO_MERCHANT_URL: z.string().url().optional(),
     CRON_SECRET: z.string().min(32).optional(),
-    // ed25519 secret key (base64 of the 64-byte tweetnacl secretKey) used to
-    // sign payment attestations merchants verify. Publish the matching pubkey.
-    // Validate the decoded length at boot so a bad key fails fast, not at first sign.
+    // ed25519 secret (base64 of the 64-byte tweetnacl secretKey) for signing
+    // payment attestations; validated at boot. Publish the matching pubkey.
     OBSCURA_ATTESTATION_SECRET: z
       .string()
       .refine((s) => Buffer.from(s, "base64").length === 64, {

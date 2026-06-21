@@ -26,8 +26,8 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done (tested+verified) · `[—
     wired into `x402/sign`; env `OBSCURA_ATTESTATION_SECRET`; keygen at
     `apps/web/scripts/gen-attestation-key.ts`.
   - Merchant SDK verifies the signature against Obscura's published pubkey +
-    freshness + in-window single-use → `merchant-sdk/src/attestation.ts`
-    (`verifyAttestation`), wired into `verifyEnvelope`; new required config
+    freshness (`attestation.ts`) + in-window single-use (queueSig replay map in
+    `express.ts`), wired into `verifyEnvelope`; new required config
     `obscuraAttestationPublicKey`.
   - **Golden test vector pinned identically in both packages** so the canonical
     message can't drift. 18 tests total green (web 6, merchant-sdk 12), all

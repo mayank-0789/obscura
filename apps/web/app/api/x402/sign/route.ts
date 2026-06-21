@@ -92,9 +92,8 @@ async function performSign(input: {
 }): Promise<Response> {
   const { agent, budget, body, requirements, amount } = input;
 
-  // Recipient must be an active, registered Obscura merchant. Otherwise funds
-  // leave the agent into a note no claim daemon will ever sweep — debited, marked
-  // confirmed, unclaimable, no error. Validate BEFORE any cap debit / note mint.
+  // Recipient must be an active registered merchant, else funds leave into an
+  // unclaimable note. Check before any cap debit / note mint.
   const [merchant] = await db
     .select({ id: merchants.id })
     .from(merchants)
@@ -109,11 +108,8 @@ async function performSign(input: {
     return apiError("bad_request", "payTo is not an active registered merchant");
   }
 
-  // Lazy period reset (replaces the monthly cron). On reset we RE-DERIVE capUsdg
-  // from capInr at the current FX rate so a "₹X/month" cap doesn't silently drift
-  // with USD/INR. The FX fetch only happens when a reset is actually due (≤ once
-  // per agent per month), not on every spend. Idempotent: the UPDATE's predicate
-  // no-ops if another request already reset.
+  // Lazy monthly reset: re-derive capUsdg from capInr at the current FX rate so a
+  // fixed-INR cap doesn't drift. FX fetch runs only when a reset is due.
   const dueReset = sql`${budgets.agentId} = ${agent.id} AND ${budgets.period} = 'monthly' AND now() - ${budgets.periodStart} >= interval '1 month'`;
   const [due] = await db
     .select({ capInr: budgets.capInr })
@@ -351,12 +347,9 @@ type UmbraPaymentEnvelope = {
   proofSignature: string;
   queueSignature: string;
   callbackSignature?: string;
-  /** S2: Obscura's ed25519 signature over the payment (base64). The merchant
-   * verifies this — the mixer hides recipient/amount on-chain, so this signed
-   * attestation is the merchant's trust anchor. */
+  // Obscura's ed25519 signature over the payment (base64); the merchant verifies it.
   attestation: string;
-  /** Stringified unix-ms timestamp the attestation was signed at (freshness). */
-  attestedAt: string;
+  attestedAt: string; // unix-ms string the attestation was signed at (freshness)
 };
 
 function encodePaymentHeader(envelope: UmbraPaymentEnvelope): string {

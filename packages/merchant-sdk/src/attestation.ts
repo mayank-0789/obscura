@@ -1,13 +1,7 @@
 import { PublicKey } from "@solana/web3.js";
 import nacl from "tweetnacl";
 
-/**
- * Fields covered by the Obscura payment attestation. The Obscura backend signs
- * these (it holds the decrypted truth the mixer hides on-chain); the merchant
- * verifies the signature against Obscura's published public key. This is the
- * trust anchor for S2 — the mixer makes on-chain recipient/amount verification
- * impossible, so we rely on Obscura's signed attestation instead.
- */
+// Fields Obscura signs so the merchant can verify a payment the mixer hides on-chain.
 export type AttestationFields = {
   network: string;
   asset: string;
@@ -15,8 +9,7 @@ export type AttestationFields = {
   recipient: string;
   resource: string;
   queueSignature: string;
-  /** Stringified unix-ms timestamp the backend signed at (freshness). */
-  attestedAt: string;
+  attestedAt: string; // unix-ms string, for freshness
 };
 
 /**

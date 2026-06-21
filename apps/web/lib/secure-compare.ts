@@ -1,11 +1,8 @@
 import "server-only";
 import { timingSafeEqual } from "node:crypto";
 
-/**
- * Constant-time string compare for secrets/tokens. On a length mismatch it burns
- * a dummy compare against a zero buffer so response latency doesn't reveal the
- * expected length. Use this for every secret/token comparison — never `===`.
- */
+// Constant-time secret compare; burns a dummy compare on length mismatch so
+// latency doesn't leak the length. Use instead of ===.
 export function constantTimeEqual(provided: string, expected: string): boolean {
   const a = Buffer.from(provided, "utf8");
   const b = Buffer.from(expected, "utf8");
