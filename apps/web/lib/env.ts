@@ -1,5 +1,6 @@
 import { createEnv } from "@t3-oss/env-nextjs";
 import { z } from "zod";
+import { assertEnvConsistency } from "./env-consistency";
 
 export const env = createEnv({
   server: {
@@ -85,3 +86,13 @@ export const env = createEnv({
   skipValidation: !!process.env.SKIP_ENV_VALIDATION,
   emptyStringAsUndefined: true,
 });
+
+// Refuse to boot a mis-wired environment (prod on devnet config, or vice versa).
+if (typeof window === "undefined" && !process.env.SKIP_ENV_VALIDATION) {
+  assertEnvConsistency({
+    umbraNetwork: env.UMBRA_NETWORK,
+    solanaCluster: env.NEXT_PUBLIC_SOLANA_CLUSTER,
+    stablecoinMint: env.STABLECOIN_MINT,
+    dodoEnvironment: env.DODO_ENVIRONMENT,
+  });
+}

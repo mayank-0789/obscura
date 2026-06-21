@@ -88,6 +88,34 @@ From the brainstorming session — settled, so we don't re-litigate on resume:
 **Still OPEN (decide after probe):** direct (linkable) vs mixer/UTXO (unlinkable)
 exit path. Probe NOT yet written (deferred by request).
 
+## Folded in from the full-SDK study (2026-06-21) — also part of this track
+
+A 16-agent study of the whole SDK vs our usage (4 confirmed findings) surfaced two
+money-safety primitives we don't use yet. Both belong on the cash-out track because
+they share the exit/recovery machinery.
+
+- **Stranded-fund recovery (F1, HIGH).** When an Arcium MPC callback never finalizes,
+  custodial USDG sits staged in the pool ATA and today the only remedy is manual
+  on-chain surgery (deposit path throws "manual reconciliation needed"; sign path
+  holds the cap pending). The SDK ships `getStagedSplRecovererFunction`
+  (`account/index.d.ts:453`; native SOL = `getStagedSolRecovererFunction:236`) which
+  sweeps it back in **one call, no MPC/ZK** — pool ATA + token program auto-derived.
+  Returned fn: `(mint, amount, destinationAta, optionalData?, hooks?) => Promise<sig>`.
+  → Build a guarded operator recovery routine alongside withdraw (same Umbra exit
+    surface). Most directly fits the Dodo deposit path's staged-SPL scenario.
+- **On-chain recipient registration check (F2, MEDIUM).** Before minting a receiver
+  note we only check our own DB (`merchants.umbraStatus='active'`), which can drift
+  from chain. `getUserAccountQuerierFunction` (`query/index.d.ts`) returns the decoded
+  account with `isUserAccountX25519KeyRegistered`; asserting `state==='exists'` + key
+  registered is the authoritative pre-send guard. **Post-beta hardening** — adds a
+  hot-path round-trip; the DB check (we control registration) suffices for beta.
+- **F4 = this exact withdraw path**, confirmed: `getETAIntoATAWithdrawerFunction` is
+  what refunds, dispute clawbacks, and merchant cash-out all use. No new work.
+- **No "wrong" findings** — our Umbra usage is correct and not over-complicated. The
+  only simplify was a 4-line wss-URL regex duplicated across `umbra.ts` + 2 scripts
+  (F5, LOW); left as-is — its other half is the master-seed key derivation, not worth
+  churning crown-jewel address derivation for marginal dedup.
+
 ## The empirical probe (proposed, devnet only)
 A throwaway script: register a test subject, deposit a tiny USDC amount to its ETA,
 then withdraw to (a) a fresh wallet with no ATA and (b) a wallet with a pre-created
