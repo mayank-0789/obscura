@@ -7,6 +7,7 @@ import { env } from "@/lib/env";
 import { createReceiverClaimableUtxo, getEncryptedBalance } from "@/lib/umbra";
 import { signAttestation } from "@/lib/attestation";
 import { quoteInrToUsdg } from "@/lib/fx";
+import { debitCap } from "@/lib/budget-ops";
 import { acquireInFlight, releaseInFlight } from "@/lib/inflight";
 import { getInFlightStore } from "@/lib/ratelimit";
 import { PublicKey } from "@obscura-app/solana";
@@ -148,18 +149,11 @@ async function performSign(input: {
     );
   }
 
-  // Atomicity is SQL-level (no wrapping tx): the UPDATE's cap predicate makes
-  // empty RETURNING ⇒ over_cap; if the INSERT fails, safeRevertCap undoes the
-  // increment via GREATEST(.., 0).
+  // Atomic, SQL-level cap debit (over-cap affects no rows). Integration-tested in
+  // budget-ops; if the INSERT below fails, safeRevertCap undoes it via GREATEST.
   const merchantHost = safeHost(body.resourceUrl);
-  const [updatedBudget] = await db
-    .update(budgets)
-    .set({ spentUsdg: sql`${budgets.spentUsdg} + ${amount}` })
-    .where(
-      sql`${budgets.agentId} = ${agent.id} AND ${budgets.spentUsdg} + ${amount} <= ${budgets.capUsdg}`,
-    )
-    .returning({ id: budgets.id });
-  if (!updatedBudget) {
+  const debited = await debitCap(db, { agentId: agent.id, amount });
+  if (!debited) {
     return apiError("over_cap", `amount ${amount} would exceed monthly cap`);
   }
 

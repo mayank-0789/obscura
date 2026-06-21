@@ -1,10 +1,11 @@
 import { Connection } from "@solana/web3.js";
 import { and, asc, eq, isNotNull, lt, sql } from "drizzle-orm";
-import { db, budgets, transactions } from "@/lib/db";
+import { db, transactions } from "@/lib/db";
 import { apiOk } from "@/lib/api";
 import { env } from "@/lib/env";
 import { cronAuthGuard } from "@/lib/cron-auth";
 import { decideReconcileAction } from "@/lib/reconcile";
+import { revertCapForPeriod } from "@/lib/budget-ops";
 
 const MIN_AGE_SECONDS = 120;
 // Past this age with no Helius confirm, a pending spend is dead-lettered to
@@ -141,22 +142,13 @@ export async function GET(req: Request): Promise<Response> {
       continue;
     }
 
-    await db
-      .update(budgets)
-      .set({
-        spentUsdg: sql`GREATEST(${budgets.spentUsdg} - ${row.amountUsdg}, 0)`,
-        updatedAt: sql`now()`,
-      })
-      .where(
-        and(
-          eq(budgets.agentId, row.agentId),
-          eq(budgets.period, "monthly"),
-          // Only revert against the period the spend was charged in. If the budget
-          // has since reset (periodStart now AFTER the spend), skip — reverting
-          // would wrongly under-count the fresh period and inflate the cap.
-          sql`${budgets.periodStart} <= ${row.createdAt}`,
-        ),
-      );
+    // Period-aware cap revert (integration-tested in budget-ops): only reverts
+    // when the spend belongs to the current period, never across a reset boundary.
+    await revertCapForPeriod(db, {
+      agentId: row.agentId,
+      amount: row.amountUsdg,
+      chargedAt: row.createdAt,
+    });
     console.log(
       `[cron/reconcile] tx=${row.id} sig=${row.queueSignature.slice(0, 8)}… failed → marked failed + cap reverted`,
     );

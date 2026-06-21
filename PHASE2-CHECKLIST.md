@@ -6,7 +6,12 @@
 Legend: `[ ]` todo · `[~]` in progress · `[x]` done (tested+verified) · `[—]` deferred
 
 ## Foundation
-- [x] **Test runner** — vitest installed in `apps/web` (`pnpm test`), `vitest.config.ts` added.
+- [x] **Test runner** — vitest in `apps/web` + both SDK packages (`pnpm test`).
+- [x] **Money-path integration harness** — pglite (in-process Postgres) test DB that
+  applies the real Drizzle migrations (`tests/helpers/test-db.ts`). Cap ops extracted
+  to `lib/budget-ops.ts` (injectable `DB`), wired into `x402/sign` + reconcile, and
+  integration-tested against real Postgres (atomic over-cap reject, period-aware
+  revert). 48 tests total across the repo.
 
 ## Ship-stoppers (the gate)
 - [x] **S1 — reconcile must not confirm on queue-tx success** — `lib/reconcile.ts`
