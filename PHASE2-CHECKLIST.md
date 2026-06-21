@@ -109,7 +109,9 @@ Still open from the audit:
 - [ ] Rate limits keyed off trusted proxy IP (not raw XFF)
 
 ## Monitoring
-- [ ] Alerting on stuck/in-flight payments
+- [x] Alerting on stuck/in-flight payments — `GET /api/cron/monitor` (read-only)
+  counts pending spends/topups older than 30m + `uncertain` rows and logs an
+  error-level ALERT when money is wedged (wire log-aggregation alerting to it).
 
 ## Out of this pass
 - [—] User cash-out / refund + withdraw path — parked (see `UMBRA-WITHDRAW-FINDINGS.md`)
