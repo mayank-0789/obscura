@@ -91,6 +91,7 @@ async function performSign(input: {
   amount: bigint;
 }): Promise<Response> {
   const { agent, budget, body, requirements, amount } = input;
+  const t0 = Date.now(); // hot-path timing (Phase 3 measure-first)
 
   // Recipient must be an active registered merchant, else funds leave into an
   // unclaimable note. Check before any cap debit / note mint.
@@ -180,12 +181,14 @@ async function performSign(input: {
   }
 
   try {
+    const tBeforeMixer = Date.now();
     const result = await createReceiverClaimableUtxo({
       fromSubject: "agent",
       fromSubjectId: agent.id,
       recipientEtaAddress: requirements.payTo,
       amountMicros: amount,
     });
+    const mixerMs = Date.now() - tBeforeMixer;
 
     const settlement = classifyCallback(result.callbackStatus);
     await db
@@ -258,6 +261,10 @@ async function performSign(input: {
       attestation,
       attestedAt,
     });
+    // Hot-path timing: pre-mixer (DB+balance) vs mixer (ZK+MPC) vs total.
+    console.info(
+      `[x402/sign] timing preMixer=${tBeforeMixer - t0}ms mixer=${mixerMs}ms total=${Date.now() - t0}ms`,
+    );
     return apiOk({ paymentSignatureHeader });
   } catch (err) {
     console.error(
