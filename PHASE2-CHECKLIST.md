@@ -105,8 +105,12 @@ Still open from the audit:
 - [ ] SSE connection counters → Redis + caps
 
 ## Abuse hardening
-- [ ] Demo SSE per-IP + global cap
-- [ ] Rate limits keyed off trusted proxy IP (not raw XFF)
+- [x] Rate limits keyed off trusted proxy IP (not raw XFF) — shared `clientIp`
+  helper takes the rightmost XFF entry (trusted edge), used by demo/run + helius
+  webhook. TDD'd (web). Assumes a single trusted proxy (Railway).
+- [—] Demo SSE per-IP + global cap / SSE per-merchant counter → Redis — DEFERRED
+  (soft connection caps; correct long-lived-connection counting in Redis needs a
+  heartbeat-TTL design). In-process caps are fine single-instance.
 
 ## Monitoring
 - [x] Alerting on stuck/in-flight payments — `GET /api/cron/monitor` (read-only)

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { env } from "@/lib/env";
 import { checkLimit } from "@/lib/ratelimit";
+import { clientIp as resolveClientIp } from "@/lib/client-ip";
 import {
   isDemoEndpoint,
   runDemoSpend,
@@ -133,9 +134,10 @@ function jsonError(status: number, code: string, message: string): Response {
 }
 
 function extractClientIp(req: Request): string {
-  const fwd = req.headers.get("x-forwarded-for");
-  if (fwd) return fwd.split(",")[0]!.trim();
-  return req.headers.get("x-real-ip") ?? "0.0.0.0";
+  return resolveClientIp(
+    req.headers.get("x-forwarded-for"),
+    req.headers.get("x-real-ip"),
+  );
 }
 
 // Hash + truncate to 4 hex chars for "IP …a04" display; raw IP is never logged or shown.

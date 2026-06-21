@@ -13,6 +13,7 @@ import { eventBroker, merchantPaymentTopic } from "@/lib/event-broker";
 import { checkLimit } from "@/lib/ratelimit";
 import { getConnection } from "@/lib/solana";
 import { shortAddr } from "@/lib/log-redact";
+import { clientIp } from "@/lib/client-ip";
 
 // Pin to nodejs — the in-process eventBroker singleton is process-pinned, so
 // flipping to edge would silently break realtime SSE updates.
@@ -58,10 +59,10 @@ export async function POST(req: Request) {
     return new Response(null, { status: 401 });
   }
 
-  const sourceIp =
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-    req.headers.get("x-real-ip") ??
-    "0.0.0.0";
+  const sourceIp = clientIp(
+    req.headers.get("x-forwarded-for"),
+    req.headers.get("x-real-ip"),
+  );
   const ok = await checkLimit("helius-webhook", sourceIp, 600, "1 m");
   if (!ok) {
     console.warn(`[helius-webhook] rate-limited source=${sourceIp}`);
