@@ -10,9 +10,12 @@ import { apiOk } from "@/lib/api";
 import { env } from "@/lib/env";
 import { cronAuthGuard } from "@/lib/cron-auth";
 import { buildSubjectUmbraClient } from "@/lib/umbra";
+import { tryAcquireLock, releaseLock } from "@/lib/ratelimit";
 
 // Bounded per tick to stay under the serverless deadline (one Groth16 claim ≈ 30s).
 const PER_INVOCATION_MERCHANT_LIMIT = 2;
+// Per-merchant lock TTL — covers a slow claim, auto-expires if a run crashes.
+const CLAIM_LOCK_TTL_MS = 5 * 60 * 1000;
 
 interface MerchantClaimSummary {
   merchantId: string;
@@ -53,14 +56,26 @@ export async function GET(req: Request): Promise<Response> {
   }
 
   const summaries: MerchantClaimSummary[] = [];
+  let skippedLocked = 0;
   for (const m of activeMerchants) {
-    const summary = await claimForMerchant(m.id);
-    summaries.push(summary);
+    // Per-merchant lock: never let two overlapping runs (cron overlap / multiple
+    // instances) claim the same merchant's notes concurrently.
+    const lockKey = `claim:merchant:${m.id}`;
+    if (!(await tryAcquireLock(lockKey, CLAIM_LOCK_TTL_MS))) {
+      skippedLocked += 1;
+      continue;
+    }
+    try {
+      summaries.push(await claimForMerchant(m.id));
+    } finally {
+      await releaseLock(lockKey);
+    }
   }
 
   return apiOk({
     ok: true,
     merchants: activeMerchants.length,
+    skippedLocked,
     summaries,
     elapsedMs: Date.now() - startedAt,
   });

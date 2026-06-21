@@ -6,6 +6,9 @@ import { agentAuthGuard } from "@/lib/agent-auth";
 import { env } from "@/lib/env";
 import { createReceiverClaimableUtxo, getEncryptedBalance } from "@/lib/umbra";
 import { signAttestation } from "@/lib/attestation";
+import { quoteInrToUsdg } from "@/lib/fx";
+import { acquireInFlight, releaseInFlight } from "@/lib/inflight";
+import { getInFlightStore } from "@/lib/ratelimit";
 import { PublicKey } from "@obscura-app/solana";
 import type { PaymentRequired, PaymentRequirements } from "x402-solana";
 import {
@@ -23,11 +26,10 @@ const CLUSTER_CAIP2: Record<string, string> = {
   "mainnet-beta": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
 };
 
-// In-flight fingerprint Set + per-agent concurrency cap: idempotency on client
-// retry (collapses duplicate spend intent) + bounds CPU/RPC under abuse.
-const inFlightFingerprints = new Set<string>();
-const inFlightPerAgent = new Map<string, number>();
+// In-flight guard (Redis-backed → multi-instance safe; in-memory fallback in dev):
+// idempotency on client retry (collapses duplicate spend intent) + per-agent cap.
 const PER_AGENT_INFLIGHT_LIMIT = 3;
+const INFLIGHT_TTL_MS = 90_000; // > sign timeout; auto-frees a crashed request
 
 function signFingerprint(
   agentId: string,
@@ -64,34 +66,18 @@ export async function POST(req: Request) {
   const amount = BigInt(requirements.amount);
 
   const fingerprint = signFingerprint(agent.id, body.resourceUrl, requirements);
-  if (inFlightFingerprints.has(fingerprint)) {
-    return apiError(
-      "conflict",
-      "duplicate spend request already in flight; do not retry",
-    );
-  }
-  const currentInFlight = inFlightPerAgent.get(agent.id) ?? 0;
-  if (currentInFlight >= PER_AGENT_INFLIGHT_LIMIT) {
-    return apiError(
-      "rate_limited",
-      `agent has ${currentInFlight} spends in flight; max ${PER_AGENT_INFLIGHT_LIMIT}`,
-    );
-  }
-  inFlightFingerprints.add(fingerprint);
-  inFlightPerAgent.set(agent.id, currentInFlight + 1);
+  const store = getInFlightStore();
+  const acquired = await acquireInFlight(store, {
+    fingerprint,
+    agentId: agent.id,
+    limit: PER_AGENT_INFLIGHT_LIMIT,
+    ttlMs: INFLIGHT_TTL_MS,
+  });
+  if (!acquired.ok) return apiError(acquired.code, acquired.message);
   try {
-    return await performSign({
-      agent,
-      budget,
-      body,
-      requirements,
-      amount,
-    });
+    return await performSign({ agent, budget, body, requirements, amount });
   } finally {
-    inFlightFingerprints.delete(fingerprint);
-    const next = (inFlightPerAgent.get(agent.id) ?? 1) - 1;
-    if (next <= 0) inFlightPerAgent.delete(agent.id);
-    else inFlightPerAgent.set(agent.id, next);
+    await releaseInFlight(store, { fingerprint, agentId: agent.id });
   }
 }
 
@@ -121,17 +107,29 @@ async function performSign(input: {
     return apiError("bad_request", "payTo is not an active registered merchant");
   }
 
-  // Lazy period reset (replaces the monthly cron). Idempotent.
-  await db
-    .update(budgets)
-    .set({
-      spentUsdg: sql`0`,
-      periodStart: sql`now()`,
-      updatedAt: sql`now()`,
-    })
-    .where(
-      sql`${budgets.agentId} = ${agent.id} AND ${budgets.period} = 'monthly' AND now() - ${budgets.periodStart} >= interval '1 month'`,
-    );
+  // Lazy period reset (replaces the monthly cron). On reset we RE-DERIVE capUsdg
+  // from capInr at the current FX rate so a "₹X/month" cap doesn't silently drift
+  // with USD/INR. The FX fetch only happens when a reset is actually due (≤ once
+  // per agent per month), not on every spend. Idempotent: the UPDATE's predicate
+  // no-ops if another request already reset.
+  const dueReset = sql`${budgets.agentId} = ${agent.id} AND ${budgets.period} = 'monthly' AND now() - ${budgets.periodStart} >= interval '1 month'`;
+  const [due] = await db
+    .select({ capInr: budgets.capInr })
+    .from(budgets)
+    .where(dueReset)
+    .limit(1);
+  if (due) {
+    const { usdg: newCapUsdg } = await quoteInrToUsdg(due.capInr);
+    await db
+      .update(budgets)
+      .set({
+        spentUsdg: sql`0`,
+        capUsdg: newCapUsdg,
+        periodStart: sql`now()`,
+        updatedAt: sql`now()`,
+      })
+      .where(dueReset);
+  }
 
   // Balance pre-check is racy under concurrent spends — acceptable; worst case is a wasted prove.
   try {

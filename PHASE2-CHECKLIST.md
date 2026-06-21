@@ -76,9 +76,14 @@ Still open from the audit:
   + `agedOut`, web 10/10). Apply via `drizzle-kit push`/migrate to the fresh DBs.
 - [ ] Tag tx with charging period; skip cap-revert across a period boundary
 - [~] Agent SDK: post-send `network_error` terminal ✅ (TDD, `isRetryableSignError`,
-  4/4 tests) + durable idempotency key ⬜ (the cross-instance dedupe half remains)
-- [ ] Re-derive `cap_usdg` from `cap_inr` on period reset
-- [ ] Merchant earnings: exclude queue-only-confirmed rows (follows from S1)
+  4/4 tests) + durable idempotency key — now largely covered: the Redis in-flight
+  fingerprint guard dedups retries cross-instance, and `network_error` is terminal.
+  A deeper tx-table idempotency check remains a follow-up.
+- [x] Re-derive `cap_usdg` from `cap_inr` on period reset — done; FX re-quote only
+  runs when a reset is actually due (not on the hot path).
+- [x] Merchant earnings: exclude queue-only-confirmed rows — RESOLVED BY S1.
+  Reconcile no longer rubber-stamps, so every `confirmed` spend is a real
+  Helius-observed settlement; the earnings SUM is already correct.
 - [x] **Helius webhook confirm `status='pending'` guard** — `webhooks/helius/route.ts`
   the confirm UPDATE is now atomic on `status='pending'`, so a late transfer can't
   resurrect a `failed`/cap-reverted row. *(Found during S1 verification.)*
@@ -87,8 +92,12 @@ Still open from the audit:
   low severity since challenge+verify use the same computed value. Track for v2.
 
 ## Multi-instance / reliability
-- [ ] In-flight double-spend guard → Redis
-- [ ] Lock the claim daemon (one run per merchant)
+- [x] In-flight double-spend guard → Redis — `lib/inflight.ts` (store-agnostic,
+  unit-tested) + Redis-backed store (Upstash SET NX + agent counters) with
+  in-memory fallback; wired into `x402/sign`. Dedup + per-agent cap now hold
+  across instances.
+- [x] Lock the claim daemon (one run per merchant) — Redis per-merchant lock
+  (`tryAcquireLock`/`releaseLock`) around `claimForMerchant`; in-memory no-op in dev.
 - [ ] SSE connection counters → Redis + caps
 
 ## Abuse hardening
