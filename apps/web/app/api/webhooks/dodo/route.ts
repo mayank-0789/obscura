@@ -18,6 +18,7 @@ import { apiError, apiOk } from "@/lib/api";
 import { verifyDodoWebhook, WebhookVerifyError } from "@/lib/dodo/webhook";
 import { calculateTopupBreakdown } from "@/lib/pricing";
 import { depositTreasuryToEncryptedAccount } from "@/lib/umbra";
+import { shortAddr } from "@/lib/log-redact";
 import { assertU64 } from "@umbra-privacy/sdk/types";
 
 // Sentinel on transactions.memo while the Umbra deposit is in-flight. Cleared on success.
@@ -157,8 +158,7 @@ async function creditAgentForPayment(event: PaymentSucceededWebhookEvent) {
   const metadata = PaymentMetadata.parse(event.data.metadata);
   const paymentId = event.data.payment_id;
   console.info(
-    `[topup ${paymentId}] payment.succeeded agent=${metadata.agent_id} ` +
-      `paise=${metadata.amount_inr_paise} rate=${metadata.rate_snapshot}`,
+    `[topup ${paymentId}] payment.succeeded agent=${metadata.agent_id}`,
   );
 
   // Defense-in-depth: amount/currency mismatch guards.
@@ -176,9 +176,7 @@ async function creditAgentForPayment(event: PaymentSucceededWebhookEvent) {
         `(check Dodo product: Pay What You Want + no discount code)`,
     );
   }
-  console.info(
-    `[topup ${paymentId}] guards passed currency=INR paise=${expectedPaise}`,
-  );
+  console.info(`[topup ${paymentId}] guards passed currency=INR`);
 
   const [existingTx] = await db
     .select({
@@ -236,17 +234,15 @@ async function creditAgentForPayment(event: PaymentSucceededWebhookEvent) {
   }
   console.info(
     `[topup ${paymentId}] agent loaded id=${agent.id} ` +
-      `etaAddress=${agent.etaAddress} umbraStatus=${agent.umbraStatus}`,
+      `etaAddress=${shortAddr(agent.etaAddress)} umbraStatus=${agent.umbraStatus}`,
   );
 
   const inrPaise = expectedPaise;
   const rate = Number(metadata.rate_snapshot);
   const { usdgMicros } = calculateTopupBreakdown(inrPaise, rate);
   assertU64(usdgMicros);
-  console.info(
-    `[topup ${paymentId}] breakdown ${inrPaise} paise @ rate=${rate} → ` +
-      `${usdgMicros} micros (~$${(Number(usdgMicros) / 1_000_000).toFixed(2)} USDC)`,
-  );
+  // Privacy: amounts dropped from logs; paymentId correlates for debugging.
+  console.info(`[topup ${paymentId}] breakdown computed → calling deposit`);
 
   const pendingTxId =
     existingTx?.id ??
@@ -313,9 +309,8 @@ async function creditAgentForPayment(event: PaymentSucceededWebhookEvent) {
     })
     .where(eq(transactions.id, pendingTxId));
   console.info(
-    `[topup ${paymentId}] ✓ tx ${pendingTxId} confirmed — ` +
-      `$${(Number(usdgMicros) / 1_000_000).toFixed(2)} USDC landed in encrypted account ` +
-      `${agent.etaAddress} callbackSig=${result.callbackSignature ?? "(none)"}`,
+    `[topup ${paymentId}] ✓ tx ${pendingTxId} confirmed — landed in encrypted ` +
+      `account ${shortAddr(agent.etaAddress)} callbackSig=${result.callbackSignature ?? "(none)"}`,
   );
 }
 
@@ -324,7 +319,7 @@ async function recordPaymentFailed(
 ): Promise<void> {
   console.info(
     `[dodo/webhook] payment.failed payment_id=${event.data.payment_id} ` +
-      `amount=${event.data.total_amount} currency=${event.data.currency}`,
+      `currency=${event.data.currency}`,
   );
 }
 

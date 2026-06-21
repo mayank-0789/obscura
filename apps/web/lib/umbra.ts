@@ -40,18 +40,13 @@ import {
 } from "@umbra-privacy/sdk/zk-prover";
 import { env } from "@/lib/env";
 import { getConnection, getStablecoinMint, getTreasury } from "@/lib/solana";
+import { shortAddr } from "@/lib/log-redact";
 
 export type UmbraSubject = "agent" | "merchant";
 
 // `v1` bump rotates every subject key. Trailing pipe is a delimiter that
 // prevents HMAC prefix collisions across IDs.
 const DOMAIN_SEPARATOR_PREFIX = "umbra/v1/" as const;
-
-// Truncate ETA addresses in logs — full addresses would leak recipient identity.
-function shortAddr(addr: string): string {
-  if (addr.length <= 12) return addr;
-  return `${addr.slice(0, 6)}…`;
-}
 
 function buildDomainSeparator(subject: UmbraSubject): string {
   return `${DOMAIN_SEPARATOR_PREFIX}${subject}-signing-key|`;
@@ -147,7 +142,7 @@ export async function fundSubjectAddressIfNeeded(
   const balance = await connection.getBalance(recipient);
   if (balance >= SUBJECT_UMBRA_SOL_TARGET) {
     console.info(
-      `[umbra/sol-fund] address=${etaAddress} balance=${balance} ` +
+      `[umbra/sol-fund] address=${shortAddr(etaAddress)} balance=${balance} ` +
         `≥ target=${SUBJECT_UMBRA_SOL_TARGET} — skip`,
     );
     return;
@@ -156,11 +151,11 @@ export async function fundSubjectAddressIfNeeded(
   const treasury = getTreasury();
   const lamports = SUBJECT_UMBRA_SOL_TARGET - balance;
   console.info(
-    `[umbra/sol-fund] address=${etaAddress} balance=${balance} ` +
+    `[umbra/sol-fund] address=${shortAddr(etaAddress)} balance=${balance} ` +
       `target=${SUBJECT_UMBRA_SOL_TARGET} → sending ${lamports} lamports from treasury`,
   );
   const sig = await sendSolFromTreasury(connection, recipient, lamports, treasury);
-  console.info(`[umbra/sol-fund] address=${etaAddress} ✓ sig=${sig}`);
+  console.info(`[umbra/sol-fund] address=${shortAddr(etaAddress)} ✓ sig=${sig}`);
 }
 
 async function sendSolFromTreasury(
@@ -244,9 +239,10 @@ export async function depositTreasuryToEncryptedAccount(input: {
     false,
     TOKEN_PROGRAM_ID,
   );
+  // Privacy: never log the exact deposit amount (it's the user's top-up size).
   console.info(
     `[umbra/deposit] SPL transfer treasury → ${input.subject}=${input.subjectId} ` +
-      `mint=${mintBase58} amountMicros=${input.amountMicros}`,
+      `mint=${mintBase58}`,
   );
   const transferTx = new Transaction().add(
     createAssociatedTokenAccountIdempotentInstruction(

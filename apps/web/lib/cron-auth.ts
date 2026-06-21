@@ -1,6 +1,7 @@
 import "server-only";
 import { env } from "@/lib/env";
 import { apiError } from "@/lib/api";
+import { constantTimeEqual } from "@/lib/secure-compare";
 
 /**
  * Bearer guard for `/api/cron/*`. Fail-closed in production (forgotten env
@@ -26,6 +27,6 @@ export function cronAuthGuard(req: Request): Response | null {
   const header = req.headers.get("authorization");
   if (!header) return apiError("missing_token");
   const expected = `Bearer ${secret}`;
-  if (header !== expected) return apiError("invalid_token");
+  if (!constantTimeEqual(header, expected)) return apiError("invalid_token");
   return null;
 }

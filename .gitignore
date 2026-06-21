@@ -43,3 +43,6 @@ scripts/devnet-wallets/
 
 # Per-subject scan cursors written by scripts/umbra-claim-daemon.ts.
 scripts/.scan-state/
+
+# AI session transcripts (kept locally, not committed)
+*-session.jsonl

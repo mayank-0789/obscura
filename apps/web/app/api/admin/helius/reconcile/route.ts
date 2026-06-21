@@ -1,8 +1,8 @@
-import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { db, merchants } from "@/lib/db";
 import { env } from "@/lib/env";
 import { reconcileMerchantPayoutAddresses } from "@/lib/helius";
+import { constantTimeEqual } from "@/lib/secure-compare";
 
 export async function POST(req: Request) {
   if (!env.ADMIN_API_TOKEN) {
@@ -16,7 +16,7 @@ export async function POST(req: Request) {
     .get("authorization")
     ?.replace(/^Bearer\s+/i, "")
     .trim();
-  if (!token || !constantTimeTokenCheck(token, env.ADMIN_API_TOKEN)) {
+  if (!token || !constantTimeEqual(token, env.ADMIN_API_TOKEN)) {
     return NextResponse.json({ error: "invalid_token" }, { status: 401 });
   }
 
@@ -45,17 +45,4 @@ export async function POST(req: Request) {
     console.error("[admin/helius/reconcile] failed:", err);
     return NextResponse.json({ error: "reconcile_failed" }, { status: 500 });
   }
-}
-
-// Constant-time compare; on length mismatch, burn a dummy compare so latency
-// doesn't reveal the expected length.
-function constantTimeTokenCheck(provided: string, expected: string): boolean {
-  const a = Buffer.from(provided, "utf8");
-  const b = Buffer.from(expected, "utf8");
-  if (a.length !== b.length) {
-    const zero = Buffer.alloc(b.length);
-    timingSafeEqual(zero, b);
-    return false;
-  }
-  return timingSafeEqual(a, b);
 }

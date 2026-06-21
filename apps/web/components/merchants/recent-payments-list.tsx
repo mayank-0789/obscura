@@ -55,7 +55,7 @@ export function RecentPaymentsList({
 function PaymentRow({ tx }: { tx: MerchantTransaction }) {
   const when = timeAgo(new Date(tx.createdAt));
   const hostLabel = tx.merchantHost ?? "—";
-  const payerShort = shortId(tx.agentId);
+  const payerShort = shortId(tx.payerRef);
   const solscanUrl = tx.solanaSig
     ? env.NEXT_PUBLIC_SOLANA_CLUSTER === "mainnet-beta"
       ? `https://solscan.io/tx/${tx.solanaSig}`

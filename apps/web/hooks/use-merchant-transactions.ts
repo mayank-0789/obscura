@@ -6,7 +6,7 @@ import { useAuthedFetch } from "@/hooks/use-authed-fetch";
 
 export type MerchantTransaction = {
   id: string;
-  agentId: string;
+  payerRef: string;
   amountUsdg: string;
   counterparty: string;
   merchantHost: string | null;

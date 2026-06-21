@@ -5,6 +5,7 @@ import {
   decodeMerchantTxCursor,
   getMerchantTransactions,
 } from "@/lib/merchant-queries";
+import { payerPseudonym } from "@/lib/pseudonym";
 
 const QuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).optional().default(50),
@@ -41,7 +42,9 @@ export async function GET(req: Request) {
   return apiOk({
     transactions: rows.map((r) => ({
       id: r.id,
-      agentId: r.agentId,
+      // Per-merchant pseudonym — never expose the raw payer agentId (lets a
+      // merchant correlate a payer across merchants / with the real id).
+      payerRef: payerPseudonym(ctx.merchant.id, r.agentId),
       amountUsdg: r.amountUsdg.toString(),
       counterparty: r.counterparty,
       merchantHost: r.merchantHost,
