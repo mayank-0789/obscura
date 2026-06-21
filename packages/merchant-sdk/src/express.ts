@@ -1,5 +1,6 @@
 import { Connection, PublicKey } from "@solana/web3.js";
 import type { ChargeConfig, MerchantSdkConfig } from "./types.js";
+import { checkAttestation } from "./attestation.js";
 
 type ExpressLikeReq = {
   headers: Record<string, string | string[] | undefined>;
@@ -30,6 +31,7 @@ const DEFAULT_MAINNET_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const DEFAULT_DEVNET_RPC = "https://api.devnet.solana.com";
 const DEFAULT_MAINNET_RPC = "https://api.mainnet-beta.solana.com";
 const DEFAULT_REPLAY_WINDOW_MS = 5 * 60 * 1000;
+const DEFAULT_ATTESTATION_MAX_AGE_MS = 10 * 60 * 1000;
 const PAYMENT_SCHEME = "umbra-mixer-v1" as const;
 
 export type PaymentRequirements = {
@@ -54,6 +56,10 @@ type UmbraMixerEnvelope = {
   proofSignature: string;
   queueSignature: string;
   callbackSignature?: string;
+  /** S2: Obscura's ed25519 signature over the payment (base64). */
+  attestation?: string;
+  /** Stringified unix-ms timestamp the attestation was signed at. */
+  attestedAt?: string;
 };
 
 export type ObscuraMerchantClient = {
@@ -69,6 +75,16 @@ export function obscura(config: MerchantSdkConfig): ObscuraMerchantClient {
       "@obscura-app/merchant-sdk: merchantEtaAddress is not a valid Solana pubkey",
     );
   }
+  if (!config.obscuraAttestationPublicKey) {
+    throw new Error(
+      "@obscura-app/merchant-sdk: obscuraAttestationPublicKey is required (get it from Obscura's docs) — it's how payments are verified",
+    );
+  }
+  if (!isValidPubkey(config.obscuraAttestationPublicKey)) {
+    throw new Error(
+      "@obscura-app/merchant-sdk: obscuraAttestationPublicKey is not a valid Solana pubkey",
+    );
+  }
 
   const network = config.network ?? "solana-devnet";
   const decimals = config.decimals ?? 6;
@@ -79,6 +95,9 @@ export function obscura(config: MerchantSdkConfig): ObscuraMerchantClient {
     config.rpcUrl ??
     (network === "solana" ? DEFAULT_MAINNET_RPC : DEFAULT_DEVNET_RPC);
   const replayWindowMs = config.replayWindowMs ?? DEFAULT_REPLAY_WINDOW_MS;
+  const trustProxy = config.trustProxy ?? false;
+  const attestationMaxAgeMs =
+    config.attestationMaxAgeMs ?? DEFAULT_ATTESTATION_MAX_AGE_MS;
 
   const connection = new Connection(rpcUrl, "confirmed");
   const seenQueueSigs = new Map<string, number>();
@@ -91,7 +110,7 @@ export function obscura(config: MerchantSdkConfig): ObscuraMerchantClient {
 
       return async (req, res, next) => {
         try {
-          const resourceUrl = buildResourceUrl(req);
+          const resourceUrl = buildResourceUrl(req, { trustProxy });
           const paymentHeader = extractPaymentHeader(req.headers);
 
           if (!paymentHeader) {
@@ -125,6 +144,8 @@ export function obscura(config: MerchantSdkConfig): ObscuraMerchantClient {
             seenQueueSigs,
             replayWindowMs,
             connection,
+            obscuraAttestationPublicKey: config.obscuraAttestationPublicKey,
+            attestationMaxAgeMs,
           });
 
           if (!verification.ok) {
@@ -169,6 +190,8 @@ interface VerifyContext {
   seenQueueSigs: Map<string, number>;
   replayWindowMs: number;
   connection: Connection;
+  obscuraAttestationPublicKey: string;
+  attestationMaxAgeMs: number;
 }
 
 type VerifyResult =
@@ -213,6 +236,19 @@ async function verifyEnvelope(ctx: VerifyContext): Promise<VerifyResult> {
   }
   if (!envelope.queueSignature) {
     return { ok: false, reason: "queueSignature missing" };
+  }
+
+  // S2: the mixer hides recipient/amount on-chain, so we verify Obscura's signed
+  // attestation over the payment. A forged envelope (e.g. a borrowed queueSig)
+  // has no valid Obscura signature and is rejected here.
+  const attestation = checkAttestation(
+    envelope,
+    ctx.obscuraAttestationPublicKey,
+    ctx.attestationMaxAgeMs,
+    Date.now(),
+  );
+  if (!attestation.ok) {
+    return { ok: false, reason: attestation.reason };
   }
 
   const now = Date.now();
@@ -309,11 +345,22 @@ function exposeSettlement(res: ExpressLikeRes, settlement: unknown): void {
   }
 }
 
-function buildResourceUrl(req: ExpressLikeReq): string {
+export function buildResourceUrl(
+  req: ExpressLikeReq,
+  opts?: { trustProxy?: boolean },
+): string {
   const headerHost = req.headers["host"];
   const rawHost = Array.isArray(headerHost) ? headerHost[0] : headerHost;
   const host = req.get?.("host") ?? rawHost ?? "localhost";
-  const proto = req.protocol ?? "http";
+  // S3: behind a TLS-terminating proxy req.protocol is "http"; honor the
+  // proxy's X-Forwarded-Proto — but only when the merchant opts in, since the
+  // header is client-settable and spoofable on a directly-exposed app.
+  let proto = req.protocol ?? "http";
+  if (opts?.trustProxy) {
+    const fwd = req.headers["x-forwarded-proto"];
+    const fwdProto = Array.isArray(fwd) ? fwd[0] : fwd;
+    if (fwdProto) proto = fwdProto.split(",")[0]!.trim();
+  }
   const path = req.originalUrl ?? req.url ?? "/";
   return `${proto}://${host}${path}`;
 }

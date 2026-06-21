@@ -54,6 +54,7 @@ mint, or the envelope's asset check will reject the payment.
 {`// every route prices in a different stablecoin
 const pay = obscura({
   merchantEtaAddress: process.env.MERCHANT_ETA_ADDRESS!,
+  obscuraAttestationPublicKey: process.env.OBSCURA_ATTESTATION_PUBKEY!,
   mint: "<BASE58_MINT_ADDRESS>",
   decimals: 6,
 });
@@ -80,6 +81,7 @@ switches to canonical USDC automatically.
 <CodeBlock lang="ts">
 {`const pay = obscura({
   merchantEtaAddress: process.env.MERCHANT_ETA_ADDRESS!,
+  obscuraAttestationPublicKey: process.env.OBSCURA_ATTESTATION_PUBKEY!,
   network: "solana",        // mainnet-beta
   // mint defaults to EPjFW…Dt1v (USDC on mainnet)
 });`}
@@ -100,6 +102,7 @@ lower latency and higher throughput in production:
 <CodeBlock lang="ts">
 {`const pay = obscura({
   merchantEtaAddress: process.env.MERCHANT_ETA_ADDRESS!,
+  obscuraAttestationPublicKey: process.env.OBSCURA_ATTESTATION_PUBKEY!,
   rpcUrl: process.env.HELIUS_RPC_URL,
 });`}
 </CodeBlock>
@@ -114,6 +117,7 @@ doesn't grow unbounded on a busy merchant.
 <CodeBlock lang="ts">
 {`const pay = obscura({
   merchantEtaAddress: process.env.MERCHANT_ETA_ADDRESS!,
+  obscuraAttestationPublicKey: process.env.OBSCURA_ATTESTATION_PUBKEY!,
   replayWindowMs: 10 * 60_000, // 10 minutes
 });`}
 </CodeBlock>

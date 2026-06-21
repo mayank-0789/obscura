@@ -22,9 +22,10 @@ const DEFAULT_MAX_RETRIES = 2;
 const DEFAULT_RETRY_BASE_MS = 500;
 const MAX_RETRY_BACKOFF_MS = 8_000;
 
-// signing_failed + timeout are terminal because the on-chain debit may have
-// landed; retrying would risk a second debit. The rest are terminal because
-// retrying can't change the outcome (over_cap, insufficient_funds, etc.).
+// signing_failed + timeout + network_error are terminal because the on-chain
+// debit may have already landed (request reached the server, response lost);
+// retrying would risk a SECOND debit. The rest are terminal because retrying
+// can't change the outcome (over_cap, insufficient_funds, etc.).
 const TERMINAL_CODES = new Set<ObscuraErrorCode>([
   "conflict",
   "over_cap",
@@ -37,7 +38,15 @@ const TERMINAL_CODES = new Set<ObscuraErrorCode>([
   "bad_request",
   "signing_failed",
   "timeout",
+  "network_error",
 ]);
+
+/** A sign error is retryable only if it's an ObscuraError with a non-terminal
+ * code. Non-ObscuraError (and all terminal codes) must NOT be retried — see the
+ * double-debit reasoning above. */
+export function isRetryableSignError(err: unknown): boolean {
+  return err instanceof ObscuraError && !TERMINAL_CODES.has(err.code);
+}
 
 export class Obscura {
   readonly #apiKey: string;
@@ -112,7 +121,7 @@ export class Obscura {
         return await this.#requestSignature(paymentRequiredHeader, resourceUrl);
       } catch (err) {
         lastErr = err;
-        if (!(err instanceof ObscuraError) || TERMINAL_CODES.has(err.code)) {
+        if (!isRetryableSignError(err)) {
           throw err;
         }
         if (attempt === this.#signMaxRetries) {

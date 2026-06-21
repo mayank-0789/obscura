@@ -1,10 +1,11 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
-import { db, budgets, transactions } from "@/lib/db";
+import { db, budgets, transactions, merchants } from "@/lib/db";
 import { apiError, apiOk } from "@/lib/api";
 import { agentAuthGuard } from "@/lib/agent-auth";
 import { env } from "@/lib/env";
 import { createReceiverClaimableUtxo, getEncryptedBalance } from "@/lib/umbra";
+import { signAttestation } from "@/lib/attestation";
 import { PublicKey } from "@obscura-app/solana";
 import type { PaymentRequired, PaymentRequirements } from "x402-solana";
 import {
@@ -102,6 +103,23 @@ async function performSign(input: {
   amount: bigint;
 }): Promise<Response> {
   const { agent, budget, body, requirements, amount } = input;
+
+  // Recipient must be an active, registered Obscura merchant. Otherwise funds
+  // leave the agent into a note no claim daemon will ever sweep — debited, marked
+  // confirmed, unclaimable, no error. Validate BEFORE any cap debit / note mint.
+  const [merchant] = await db
+    .select({ id: merchants.id })
+    .from(merchants)
+    .where(
+      and(
+        eq(merchants.etaAddress, requirements.payTo),
+        eq(merchants.umbraStatus, "active"),
+      ),
+    )
+    .limit(1);
+  if (!merchant) {
+    return apiError("bad_request", "payTo is not an active registered merchant");
+  }
 
   // Lazy period reset (replaces the monthly cron). Idempotent.
   await db
@@ -208,6 +226,22 @@ async function performSign(input: {
       );
     }
 
+    // S2: sign the payment so the merchant can verify recipient/amount/resource
+    // (the mixer hides them on-chain). attestedAt is captured once and signed.
+    const attestedAt = Date.now().toString();
+    const attestation = signAttestation(
+      {
+        network: requirements.network,
+        asset: requirements.asset,
+        amount: requirements.amount,
+        recipient: requirements.payTo,
+        resource: body.resourceUrl,
+        queueSignature: result.queueSignature,
+        attestedAt,
+      },
+      env.OBSCURA_ATTESTATION_SECRET,
+    );
+
     const paymentSignatureHeader = encodePaymentHeader({
       scheme: "umbra-mixer-v1",
       network: requirements.network,
@@ -218,6 +252,8 @@ async function performSign(input: {
       proofSignature: result.createProofAccountSignature,
       queueSignature: result.queueSignature,
       callbackSignature: result.callbackSignature ?? undefined,
+      attestation,
+      attestedAt,
     });
     return apiOk({ paymentSignatureHeader });
   } catch (err) {
@@ -276,6 +312,9 @@ function validateRequirements(r: PaymentRequirements): string | null {
     return `network mismatch: requirements ask for ${networkStr}, this server is on ${expectedSimple}`;
   }
 
+  // Canonical decimal only — BigInt() tolerates "0x10"/leading whitespace, which
+  // would make the signed attestation amount non-canonical. Reject upfront.
+  if (!/^[0-9]+$/.test(r.amount)) return "amount is not a canonical integer";
   let amt: bigint;
   try {
     amt = BigInt(r.amount);
@@ -305,6 +344,12 @@ type UmbraPaymentEnvelope = {
   proofSignature: string;
   queueSignature: string;
   callbackSignature?: string;
+  /** S2: Obscura's ed25519 signature over the payment (base64). The merchant
+   * verifies this — the mixer hides recipient/amount on-chain, so this signed
+   * attestation is the merchant's trust anchor. */
+  attestation: string;
+  /** Stringified unix-ms timestamp the attestation was signed at (freshness). */
+  attestedAt: string;
 };
 
 function encodePaymentHeader(envelope: UmbraPaymentEnvelope): string {

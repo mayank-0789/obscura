@@ -1,12 +1,15 @@
 import { Connection } from "@solana/web3.js";
-import { and, eq, gt, isNotNull, lt, sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, lt, sql } from "drizzle-orm";
 import { db, budgets, transactions } from "@/lib/db";
 import { apiOk } from "@/lib/api";
 import { env } from "@/lib/env";
 import { cronAuthGuard } from "@/lib/cron-auth";
+import { decideReconcileAction } from "@/lib/reconcile";
 
 const MIN_AGE_SECONDS = 120;
-const MAX_AGE_HOURS = 24;
+// Past this age with no Helius confirm, a pending spend is dead-lettered to
+// `uncertain` (manual review) instead of being abandoned pending forever.
+const DEAD_LETTER_AFTER_HOURS = 24;
 const BATCH_LIMIT = 50;
 
 interface PendingRow {
@@ -14,6 +17,7 @@ interface PendingRow {
   agentId: string;
   amountUsdg: bigint;
   queueSignature: string | null;
+  createdAt: Date;
 }
 
 export async function GET(req: Request): Promise<Response> {
@@ -29,35 +33,36 @@ export async function GET(req: Request): Promise<Response> {
       agentId: transactions.agentId,
       amountUsdg: transactions.amountUsdg,
       queueSignature: transactions.queueSignature,
+      createdAt: transactions.createdAt,
     })
     .from(transactions)
     .where(
-      // No callbackSignature filter: timed-out callbacks can still carry a sig,
-      // excluding them would leak the cap on stuck rows.
+      // No upper age bound: aged-out rows must be reachable so they get
+      // dead-lettered, not abandoned pending forever. Oldest first.
       and(
         eq(transactions.status, "pending"),
         eq(transactions.kind, "spend"),
         isNotNull(transactions.queueSignature),
         lt(transactions.createdAt, sql`now() - interval '${sql.raw(`${MIN_AGE_SECONDS} seconds`)}'`),
-        gt(transactions.createdAt, sql`now() - interval '${sql.raw(`${MAX_AGE_HOURS} hours`)}'`),
       ),
     )
+    .orderBy(asc(transactions.createdAt))
     .limit(BATCH_LIMIT)) as PendingRow[];
 
   if (candidates.length === 0) {
     return apiOk({
       ok: true,
       processed: 0,
-      confirmed: 0,
       failed: 0,
+      deadLettered: 0,
       skipped: 0,
       elapsedMs: Date.now() - startedAt,
     });
   }
 
-  let confirmed = 0;
   let failed = 0;
   let skipped = 0;
+  let deadLettered = 0;
 
   for (const row of candidates) {
     if (!row.queueSignature) continue;
@@ -75,18 +80,27 @@ export async function GET(req: Request): Promise<Response> {
       continue;
     }
 
-    if (!txInfo) {
+    // S1: queue-tx success does NOT prove the MPC callback delivered funds, so
+    // reconcile never confirms here — that's the Helius webhook's job. We fail+revert
+    // only on a failed queue tx; aged-out rows are dead-lettered to `uncertain`.
+    const agedOut =
+      row.createdAt.getTime() <
+      Date.now() - DEAD_LETTER_AFTER_HOURS * 60 * 60 * 1000;
+    const action = decideReconcileAction(txInfo, { agedOut });
+
+    if (action === "leave_pending") {
       skipped += 1;
       continue;
     }
 
-    if (txInfo.meta?.err) {
-      // WHERE status='pending' on the atomic flip kills the two-reconciler double-revert race.
+    if (action === "dead_letter") {
+      // Aged out, settlement unprovable on-chain. Mark uncertain for manual
+      // review — NEVER revert the cap (the spend may actually have settled).
       const flipped = await db
         .update(transactions)
         .set({
-          status: "failed",
-          memo: sql`COALESCE(${transactions.memo}, 'reconciler: queue tx failed on chain')`,
+          status: "uncertain",
+          memo: sql`COALESCE(${transactions.memo}, ${`reconciler: settlement unverified after ${DEAD_LETTER_AFTER_HOURS}h — manual review`})`,
         })
         .where(
           and(
@@ -95,56 +109,61 @@ export async function GET(req: Request): Promise<Response> {
           ),
         )
         .returning({ id: transactions.id });
-
       if (flipped.length === 0) {
         skipped += 1;
-        continue;
-      }
-
-      await db
-        .update(budgets)
-        .set({
-          spentUsdg: sql`GREATEST(${budgets.spentUsdg} - ${row.amountUsdg}, 0)`,
-          updatedAt: sql`now()`,
-        })
-        .where(
-          and(
-            eq(budgets.agentId, row.agentId),
-            eq(budgets.period, "monthly"),
-          ),
+      } else {
+        console.warn(
+          `[cron/reconcile] tx=${row.id} sig=${row.queueSignature.slice(0, 8)}… aged out → marked uncertain (manual review)`,
         );
-      console.log(
-        `[cron/reconcile] tx=${row.id} sig=${row.queueSignature.slice(0, 8)}… failed → marked failed + cap reverted`,
-      );
-      failed += 1;
+        deadLettered += 1;
+      }
       continue;
     }
 
-    await db
+    // fail_and_revert — queue tx errored on-chain.
+    // WHERE status='pending' on the atomic flip kills the two-reconciler double-revert race.
+    const flipped = await db
       .update(transactions)
       .set({
-        status: "confirmed",
-        confirmedAt: sql`now()`,
-        callbackStatus: sql`COALESCE(${transactions.callbackStatus}, 'reconciled')`,
-        solanaSig: sql`COALESCE(${transactions.solanaSig}, ${transactions.queueSignature})`,
+        status: "failed",
+        memo: sql`COALESCE(${transactions.memo}, 'reconciler: queue tx failed on chain')`,
       })
       .where(
         and(
           eq(transactions.id, row.id),
           eq(transactions.status, "pending"),
         ),
+      )
+      .returning({ id: transactions.id });
+
+    if (flipped.length === 0) {
+      skipped += 1;
+      continue;
+    }
+
+    await db
+      .update(budgets)
+      .set({
+        spentUsdg: sql`GREATEST(${budgets.spentUsdg} - ${row.amountUsdg}, 0)`,
+        updatedAt: sql`now()`,
+      })
+      .where(
+        and(
+          eq(budgets.agentId, row.agentId),
+          eq(budgets.period, "monthly"),
+        ),
       );
     console.log(
-      `[cron/reconcile] tx=${row.id} sig=${row.queueSignature.slice(0, 8)}… confirmed`,
+      `[cron/reconcile] tx=${row.id} sig=${row.queueSignature.slice(0, 8)}… failed → marked failed + cap reverted`,
     );
-    confirmed += 1;
+    failed += 1;
   }
 
   return apiOk({
     ok: true,
     processed: candidates.length,
-    confirmed,
     failed,
+    deadLettered,
     skipped,
     elapsedMs: Date.now() - startedAt,
   });

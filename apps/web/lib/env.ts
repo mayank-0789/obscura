@@ -31,7 +31,15 @@ export const env = createEnv({
     UMBRA_RELAYER_URL: z.string().url().optional(),
     DEMO_AGENT_API_KEY: z.string().min(1).optional(),
     DEMO_MERCHANT_URL: z.string().url().optional(),
-    CRON_SECRET: z.string().min(16).optional(),
+    CRON_SECRET: z.string().min(32).optional(),
+    // ed25519 secret key (base64 of the 64-byte tweetnacl secretKey) used to
+    // sign payment attestations merchants verify. Publish the matching pubkey.
+    // Validate the decoded length at boot so a bad key fails fast, not at first sign.
+    OBSCURA_ATTESTATION_SECRET: z
+      .string()
+      .refine((s) => Buffer.from(s, "base64").length === 64, {
+        message: "must be base64 of a 64-byte ed25519 secret key",
+      }),
   },
 
   client: {
@@ -68,6 +76,7 @@ export const env = createEnv({
     UMBRA_INDEXER_URL: process.env.UMBRA_INDEXER_URL,
     UMBRA_RELAYER_URL: process.env.UMBRA_RELAYER_URL,
     CRON_SECRET: process.env.CRON_SECRET,
+    OBSCURA_ATTESTATION_SECRET: process.env.OBSCURA_ATTESTATION_SECRET,
     DEMO_AGENT_API_KEY: process.env.DEMO_AGENT_API_KEY,
     DEMO_MERCHANT_URL: process.env.DEMO_MERCHANT_URL,
     NEXT_PUBLIC_APP_URL: process.env.NEXT_PUBLIC_APP_URL,

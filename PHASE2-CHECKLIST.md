@@ -1,0 +1,102 @@
+# Phase 2 — RELIABLE · Progress Checklist
+
+> Branch: `beta-launch`. Theme: don't lose money. Tests-first (vitest now wired).
+> Withdraw/cash-out is intentionally OUT of this pass (parked separately).
+
+Legend: `[ ]` todo · `[~]` in progress · `[x]` done (tested+verified) · `[—]` deferred
+
+## Foundation
+- [x] **Test runner** — vitest installed in `apps/web` (`pnpm test`), `vitest.config.ts` added.
+
+## Ship-stoppers (the gate)
+- [x] **S1 — reconcile must not confirm on queue-tx success** — `lib/reconcile.ts`
+  (`decideReconcileAction`, unit-tested) + wired into `cron/reconcile/route.ts`.
+  Reconcile now only fails+reverts on a failed queue tx; confirmation is owned by
+  the Helius webhook (Option A). 4/4 tests green, type-check green.
+- [x] **S2 — merchant verifies an Obscura-signed attestation** (the mixer hides
+  recipient/amount on-chain, so on-chain binding is impossible — verified in the
+  Umbra docs). Implemented as a **signed certificate**:
+  - Backend signs each payment (network/asset/amount/recipient/resource/queueSig/
+    attestedAt) with an ed25519 key → `lib/attestation.ts` (`signAttestation`),
+    wired into `x402/sign`; env `OBSCURA_ATTESTATION_SECRET`; keygen at
+    `apps/web/scripts/gen-attestation-key.ts`.
+  - Merchant SDK verifies the signature against Obscura's published pubkey +
+    freshness + in-window single-use → `merchant-sdk/src/attestation.ts`
+    (`verifyAttestation`), wired into `verifyEnvelope`; new required config
+    `obscuraAttestationPublicKey`.
+  - **Golden test vector pinned identically in both packages** so the canonical
+    message can't drift. 18 tests total green (web 6, merchant-sdk 12), all
+    packages type-check + build, demo-merchant updated.
+  - No agent-SDK change needed (it forwards the envelope unchanged).
+  - **Residual (documented):** exact amount is *attested by Obscura*, not provable
+    on-chain (mixer) — custodial trust, per plan item 8. **Durable cross-instance
+    single-use store** for the decentralized SDK is still in-memory (seam noted) →
+    track as hardening below.
+- [x] **S2 audited** — 3 agents (impl correctness, breaks-nothing, Umbra-docs
+  premise). All PASS / premise sound. Fixes applied from findings: extracted
+  testable `checkAttestation` (+ freshness/skew tests), future-dated skew guard,
+  documented cross-instance limit, updated all primary merchant snippets + README
+  options table to include `obscuraAttestationPublicKey`. 18 SDK + 6 web tests green.
+
+- [ ] **S2 follow-up: durable cross-instance replay store** for the merchant SDK
+  (currently in-memory `seenQueueSigs` + a freshness window; fine single-instance).
+## S2 comprehensive audit (workflow, 38 agents) — verdict: ship-with-fixes
+Fixes applied from the audit:
+- [x] Corrected misleading "dead-letter sweep exists" comments (reconcile.ts, route.ts).
+- [x] **Publish the attestation pubkey** — `getAttestationPublicKey` + public
+  `GET /api/attestation-key` (merchants were otherwise blocked). TDD'd (web 7/7).
+- [x] `.env.example`: added required `OBSCURA_ATTESTATION_SECRET` (+ keygen note).
+- [x] Demo + deploy docs: added `OBSCURA_ATTESTATION_PUBKEY`.
+- [x] All doc snippets (pricing/networks/deploy + READMEs + in-app card) now include
+  the required field.
+- [x] Robustness nits: fail-fast env refine on the 64-byte secret; canonical-amount
+  regex in `validateRequirements`.
+Still open from the audit:
+- [ ] `verifyEnvelope` integration tests (replay-hit, attestation-fail→400, field ladder).
+- [ ] Minor test nits (clock-skew boundary, buildResourceUrl host branches).
+- (the stranded-pending dead-letter is the 🚨 money item above)
+- [ ] **Finalization-gate edge** (pre-existing, surfaced by S2 audit) — `x402/sign`
+  only issues a header when `callbackStatus==='finalized'`; if the SDK monitor
+  times out on an actually-finalized callback, a real payment's header is withheld.
+  Orthogonal to S2; track as a reliability item.
+- [x] **S3 — merchant SDK resource-URL trust-proxy** — `packages/merchant-sdk`.
+  Added `trustProxy` config (default off); `buildResourceUrl` honors
+  `X-Forwarded-Proto` only when enabled. TDD'd (4/4) + check-types green. Set up
+  vitest in the merchant-sdk package.
+
+## Money-correctness (after ship-stoppers)
+- [x] Validate `payTo` is an active registered merchant before minting the note —
+  `x402/sign` now rejects an unregistered/inactive recipient before any cap debit.
+- [ ] Dodo webhook double-deposit race fix
+- [x] 🚨 **Dead-letter for stranded pending spends** (was the S2-audit MUST-FIX) —
+  added `uncertain` tx status (schema + migration `0004`, offline-generated, no
+  backfill). Reconcile now has no upper age bound and oldest-first: aged-out
+  (>24h) pending spends whose queue tx didn't error are marked `uncertain` for
+  manual review — never a wrong cap-revert. Decision TDD'd (`decideReconcileAction`
+  + `agedOut`, web 10/10). Apply via `drizzle-kit push`/migrate to the fresh DBs.
+- [ ] Tag tx with charging period; skip cap-revert across a period boundary
+- [~] Agent SDK: post-send `network_error` terminal ✅ (TDD, `isRetryableSignError`,
+  4/4 tests) + durable idempotency key ⬜ (the cross-instance dedupe half remains)
+- [ ] Re-derive `cap_usdg` from `cap_inr` on period reset
+- [ ] Merchant earnings: exclude queue-only-confirmed rows (follows from S1)
+- [x] **Helius webhook confirm `status='pending'` guard** — `webhooks/helius/route.ts`
+  the confirm UPDATE is now atomic on `status='pending'`, so a late transfer can't
+  resurrect a `failed`/cap-reverted row. *(Found during S1 verification.)*
+- [ ] **Resource-URL `Host` is trusted unconditionally** — `merchant-sdk/express.ts:~317`
+  `trustProxy` gates only the proto, not Host. Pre-existing (not introduced by S3);
+  low severity since challenge+verify use the same computed value. Track for v2.
+
+## Multi-instance / reliability
+- [ ] In-flight double-spend guard → Redis
+- [ ] Lock the claim daemon (one run per merchant)
+- [ ] SSE connection counters → Redis + caps
+
+## Abuse hardening
+- [ ] Demo SSE per-IP + global cap
+- [ ] Rate limits keyed off trusted proxy IP (not raw XFF)
+
+## Monitoring
+- [ ] Alerting on stuck/in-flight payments
+
+## Out of this pass
+- [—] User cash-out / refund + withdraw path — parked (see `UMBRA-WITHDRAW-FINDINGS.md`)

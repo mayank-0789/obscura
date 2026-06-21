@@ -35,7 +35,14 @@ export const txKind = pgEnum("tx_kind", [
 
 export const txDirection = pgEnum("tx_direction", ["in", "out"]);
 
-export const txStatus = pgEnum("tx_status", ["pending", "confirmed", "failed"]);
+// 'uncertain' = reconcile aged out a pending spend whose settlement can't be
+// proven on-chain (mixer hides it; Helius confirm missed). Terminal; manual review.
+export const txStatus = pgEnum("tx_status", [
+  "pending",
+  "confirmed",
+  "failed",
+  "uncertain",
+]);
 
 export const apiStatus = pgEnum("api_status", ["active", "paused"]);
 

@@ -12,6 +12,7 @@ import { env } from "@/lib/env";
 import { eventBroker, merchantPaymentTopic } from "@/lib/event-broker";
 import { checkLimit } from "@/lib/ratelimit";
 import { getConnection } from "@/lib/solana";
+import { shortAddr } from "@/lib/log-redact";
 
 // Pin to nodejs — the in-process eventBroker singleton is process-pinned, so
 // flipping to edge would silently break realtime SSE updates.
@@ -247,7 +248,7 @@ async function confirmPendingTx(
   if (!match) {
     console.warn(
       `[helius-webhook] no pending tx matched sig=${signature.slice(0, 12)}… ` +
-        `to=${transfer.toUserAccount} from=${transfer.fromUserAccount} amount=${amount}`,
+        `to=${shortAddr(transfer.toUserAccount)} from=${shortAddr(transfer.fromUserAccount)}`,
     );
     return false;
   }
@@ -259,7 +260,9 @@ async function confirmPendingTx(
       solanaSig: signature,
       confirmedAt: new Date(),
     })
-    .where(eq(transactions.id, match.id))
+    // status='pending' guard: never resurrect a row a concurrent reconcile already
+    // failed+cap-reverted (that would credit the merchant while the cap is gone).
+    .where(and(eq(transactions.id, match.id), eq(transactions.status, "pending")))
     .returning();
   if (!updated) return false;
 

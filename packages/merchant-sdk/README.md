@@ -26,6 +26,9 @@ const pay = obscura({
   // into MERCHANT_ETA_ADDRESS — derivation, treasury SOL fund, and
   // Umbra registration are handled server-side during onboarding.
   merchantEtaAddress: process.env.MERCHANT_ETA_ADDRESS!,
+  // Obscura's published attestation public key — how the SDK verifies a payment
+  // (the mixer hides amount/recipient on-chain). Get it from obscurapp.com docs.
+  obscuraAttestationPublicKey: process.env.OBSCURA_ATTESTATION_PUBKEY!,
   network: "solana-devnet",                    // or "solana"
   rpcUrl: process.env.HELIUS_RPC_URL,          // any Solana RPC works
 });
@@ -50,11 +53,14 @@ app.listen(3000);
 | Option               | Type                          | Default                | Description                                                                       |
 | -------------------- | ----------------------------- | ---------------------- | --------------------------------------------------------------------------------- |
 | `merchantEtaAddress` | `string`                      | **required**           | Your Umbra-side ETA address (Solana pubkey, base58). NOT a regular SPL wallet.    |
+| `obscuraAttestationPublicKey` | `string`             | **required**           | Obscura's published attestation pubkey (base58). The SDK verifies each payment against it — the mixer hides amount/recipient on-chain. |
 | `network`            | `"solana" \| "solana-devnet"` | `"solana-devnet"`      | Which network to advertise + verify against.                                      |
 | `mint`               | `string`                      | devnet/mainnet USDC    | SPL token mint to accept. Must match the Obscura backend's `STABLECOIN_MINT`.     |
 | `decimals`           | `number`                      | `6`                    | Decimals for the mint (USDC + USDG both use 6; WSOL uses 9).                      |
 | `rpcUrl`             | `string`                      | Solana public          | RPC endpoint for on-chain envelope verification.                                  |
-| `replayWindowMs`     | `number`                      | `300_000` (5 min)      | How long a queue signature is remembered to block replay.                         |
+| `replayWindowMs`     | `number`                      | `300_000` (5 min)      | How long a queue signature is remembered to block replay (in-memory per process). |
+| `attestationMaxAgeMs`| `number`                      | `600_000` (10 min)     | Reject an Obscura attestation older than this.                                     |
+| `trustProxy`         | `boolean`                     | `false`                | Honor `X-Forwarded-Proto` (set only when behind a trusted TLS proxy, e.g. Railway).|
 
 Returns a `{ charge(config) }` factory.
 

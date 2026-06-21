@@ -18,12 +18,20 @@ if (!stablecoinMint) {
 }
 const stablecoinDecimals = Number(process.env.STABLECOIN_DECIMALS ?? "6");
 
+// Obscura's published attestation public key — how the SDK verifies payments.
+const obscuraAttestationPublicKey = process.env.OBSCURA_ATTESTATION_PUBKEY;
+if (!obscuraAttestationPublicKey) {
+  throw new Error("OBSCURA_ATTESTATION_PUBKEY env is required");
+}
+
 const pay = obscura({
   merchantEtaAddress,
+  obscuraAttestationPublicKey,
   network: "solana-devnet",
   mint: stablecoinMint,
   decimals: stablecoinDecimals,
   rpcUrl: process.env.HELIUS_RPC_URL,
+  trustProxy: true,
 });
 
 const app = express();
