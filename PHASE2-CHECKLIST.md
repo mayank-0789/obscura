@@ -57,13 +57,16 @@ Fixes applied from the audit:
 - [x] Robustness nits: fail-fast env refine on the 64-byte secret; canonical-amount
   regex in `validateRequirements`.
 Still open from the audit:
-- [ ] `verifyEnvelope` integration tests (replay-hit, attestation-fail→400, field ladder).
-- [ ] Minor test nits (clock-skew boundary, buildResourceUrl host branches).
+- [x] `verifyEnvelope` integration tests — 7 tests (valid accept + amount/recipient
+  mismatch, missing/forged attestation, replay-hit, missing on-chain tx) with a
+  signed envelope + mock Connection. `verifyEnvelope` exported for tests.
+- [x] Minor test nits — clock-skew boundary (within-tolerance accept, just-past
+  reject) + `buildResourceUrl` host precedence/localhost-fallback branches.
 - (the stranded-pending dead-letter is the 🚨 money item above)
-- [ ] **Finalization-gate edge** (pre-existing, surfaced by S2 audit) — `x402/sign`
-  only issues a header when `callbackStatus==='finalized'`; if the SDK monitor
-  times out on an actually-finalized callback, a real payment's header is withheld.
-  Orthogonal to S2; track as a reliability item.
+- [x] **Finalization-gate edge** — `lib/settlement.ts` `classifyCallback`: a
+  `pruned` callback (computation dropped → nothing moved) now fails + REFUNDS the
+  cap immediately; `timed-out`/unknown stays pending (may land async, never wrongly
+  refunded). Reduces stranded-cap cases. TDD'd (web).
 - [x] **S3 — merchant SDK resource-URL trust-proxy** — `packages/merchant-sdk`.
   Added `trustProxy` config (default off); `buildResourceUrl` honors
   `X-Forwarded-Proto` only when enabled. TDD'd (4/4) + check-types green. Set up

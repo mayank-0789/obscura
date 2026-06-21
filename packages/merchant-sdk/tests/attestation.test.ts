@@ -94,6 +94,19 @@ describe("checkAttestation (freshness + skew)", () => {
     ).toBe(false);
   });
 
+  it("accepts a slightly-future attestation within clock skew", () => {
+    // now is 30s before attestedAt — within the 60s tolerance
+    expect(
+      checkAttestation(env(GOLDEN_SIG), GOLDEN_PUBKEY, MAX_AGE, AT - 30_000).ok,
+    ).toBe(true);
+  });
+
+  it("rejects a future attestation just past the skew boundary", () => {
+    expect(
+      checkAttestation(env(GOLDEN_SIG), GOLDEN_PUBKEY, MAX_AGE, AT - 60_001),
+    ).toEqual({ ok: false, reason: "attestation timestamp is in the future" });
+  });
+
   it("rejects a missing attestation", () => {
     expect(checkAttestation(env(undefined), GOLDEN_PUBKEY, MAX_AGE, AT)).toEqual({
       ok: false,

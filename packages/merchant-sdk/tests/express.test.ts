@@ -69,4 +69,18 @@ describe("buildResourceUrl (S3 trust-proxy)", () => {
       "https://merchant.example.com/article/1",
     );
   });
+
+  it("prefers req.get('host') over the raw header", () => {
+    const req = {
+      headers: { host: "raw.example.com" } as Record<string, string>,
+      get: (h: string) => (h === "host" ? "express.example.com" : undefined),
+      originalUrl: "/article/1",
+    };
+    expect(buildResourceUrl(req)).toBe("http://express.example.com/article/1");
+  });
+
+  it("falls back to localhost when no host is available", () => {
+    const req = { headers: {} as Record<string, string>, originalUrl: "/article/1" };
+    expect(buildResourceUrl(req)).toBe("http://localhost/article/1");
+  });
 });

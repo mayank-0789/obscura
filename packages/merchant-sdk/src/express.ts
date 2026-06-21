@@ -201,7 +201,8 @@ type VerifyResult =
 // Verifies the umbra-mixer-v1 envelope against route config + on-chain state.
 // We do NOT parse the codama instruction layout — the Umbra program enforces
 // consistency by construction; deferred-hardening for v2.
-async function verifyEnvelope(ctx: VerifyContext): Promise<VerifyResult> {
+// Exported for tests; not re-exported from the package index (internal surface).
+export async function verifyEnvelope(ctx: VerifyContext): Promise<VerifyResult> {
   let envelope: UmbraMixerEnvelope;
   try {
     const raw = Buffer.from(ctx.paymentHeader, "base64").toString("utf8");

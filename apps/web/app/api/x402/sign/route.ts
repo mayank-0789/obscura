@@ -8,6 +8,7 @@ import { createReceiverClaimableUtxo, getEncryptedBalance } from "@/lib/umbra";
 import { signAttestation } from "@/lib/attestation";
 import { quoteInrToUsdg } from "@/lib/fx";
 import { debitCap } from "@/lib/budget-ops";
+import { classifyCallback } from "@/lib/settlement";
 import { acquireInFlight, releaseInFlight } from "@/lib/inflight";
 import { getInFlightStore } from "@/lib/ratelimit";
 import { PublicKey } from "@obscura-app/solana";
@@ -190,7 +191,7 @@ async function performSign(input: {
       amountMicros: amount,
     });
 
-    const finalized = result.callbackStatus === "finalized";
+    const settlement = classifyCallback(result.callbackStatus);
     await db
       .update(transactions)
       .set({
@@ -198,19 +199,33 @@ async function performSign(input: {
         callbackSignature: result.callbackSignature ?? null,
         callbackStatus: result.callbackStatus ?? null,
         solanaSig: result.callbackSignature ?? null,
-        status: finalized ? "confirmed" : "pending",
-        confirmedAt: finalized ? sql`now()` : null,
+        status: settlement,
+        confirmedAt: settlement === "confirmed" ? sql`now()` : null,
       })
       .where(eq(transactions.id, pendingTxId));
 
-    // Non-final callback: on-chain debit may still land async, so we leave the
-    // cap incremented (reverting would let the agent double-spend).
-    if (!finalized) {
+    if (settlement === "failed") {
+      // pruned: the MPC computation was dropped before the callback, so the
+      // credit definitely did NOT land. Refund the cap — the agent wasn't charged.
+      await safeRevertCap(budget.id, amount);
+      console.warn(
+        `[x402/sign] tx=${pendingTxId} agent=${agent.id} callbackStatus=pruned ` +
+          `— credit did not land; cap reverted`,
+      );
+      return apiError(
+        "signing_failed",
+        "payment did not go through; you were not charged — safe to retry",
+      );
+    }
+
+    if (settlement === "pending") {
+      // timed-out / unknown: the debit may still land async, so leave the cap
+      // incremented (reverting would risk a double-spend). Reconcile/Helius resolve.
       console.warn(
         `[x402/sign] tx=${pendingTxId} agent=${agent.id} ` +
           `callbackStatus=${result.callbackStatus ?? "(none)"} ` +
-          `queueSig=${result.queueSignature} — refusing to issue payment ` +
-          "header; cap remains incremented (on-chain debit may have landed)",
+          `queueSig=${result.queueSignature} — leaving pending; cap held ` +
+          "(on-chain debit may have landed)",
       );
       return apiError(
         "signing_failed",
