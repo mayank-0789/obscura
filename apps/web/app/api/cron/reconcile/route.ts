@@ -151,6 +151,10 @@ export async function GET(req: Request): Promise<Response> {
         and(
           eq(budgets.agentId, row.agentId),
           eq(budgets.period, "monthly"),
+          // Only revert against the period the spend was charged in. If the budget
+          // has since reset (periodStart now AFTER the spend), skip — reverting
+          // would wrongly under-count the fresh period and inflate the cap.
+          sql`${budgets.periodStart} <= ${row.createdAt}`,
         ),
       );
     console.log(

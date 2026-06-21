@@ -19,6 +19,10 @@ import { verifyDodoWebhook, WebhookVerifyError } from "@/lib/dodo/webhook";
 import { calculateTopupBreakdown } from "@/lib/pricing";
 import { depositTreasuryToEncryptedAccount } from "@/lib/umbra";
 import { shortAddr } from "@/lib/log-redact";
+import { tryAcquireLock, releaseLock } from "@/lib/ratelimit";
+
+// Covers a slow Umbra deposit; auto-expires if a delivery crashes mid-credit.
+const DODO_CREDIT_LOCK_TTL_MS = 3 * 60 * 1000;
 import { assertU64 } from "@umbra-privacy/sdk/types";
 
 // Sentinel on transactions.memo while the Umbra deposit is in-flight. Cleared on success.
@@ -81,9 +85,24 @@ export async function POST(req: Request) {
 
 async function dispatchEvent(event: UnwrapWebhookEvent): Promise<void> {
   switch (event.type) {
-    case "payment.succeeded":
-      await creditAgentForPayment(event);
+    case "payment.succeeded": {
+      // Serialize crediting per payment so two deliveries (concurrent same-id, or
+      // distinct delivery-ids for one payment) can't both fire a treasury deposit.
+      // Backstops remain: transactions UNIQUE(dodo_payment_id) + existing-tx check.
+      const lockKey = `dodo:credit:${event.data.payment_id}`;
+      if (!(await tryAcquireLock(lockKey, DODO_CREDIT_LOCK_TTL_MS))) {
+        console.info(
+          `[dodo/webhook] payment ${event.data.payment_id} already being credited — skipping duplicate delivery`,
+        );
+        return;
+      }
+      try {
+        await creditAgentForPayment(event);
+      } finally {
+        await releaseLock(lockKey);
+      }
       return;
+    }
     case "payment.failed":
       await recordPaymentFailed(event);
       return;

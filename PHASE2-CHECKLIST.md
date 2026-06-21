@@ -67,14 +67,18 @@ Still open from the audit:
 ## Money-correctness (after ship-stoppers)
 - [x] Validate `payTo` is an active registered merchant before minting the note —
   `x402/sign` now rejects an unregistered/inactive recipient before any cap debit.
-- [ ] Dodo webhook double-deposit race fix
+- [x] Dodo webhook double-deposit race fix — per-payment Redis lock around
+  `creditAgentForPayment` serializes concurrent/duplicate deliveries; backstopped
+  by `transactions` UNIQUE(dodo_payment_id) + the existing-tx no-op check.
 - [x] 🚨 **Dead-letter for stranded pending spends** (was the S2-audit MUST-FIX) —
   added `uncertain` tx status (schema + migration `0004`, offline-generated, no
   backfill). Reconcile now has no upper age bound and oldest-first: aged-out
   (>24h) pending spends whose queue tx didn't error are marked `uncertain` for
   manual review — never a wrong cap-revert. Decision TDD'd (`decideReconcileAction`
   + `agedOut`, web 10/10). Apply via `drizzle-kit push`/migrate to the fresh DBs.
-- [ ] Tag tx with charging period; skip cap-revert across a period boundary
+- [x] Skip cap-revert across a period boundary — reconcile only reverts when the
+  budget's `periodStart <= tx.createdAt` (i.e. the spend belongs to the current
+  period). No migration needed (uses existing `createdAt` vs `periodStart`).
 - [~] Agent SDK: post-send `network_error` terminal ✅ (TDD, `isRetryableSignError`,
   4/4 tests) + durable idempotency key — now largely covered: the Redis in-flight
   fingerprint guard dedups retries cross-instance, and `network_error` is terminal.
