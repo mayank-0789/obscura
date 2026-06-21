@@ -52,12 +52,15 @@ distinct value; a staging copy must never derive or touch prod funds.**
 > treasury — no untested decimal logic. dUSDC is in Umbra rc.6's `DEVNET_MINTS`
 > supported list.
 
-### Money / identity — SEPARATE keypairs (never shared)
+### Money / identity — SEPARATE key set per context (never shared)
+Three independent sets: **dev** (local), **staging**, **prod**. Generate one full set
+with `pnpm --filter web exec tsx scripts/gen-env-secrets.ts <dev|staging|prod>`.
+
 | Var | Note |
 | --- | --- |
-| **`TREASURY_SECRET_KEY` / `TREASURY_PUBLIC_KEY`** | distinct treasury per env; prod funded with real float **only at launch** |
-| **`UMBRA_AGENT_SEED_SECRET`** | distinct master seed — a staging leak must not derive prod agent/merchant keys |
-| **`OBSCURA_ATTESTATION_SECRET`** | distinct signing key; publish the matching pubkey per env so a staging attestation can't be replayed at a prod merchant |
+| **`TREASURY_SECRET_KEY` / `TREASURY_PUBLIC_KEY`** | distinct treasury per context; prod funded with real float **only at launch** |
+| **`UMBRA_AGENT_SEED_SECRET`** | distinct master seed — it *deterministically derives every agent/merchant keypair*, so a shared seed makes a dev/staging agent the SAME on-chain identity as prod, and a dev leak hands over prod's keys |
+| **`OBSCURA_ATTESTATION_SECRET`** | distinct signing key; publish the matching pubkey per context so a dev/staging attestation can't be replayed at a prod merchant |
 
 ### Backing services (separate instances)
 | Var | staging | production |
@@ -112,9 +115,7 @@ or staging silently pointed at mainnet. Pure function, built TDD.
 - [ ] Upstash Redis db (staging + prod)
 - [ ] Helius key + enhanced webhook (devnet + mainnet)
 - [ ] Dodo test-mode + live-mode keys, products, webhooks
-- [ ] **Treasury keypair ×2** (`solana-keygen`) — staging funded with devnet SOL + dUSDC; prod funded with real float only at launch
-- [ ] **Master seed ×2** (`openssl rand -hex 32`)
-- [ ] **Attestation key ×2** (`scripts/gen-attestation-key.ts`) — publish each env's pubkey
+- [ ] **One full secret set per context** (dev, staging, prod) via `gen-env-secrets.ts` — treasury keypair + master seed + attestation key, all distinct. Staging treasury funded with devnet SOL + dUSDC; prod funded with real float only at launch; publish each context's attestation pubkey
 - [ ] DNS: `staging.obscurapp.com` → staging env; `obscurapp.com` → prod env
 - [ ] Google OAuth redirect URIs include both env callback URLs
 
