@@ -90,14 +90,30 @@ PHASE 2 (reuses P1.1–P1.4; consumes P1.6/P1.7 plumbing)
   - Caps: today created in **INR** (`monthlyCapInr` → FX → `capUsdg`). Switch the create-agent contract to a **USDC cap**; make `capUsdg` the source of truth; remove `capInr`/FX coupling (`agents/route.ts:73`).
 - **Done when:** migration applied; no code reads INR; `deposit` kind + `depositTxSignature` unique live; caps are USDC-native.
 
-## P1.3 — Payment-graph encryption-at-rest *(audit #1 — OPEN)*
+## P1.3 — Payment-graph encryption-at-rest — ⏭️ DEFERRED (cross-cutting, post-merchant)
+> **Deferred 2026-06-22 (NOT done in the agent backend pass):** the `transactions`
+> table is read by BOTH agent and merchant code (merchant earnings still SUM by the
+> plaintext `counterparty` index). Encrypting `amount`/`counterparty` mid-agent-phase
+> would break merchant earnings → a broken intermediate. So encryption lands as one
+> cross-cutting step AFTER both read-paths move to the on-chain ETA balance (i.e. after
+> the merchant side, P2.5). It is the SECURE definition-of-done and must land before real
+> data flows on mainnet — tracked, not dropped.
+
 - **Goal:** privacy survives a DB leak (the SECURE definition-of-done).
 - **Builds on:** P1.2.
 - **Today:** `transactions.{amountUsdg,counterparty,merchantHost}` are **plaintext**; no encryption layer exists.
 - **Work:** app-layer encrypt those columns with a key in the secret store (not the DB); decrypt-on-read in dashboards/queries. Land **before** real data flows.
 - **Done when:** a raw DB dump exposes no amounts/counterparties/hosts; dashboards still render.
 
-## P1.4 — Gas wallet + per-keypair SOL float + fee model
+## P1.4 — Gas wallet + per-keypair SOL float + fee model — ⏭️ PARTLY DEFERRED
+> **Status 2026-06-22:** treasury-as-bank is already gone (Dodo deleted in P1.6). The
+> remaining items — renaming treasury→gas/fee wallet, tuning `SUBJECT_UMBRA_SOL_TARGET`
+> below 0.05, and per-call USDC fee/gas recovery — are **deferred and moot today**: the
+> deposit fee is 0 (entry rate unset, not guessed) and per-call fee is 0, so there's no
+> USDC cost to recover yet. Subject keypairs still pay their own Umbra-op gas from the
+> treasury-funded SOL float (correct — Umbra forces signer=feePayer). Turn the fees on +
+> rename when pricing is locked.
+
 - **Goal:** replace treasury-as-bank with a lean **gas/fee wallet**; fund the SOL that Umbra ops require; define where fees are taken.
 - **Builds on:** P1.0 (secrets), P1.1.
 - **Today:** a **treasury** keypair (`getTreasury`) funds a **0.05 SOL seed** per subject (`SUBJECT_UMBRA_SOL_TARGET`, used by **both** agents and merchants) and pays the Dodo-deposit SPL transfer. `UMBRA_RELAYER_URL` is **Umbra's claim relayer** (merchant burns only) — unrelated to gas.
@@ -108,7 +124,14 @@ PHASE 2 (reuses P1.1–P1.4; consumes P1.6/P1.7 plumbing)
   - Fee sink = the gas/fee wallet's USDC account.
 - **Done when:** a deposit + a spend complete with the subject keypair paying its own gas from a managed float, and the USDC fee covers it.
 
-## P1.5 — Agent provisioning
+## P1.5 — Agent provisioning *(done, except the frontend-coupled cap-unit change)*
+> **Status 2026-06-22:** provisioning derives the keypair, registers the ETA eagerly,
+> and now also registers the deposit address with Helius (P1.6). **Deferred:** switching
+> the create-agent cap input from INR→USDC is frontend-coupled (the create-agent form
+> sends `monthlyCapInr`), so the cap stays INR-input + FX-converted for now (functionally
+> `capUsdg` is what's enforced); the USDC-cap contract change lands with the frontend
+> pass. The flat 0.05 SOL seed is retained (Umbra needs the signer funded) — see P1.4.
+
 - **Goal:** create agent → derive keypair → register ETA eagerly.
 - **Builds on:** P1.1 (owner), P1.4 (gas float).
 - **Today (verified names):** `agents/route.ts` derives via `deriveAgentEtaAddress`, calls `fundSubjectAddressIfNeeded` (SOL seed) then `registerSubjectOnUmbra("agent", id)` (eager); keypair = HMAC of `UMBRA_AGENT_SEED_SECRET`.
