@@ -23,10 +23,14 @@ const SignBody = z.object({
   resourceUrl: z.string().url(),
 });
 
-const CLUSTER_CAIP2: Record<string, string> = {
-  devnet: "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
-  "mainnet-beta": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
-};
+// Networks this server accepts in an x402 challenge: the simple alias + the
+// canonical CAIP-2, both sourced from x402-solana so decode and validate can't
+// drift (the old hand-rolled CAIP-2 map had truncated/invalid genesis hashes).
+function acceptedNetworks(): readonly string[] {
+  return env.NEXT_PUBLIC_SOLANA_CLUSTER === "mainnet-beta"
+    ? ["solana", SOLANA_MAINNET_CAIP2]
+    : ["solana-devnet", SOLANA_DEVNET_CAIP2];
+}
 
 // In-flight guard (Redis-backed → multi-instance safe; in-memory fallback in dev):
 // idempotency on client retry (collapses duplicate spend intent) + per-agent cap.
@@ -155,6 +159,16 @@ async function performSign(input: {
     return apiError("over_cap", `amount ${amount} would exceed monthly cap`);
   }
 
+  // Tag the spend with the budget period it was charged against (read after any
+  // lazy reset above), so a later revert can match the exact period instead of
+  // inferring from created_at. Used by reconcile in P1.8.
+  const [chargedBudget] = await db
+    .select({ periodStart: budgets.periodStart })
+    .from(budgets)
+    .where(eq(budgets.agentId, agent.id))
+    .limit(1);
+  const chargePeriodStart = chargedBudget?.periodStart ?? null;
+
   let pendingTxId: string;
   try {
     const [row] = await db
@@ -166,6 +180,7 @@ async function performSign(input: {
         amountUsdg: amount,
         counterparty: requirements.payTo,
         merchantHost,
+        chargePeriodStart,
         status: "pending",
       })
       .returning({ id: transactions.id });
@@ -287,12 +302,10 @@ function decodePaymentRequirements(
       return null;
     }
 
-    const expected = CLUSTER_CAIP2[env.NEXT_PUBLIC_SOLANA_CLUSTER];
-    const match = parsed.accepts.find((r) => {
-      if (r.scheme !== "exact") return false;
-      const net = r.network as string;
-      return net === expected || net === "solana" || net === "solana-devnet";
-    });
+    const allowed = acceptedNetworks();
+    const match = parsed.accepts.find(
+      (r) => r.scheme === "exact" && allowed.includes(r.network as string),
+    );
     return match ?? null;
   } catch {
     return null;
@@ -307,19 +320,9 @@ function validateRequirements(r: PaymentRequirements): string | null {
   if (!r.payTo) return "payTo missing";
   if (!isValidPubkey(r.payTo)) return "payTo is not a valid Solana pubkey";
 
-  const expectedSimple =
-    env.NEXT_PUBLIC_SOLANA_CLUSTER === "mainnet-beta" ? "solana" : "solana-devnet";
-  const expectedCaip2 =
-    env.NEXT_PUBLIC_SOLANA_CLUSTER === "mainnet-beta"
-      ? SOLANA_MAINNET_CAIP2
-      : SOLANA_DEVNET_CAIP2;
   const networkStr = r.network as unknown as string | undefined;
-  if (
-    networkStr &&
-    networkStr !== expectedSimple &&
-    networkStr !== expectedCaip2
-  ) {
-    return `network mismatch: requirements ask for ${networkStr}, this server is on ${expectedSimple}`;
+  if (networkStr && !acceptedNetworks().includes(networkStr)) {
+    return `network mismatch: requirements ask for ${networkStr}, this server is on ${env.NEXT_PUBLIC_SOLANA_CLUSTER}`;
   }
 
   // Canonical decimal only — BigInt() tolerates "0x10"/leading whitespace, which
