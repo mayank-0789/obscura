@@ -1,10 +1,8 @@
 import { Sparkline } from "./sparkline";
 
 /**
- * StatCell — Tufte stat block. Number + sparkline + label + optional source.
- * Used in any data section where a single number could otherwise sit alone
- * (dashboards, market figures, merchant strip). Hairline borders are
- * applied by the parent grid, not the cell itself, so cells share edges.
+ * Stat block: number + sparkline + label + optional source. Borders come from
+ * the parent grid (not the cell) so adjacent cells share edges.
  */
 type Props = {
   /** The headline figure. Pre-formatted; tabular-nums applied here. */

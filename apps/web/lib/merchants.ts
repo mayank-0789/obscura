@@ -66,11 +66,8 @@ async function createMerchantWallet(): Promise<CreatedWallet> {
   }
 }
 
-/**
- * Derive Umbra wallet → register → atomic batch insert (merchant + role
- * bump) → mint initial API key. Returns `created:false, apiKey:null` for
- * race-loser or pre-existing.
- */
+/** Derive wallet → register on Umbra → insert merchant (+ role bump) → mint
+ *  first API key. Returns created:false, apiKey:null if it already exists. */
 export async function provisionMerchant(
   user: User,
 ): Promise<{
@@ -87,7 +84,7 @@ export async function provisionMerchant(
   let insertedRow: Merchant | undefined;
   try {
     if (needsRoleBump) {
-      // Atomic with merchant insert; race-loser's role update no-ops against winner's 'both'.
+      // Atomic with the merchant insert.
       const insertResult = await db.transaction(async (tx) => {
         const rows = await tx
           .insert(merchants)
@@ -95,8 +92,7 @@ export async function provisionMerchant(
             id: wallet.merchantId,
             ownerUserId: user.id,
             etaAddress: wallet.etaAddress,
-            // Cash-out destination = the owner's SIWS wallet (distinct from the
-            // derived ETA). Changeable later; advanced custom pubkey is P2.7.
+            // Cash-out destination defaults to the owner's wallet; changeable later.
             payoutWallet: user.authId,
             umbraStatus: "active",
             umbraRegisteredAt: wallet.umbraRegisteredAt,
@@ -135,8 +131,8 @@ export async function provisionMerchant(
       `[merchants/provision] ✓ merchant=${insertedRow.id} eta=${insertedRow.etaAddress} created`,
     );
 
-    // Keep key insert OUT of merchants batch: race-loser's onConflictDoNothing
-    // drops the row, so a same-batch key insert would FK-trip and fail.
+    // Insert the key outside the merchant batch: a race-loser's row is dropped,
+    // which would FK-trip a same-batch key insert.
     const apiKey = generateMerchantApiKey();
     let initialKeyMinted = false;
     try {
@@ -154,7 +150,7 @@ export async function provisionMerchant(
       );
     }
 
-    // Helius push for legacy SPL transfers; mixer payments don't surface here.
+    // Helius push for legacy SPL transfers only; mixer payments don't surface here.
     void registerMerchantPayoutAddress(insertedRow.etaAddress).catch((err) => {
       console.error(
         "[merchants/provision] helius register unexpected failure:",

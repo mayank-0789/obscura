@@ -2,8 +2,7 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { verifySessionToken, SESSION_COOKIE } from "@/lib/siws-session";
 
-// Client session source of truth — the useSession() shim polls this. Always 200;
-// the body says whether there's a valid session cookie.
+// useSession() polls this. Always 200; body says if the session cookie is valid.
 export async function GET() {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   const session = verifySessionToken(token);

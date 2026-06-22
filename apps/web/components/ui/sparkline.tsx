@@ -1,8 +1,6 @@
 /**
- * Sparkline — tiny SVG line chart, zero deps. The base data primitive of the
- * Tufte/Swiss-grid system: every numeric stat that has a series gets one of
- * these to its right. Stroke is 1px hairline; an optional area fill at low
- * alpha gives the line some weight without dominating.
+ * Tiny zero-dep SVG line chart shown next to a numeric stat. 1px stroke with
+ * an optional low-alpha area fill for a bit of weight.
  */
 type Props = {
   values: readonly number[];

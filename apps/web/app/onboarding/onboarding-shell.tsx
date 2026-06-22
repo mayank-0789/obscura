@@ -26,8 +26,8 @@ export function OnboardingShell() {
   const ready = status !== "loading";
   const authenticated = status === "authenticated";
   const signOut = useSignout();
-  // SignInButton isn't on this page, so mount /api/auth/sync explicitly —
-  // otherwise a fresh signup could choose a role before the users row exists.
+  // No SignInButton here, so sync explicitly — else a fresh signup could
+  // pick a role before its users row exists.
   useSyncUser();
   const { data: me, isLoading: meLoading, isFetched: meFetched } = useUser();
   const setRole = useSetRole();
@@ -39,8 +39,7 @@ export function OnboardingShell() {
     }
   }, [ready, authenticated, router]);
 
-  // `onboardedAt` is the source of truth across devices; `?upgrade=1` opts
-  // back into the picker.
+  // `onboardedAt` is the cross-device source of truth; `?upgrade=1` reopens the picker.
   useEffect(() => {
     if (!meFetched || !me) return;
     if (!me.user.onboardedAt) return;

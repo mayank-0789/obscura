@@ -18,9 +18,8 @@ import {
   type IUmbraClient,
   type IUmbraSigner,
 } from "@umbra-privacy/sdk";
-// v5 splits the single barrel into operation subpaths; the receiver-claimable
-// "UTXO" model is now the receiver-burnable "Stealth Pool Note" model, and the
-// web-zk-prover package is folded into @umbra-privacy/sdk/zk-prover.
+// v5 moved each op to its own subpath. "UTXO" is now "Stealth Pool Note";
+// the zk-prover lives in @umbra-privacy/sdk/zk-prover.
 import { getUserRegistrationFunction } from "@umbra-privacy/sdk/registration";
 import {
   getATAIntoETADirectDepositorFunction,
@@ -40,8 +39,8 @@ import { shortAddr } from "@/lib/log-redact";
 
 export type UmbraSubject = "agent" | "merchant";
 
-// `v1` bump rotates every subject key. Trailing pipe is a delimiter that
-// prevents HMAC prefix collisions across IDs.
+// Bumping `v1` rotates every subject key. Trailing pipe stops HMAC prefix
+// collisions across IDs.
 const DOMAIN_SEPARATOR_PREFIX = "umbra/v1/" as const;
 
 function buildDomainSeparator(subject: UmbraSubject): string {
@@ -76,18 +75,14 @@ async function getSubjectSigner(
   subject: UmbraSubject,
   subjectId: string,
 ): Promise<IUmbraSigner> {
-  // INVARIANT (do not break): Umbra derives its master seed (which derives all
-  // viewing/decryption keys) by hashing this signer's `signMessage` SIGNATURE,
-  // not the keypair bytes. It works across restarts ONLY because ed25519 signing
-  // is deterministic (RFC 8032) → same derived key ⇒ same signature ⇒ same seed.
-  // Never wrap this signer with non-deterministic signing, or every subject's
-  // derived keys silently change and their encrypted balances become unreadable.
+  // INVARIANT: Umbra derives all decryption keys from this signer's ed25519
+  // SIGNATURE. Keep signing deterministic or every encrypted balance is lost.
   return createSignerFromPrivateKeyBytes(
     deriveKeypair(subject, subjectId).secretKey,
   );
 }
 
-// Most providers mirror HTTP at wss:// on the same path; env override for proxies.
+// Default: same URL as HTTP but wss://. Env override for proxies.
 function resolveRpcSubscriptionsUrl(): string {
   if (env.UMBRA_RPC_SUBSCRIPTIONS_URL) return env.UMBRA_RPC_SUBSCRIPTIONS_URL;
   return env.HELIUS_RPC_URL.replace(/^https?:\/\//, "wss://");
@@ -108,11 +103,8 @@ export async function buildSubjectUmbraClient(
   });
 }
 
-/**
- * Idempotent — SDK skips already-completed steps. Both flags required:
- * `confidential` for direct deposits, `anonymous` for the mixer (Umbra
- * error 18003 fires on either side without it).
- */
+/** Idempotent. Both flags required: `confidential` for deposits, `anonymous`
+ *  for the mixer (Umbra error 18003 without them). */
 export async function registerSubjectOnUmbra(
   subject: UmbraSubject,
   subjectId: string,
@@ -176,10 +168,8 @@ async function sendSolFromTreasury(
   return sendAndConfirmTransaction(connection, tx, [treasury]);
 }
 
-// v5 nests the callback signature/status under `result.callback`. We keep the
-// flat `{ queueSignature, callbackSignature, callbackStatus }` shape that callers
-// (Dodo webhook, x402/sign route) already consume, so the migration stays inside
-// this module. Only `callbackStatus === "finalized"` is a confirmed success.
+// We flatten v5's nested `result.callback` to the shape callers already use.
+// Only `callbackStatus === "finalized"` is a confirmed success.
 type CallbackStatus = "finalized" | "pruned" | "timed-out";
 
 export interface MixerSettlement {
@@ -203,12 +193,9 @@ function adaptSettlement(result: {
 }
 
 /**
- * Self-deposit a subject's public stablecoin ATA balance into its own ETA
- * (Arcium MPC; only `callbackStatus = 'finalized'` confirms the credit landed).
- *
- * This is step 2 of any deposit. The direct-deposit path calls this alone after
- * a dev sends USDC straight to the subject's ATA; the legacy treasury path above
- * calls it after its SPL transfer. The subject signs (and pays gas) itself.
+ * Move a subject's public ATA balance into its own encrypted ETA (step 2 of any
+ * deposit). Subject signs and pays gas. Only `callbackStatus = 'finalized'`
+ * confirms the credit landed.
  */
 export async function selfDepositAtaIntoEta(input: {
   subject: UmbraSubject;
@@ -235,15 +222,9 @@ export async function selfDepositAtaIntoEta(input: {
   return settlement;
 }
 
-/**
- * Subject's encrypted (shared-mode) balance, or null when not registered/funded.
- * CAVEAT: a freshly-credited balance can briefly be in `mxe` mode (decryptable
- * only after conversion to shared mode), which we return as null here. So `null`
- * means "no readable shared balance right now", NOT "definitely zero funds" —
- * callers (e.g. the cash-out balance gate) treat it as 0, which is fail-safe
- * (rejects rather than over-withdraws) but can briefly under-report just-claimed
- * funds until they convert to shared mode.
- */
+/** Subject's readable encrypted balance, or null. CAVEAT: a just-credited balance
+ *  briefly reads as null (not yet shared-mode), so null means "unreadable now",
+ *  NOT "zero". Callers treat null as 0 — fail-safe, but can under-report. */
 export async function getEncryptedBalance(
   subject: UmbraSubject,
   subjectId: string,
@@ -259,11 +240,9 @@ export async function getEncryptedBalance(
 }
 
 /**
- * Sender-side mixer hop: debit sender's encrypted balance, insert a
- * receiver-burnable Stealth Pool Note addressed to recipient. Recipient must
- * already be Umbra-registered. Only `callbackStatus = 'finalized'` confirms
- * on-chain credit. (Receiver-side scan + burn live self-contained in the
- * claim-daemon cron route.)
+ * Mixer hop: debit sender's encrypted balance, drop a note addressed to the
+ * recipient (who must already be Umbra-registered). Only `callbackStatus =
+ * 'finalized'` confirms the credit. Receiver-side claim runs in the claim daemon.
  */
 export async function createReceiverClaimableUtxo(input: {
   fromSubject: UmbraSubject;
@@ -272,7 +251,7 @@ export async function createReceiverClaimableUtxo(input: {
   amountMicros: bigint;
 }): Promise<MixerSettlement & { createProofAccountSignature: string }> {
   const mintBase58 = getStablecoinMint().toBase58();
-  // Privacy: never log full recipient ETA or exact amount (mixer threat model).
+  // Privacy: never log the full recipient or the amount.
   console.info(
     `[umbra/utxo-create] → SDK call from=${input.fromSubject}=${input.fromSubjectId} ` +
       `recipient=${shortAddr(input.recipientEtaAddress)} mint=${mintBase58}`,
@@ -308,12 +287,9 @@ export async function createReceiverClaimableUtxo(input: {
 }
 
 /**
- * Idempotently create the payout wallet's USDC ATA (the withdrawer does NOT
- * auto-create it). Treasury/gas wallet pays the rent. MUST run BEFORE the withdraw
- * — and crucially, a failure here means NO debit has occurred, so the caller can
- * treat it as a retryable failure rather than an uncertain (possibly-debited) one.
- * USDC/dUSDC are legacy SPL Token-program mints, so the default ATA derivation is
- * correct; if a Token-2022 mint is ever configured this must pass its program id.
+ * Create the payout wallet's USDC ATA (idempotent; withdrawer won't). Treasury
+ * pays rent. MUST run BEFORE withdraw — failure here means nothing was debited,
+ * so it's safely retryable. Assumes a legacy SPL mint (Token-2022 needs its program id).
  */
 export async function ensureDestinationAta(destinationOwner: string): Promise<void> {
   await createAssociatedTokenAccountIdempotent(
@@ -325,16 +301,14 @@ export async function ensureDestinationAta(destinationOwner: string): Promise<vo
 }
 
 /**
- * Merchant cash-out (EXIT): withdraw `amountMicros` from the merchant's ETA to
- * the payout wallet's USDC ATA. One-hop, arbitrary recipient (Arcium MPC
- * queue→callback; only `callbackStatus = 'finalized'` confirms the funds landed).
- * The merchant ETA keypair signs and pays gas — no relayer, no ZK. The destination
- * ATA must already exist (call `ensureDestinationAta` first).
+ * Merchant cash-out: withdraw from the merchant's ETA to the payout wallet's USDC
+ * ATA (must already exist — call `ensureDestinationAta` first). Merchant signs and
+ * pays gas. Only `callbackStatus = 'finalized'` confirms the funds landed.
  */
 export async function withdrawEtaIntoAta(input: {
   subject: UmbraSubject;
   subjectId: string;
-  // base58 owner (the payout wallet); the SDK derives + targets its ATA.
+  // base58 payout-wallet owner; SDK derives its ATA.
   destinationOwner: string;
   amountMicros: bigint;
 }): Promise<MixerSettlement> {

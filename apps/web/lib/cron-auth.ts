@@ -3,10 +3,8 @@ import { env } from "@/lib/env";
 import { apiError } from "@/lib/api";
 import { constantTimeEqual } from "@/lib/secure-compare";
 
-/**
- * Bearer guard for `/api/cron/*`. Fail-closed in production (forgotten env
- * var must not expose cron endpoints); non-prod allows with a warning.
- */
+/** Bearer guard for `/api/cron/*`. Fail-closed in prod (a missing secret must not
+ *  expose cron); non-prod allows with a warning. */
 export function cronAuthGuard(req: Request): Response | null {
   const secret = env.CRON_SECRET;
   if (!secret) {

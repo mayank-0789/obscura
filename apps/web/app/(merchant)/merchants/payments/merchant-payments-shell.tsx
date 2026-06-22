@@ -27,10 +27,8 @@ export function MerchantPaymentsShell() {
           isLoading={payments.isLoading}
         />
 
-        {/* Hide the pager when there's nothing to paginate — a new merchant's
-            first visit shouldn't show dead Prev/Next buttons under the empty
-            state. Show it from page 2 onward, or when the first page has
-            data + a next cursor. */}
+        {/* Hide the pager when there's nothing to page — no dead Prev/Next
+            under the empty state. */}
         {(payments.pageIndex > 0 ||
           (payments.data?.transactions?.length ?? 0) > 0) && (
           <div className="mt-5 flex items-center justify-between gap-3">

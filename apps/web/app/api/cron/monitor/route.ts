@@ -4,8 +4,8 @@ import { apiOk } from "@/lib/api";
 import { env } from "@/lib/env";
 import { cronAuthGuard } from "@/lib/cron-auth";
 
-// Read-only: counts unresolved payments, logs an error-level ALERT, and posts to
-// the alert webhook (if configured) when money is wedged. Run on a cron.
+// Read-only cron: counts unresolved payments and alerts (log + webhook) when
+// money is wedged.
 const STUCK_AFTER_MINUTES = 30;
 
 // Slack-compatible {text} POST; never throws (alerting must not wedge the cron).
@@ -31,9 +31,8 @@ async function countWhere(...clauses: Parameters<typeof and>): Promise<number> {
   return row?.n ?? 0;
 }
 
-// Payouts live in their own table; a stuck/uncertain payout both wedges money AND
-// blocks all the merchant's future cash-outs (one-open-payout invariant), so it
-// MUST surface here — reconcile can't unstick an `uncertain` row on its own.
+// A stuck/uncertain payout wedges money and blocks the merchant's future
+// cash-outs (one-open-payout invariant), so it must surface here.
 async function countPayoutsWhere(
   ...clauses: Parameters<typeof and>
 ): Promise<number> {

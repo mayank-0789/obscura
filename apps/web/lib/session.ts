@@ -4,9 +4,8 @@ import { useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWallet } from "@solana/wallet-adapter-react";
 
-// Drop-in replacement for next-auth's useSession(): same { data, status } shape
-// so consumer hooks only swap the import. The session source of truth is the
-// server cookie (read via /api/auth/session), NOT the connected wallet pubkey.
+// Drop-in for next-auth's useSession(); same { data, status } shape. Source of
+// truth is the server cookie (/api/auth/session), NOT the connected wallet.
 export type ClientSession = { user: { id: string; email?: string | null } } | null;
 export type SessionStatus = "loading" | "authenticated" | "unauthenticated";
 
@@ -29,8 +28,8 @@ export function useSession(): { data: ClientSession; status: SessionStatus } {
   return { data: null, status: "unauthenticated" };
 }
 
-// Run the SIWS flow against the connected wallet: server nonce → wallet signs →
-// server verifies + mints the cookie → refresh the session query.
+// SIWS flow: server nonce → wallet signs → server verifies + sets cookie →
+// refresh the session query.
 export function useSiwsLogin(): () => Promise<void> {
   const { signIn } = useWallet();
   const queryClient = useQueryClient();

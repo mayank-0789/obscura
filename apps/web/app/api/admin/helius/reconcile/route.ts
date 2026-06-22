@@ -41,7 +41,7 @@ export async function POST(req: Request) {
       addressesAlreadyPresent: result.addressesAlreadyPresent,
     });
   } catch (err) {
-    // Don't include err.message in the response — Helius echoes the api-key in error strings.
+    // Don't return err.message — Helius echoes the api-key in error strings.
     console.error("[admin/helius/reconcile] failed:", err);
     return NextResponse.json({ error: "reconcile_failed" }, { status: 500 });
   }

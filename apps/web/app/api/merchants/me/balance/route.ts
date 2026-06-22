@@ -2,9 +2,8 @@ import { apiError, apiOk } from "@/lib/api";
 import { merchantAuthGuard } from "@/lib/merchant-auth";
 import { getEncryptedBalance } from "@/lib/umbra";
 
-// On-chain ETA balance = the true cash-out-able amount (claimed-in funds only),
-// distinct from earnings stats. Separate endpoint (one RPC) so the dashboard's
-// 10s poll doesn't pay for it — the cash-out page fetches this on demand.
+// On-chain ETA balance = the real cash-out-able amount (claimed-in only),
+// not earnings stats. Own endpoint so the dashboard's 10s poll skips the RPC.
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 

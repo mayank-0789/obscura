@@ -22,17 +22,16 @@ interface MerchantClaimSummary {
   scanned: number;
   claimedBatches: number;
   failedBatches: number;
-  // Benign spent-nullifier rejects (a note we already claimed, re-seen because
-  // we keep no persistent cursor). Tracked separately so they don't false-alarm.
+  // Benign spent-nullifier rejects (notes we already claimed, re-seen because
+  // we keep no cursor). Tracked separately so they don't false-alarm.
   benignRejects: number;
   elapsedMs: number;
   error?: string;
 }
 
-// Best-effort: a burn that fails because its nullifier is already spent is a
-// benign double-claim — without a persistent cursor, a re-scan re-sees notes we
-// already burned. Unknown reasons fail safe (counted as real failures, never
-// hidden) so genuine relayer problems still surface to the monitor.
+// A burn rejected for an already-spent nullifier is a benign double-claim
+// (no cursor, so re-scans re-see burned notes). Unknown reasons fail safe —
+// counted as real failures so relayer problems still surface.
 function isSpentNullifierReject(reason: string | null | undefined): boolean {
   if (!reason) return false;
   const r = reason.toLowerCase();
@@ -77,8 +76,8 @@ export async function GET(req: Request): Promise<Response> {
   const summaries: MerchantClaimSummary[] = [];
   let skippedLocked = 0;
   for (const m of activeMerchants) {
-    // Per-merchant lock: never let two overlapping runs (cron overlap / multiple
-    // instances) claim the same merchant's notes concurrently.
+    // Per-merchant lock: never let two overlapping runs claim the same
+    // merchant's notes concurrently.
     const lockKey = `claim:merchant:${m.id}`;
     const lockToken = await tryAcquireLock(lockKey, CLAIM_LOCK_TTL_MS);
     if (!lockToken) {
@@ -108,17 +107,12 @@ async function claimForMerchant(
   try {
     const client = await buildSubjectUmbraClient("merchant", merchantId);
     const scan = getBurnableStealthPoolNoteScannerFunction({ client });
-    // The SDK scanner IS idempotent and tracks scan progress — but only via a
-    // store adapter passed in `deps`, which we don't wire. Without it the progress
-    // lives in this per-invocation client instance, so each cron run effectively
-    // re-scans from scratch. That's intentional: the relayer rejects spent-
-    // nullifier double-claims (classified as benign below), so correctness holds;
-    // the only cost is at most one redundant prove per already-claimed note.
+    // We don't wire a progress store, so each run re-scans from scratch.
+    // Intentional: the relayer rejects spent-nullifier double-claims (benign
+    // below), so correctness holds; cost is at most one redundant prove per note.
     const scanResult = await scan();
-    // Notes addressed to this merchant as receiver, created from a sender's ETA.
-    // Our pay flow only ever creates ETA-sourced receiver notes, so the other
-    // receiver buckets should always be empty. Warn loudly if not — otherwise
-    // those funds would sit unswept with no error.
+    // Our pay flow only creates ETA-sourced receiver notes, so other receiver
+    // buckets should be empty. Warn if not — those funds would sit unswept.
     const unexpectedReceiver =
       scanResult.ataToStealthPoolReceiverBurnable.length +
       scanResult.networkBalanceToStealthPoolReceiverBurnableWithEncryptedAddress

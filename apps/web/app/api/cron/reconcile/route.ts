@@ -8,8 +8,8 @@ import { decideReconcileAction } from "@/lib/reconcile";
 import { revertCapForPeriod } from "@/lib/budget-ops";
 
 const MIN_AGE_SECONDS = 120;
-// Past this age with no Helius confirm, a pending spend is dead-lettered to
-// `uncertain` (manual review) instead of being abandoned pending forever.
+// Past this age with no confirm, a pending row is dead-lettered to
+// `uncertain` (manual review) instead of staying pending forever.
 const DEAD_LETTER_AFTER_HOURS = 24;
 const BATCH_LIMIT = 50;
 
@@ -42,10 +42,8 @@ export async function GET(req: Request): Promise<Response> {
     })
     .from(transactions)
     .where(
-      // No upper age bound: aged-out rows must be reachable so they get
-      // dead-lettered, not abandoned pending forever. Oldest first.
-      // queue_signature may be NULL: an orphan pending row (sign route died
-      // before recording it) must still be reachable so it gets dead-lettered.
+      // No upper age bound and queue_signature may be NULL: aged-out and
+      // orphan rows must stay reachable so they get dead-lettered. Oldest first.
       and(
         eq(transactions.status, "pending"),
         inArray(transactions.kind, ["spend", "deposit"]),
@@ -71,9 +69,8 @@ export async function GET(req: Request): Promise<Response> {
   let deadLettered = 0;
 
   for (const row of candidates) {
-    // Orphan pending: the sign route died after inserting the row but before
-    // recording a queue signature. No on-chain handle to check — once aged out,
-    // dead-letter to uncertain (never revert: the mixer call may have fired).
+    // Orphan pending: inserted but no queue signature, so no on-chain handle.
+    // Once aged out, dead-letter to uncertain. Never revert — the mixer call may have fired.
     if (!row.queueSignature) {
       const agedOut =
         row.createdAt.getTime() <
@@ -129,8 +126,8 @@ export async function GET(req: Request): Promise<Response> {
     }
 
     if (action === "dead_letter") {
-      // Aged out, settlement unprovable on-chain. Mark uncertain for manual
-      // review — NEVER revert the cap (the spend may actually have settled).
+      // Aged out, settlement unprovable. Mark uncertain for manual review —
+      // never revert the cap (the spend may have settled).
       const flipped = await db
         .update(transactions)
         .set({
@@ -156,7 +153,7 @@ export async function GET(req: Request): Promise<Response> {
     }
 
     // fail_and_revert — queue tx errored on-chain.
-    // WHERE status='pending' on the atomic flip kills the two-reconciler double-revert race.
+    // WHERE status='pending' on the flip kills the two-reconciler double-revert race.
     const flipped = await db
       .update(transactions)
       .set({
@@ -176,10 +173,8 @@ export async function GET(req: Request): Promise<Response> {
       continue;
     }
 
-    // Only spends touch the cap. Period-aware revert (integration-tested in
-    // budget-ops): reverts only against the period the spend was charged in.
-    // A failed deposit never debited a cap; its funds remain in the agent ATA
-    // (recoverable — logged for the sweep follow-up), so there's nothing to revert.
+    // Only spends touch the cap, and the revert is scoped to the charged period.
+    // A failed deposit never debited a cap (funds stay in the agent ATA), so nothing to revert.
     if (row.kind === "spend") {
       await revertCapForPeriod(db, {
         agentId: row.agentId,
@@ -197,9 +192,9 @@ export async function GET(req: Request): Promise<Response> {
     failed += 1;
   }
 
-  // Cash-out (payouts) live in their own table — reconcile them too, else a crash
-  // between the ETA debit and the row-update strands the merchant in 'pending' AND
-  // (via the one-open-payout invariant) blocks all their future cash-outs forever.
+  // Payouts live in their own table — reconcile them too. A crash between the
+  // ETA debit and the row update strands the merchant in 'pending' and (via the
+  // one-open-payout invariant) blocks all their future cash-outs.
   const payoutSummary = await reconcilePayouts(connection);
 
   return apiOk({
@@ -242,7 +237,7 @@ async function reconcilePayouts(connection: Connection): Promise<{
   let payoutsDeadLettered = 0;
   let payoutsSkipped = 0;
 
-  // Atomic flip guarded on status='pending' (kills a two-runner double-flip).
+  // Flip guarded on status='pending' (kills a two-runner double-flip).
   const flip = async (id: string, status: "failed" | "uncertain", note: string) =>
     db
       .update(payouts)
@@ -284,9 +279,8 @@ async function reconcilePayouts(connection: Connection): Promise<{
       continue;
     }
 
-    // Queue success never proves the withdraw finalized (MPC callback), so never
-    // auto-confirm here. Aged + unprovable → uncertain; on-chain error → failed
-    // (no debit landed → retryable; no cap to revert for a payout).
+    // Queue success never proves the withdraw finalized, so never auto-confirm.
+    // Aged + unprovable → uncertain; on-chain error → failed (retryable, no cap to revert).
     const action = decideReconcileAction(txInfo, { agedOut });
     if (action === "leave_pending") {
       payoutsSkipped += 1;

@@ -160,7 +160,7 @@ export async function runDemoSpend(input: RunDemoSpendInput): Promise<void> {
     recipientShort: shortAddr(requirement.payTo),
   });
 
-  // Hop into /api/x402/sign keeps auth/cap/mixer in one place.
+  // Call /api/x402/sign so auth/cap/mixer stay in one place.
   onStep({
     phase: "signing",
     text: "Obscura signing via Umbra mixer…",

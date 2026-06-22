@@ -59,7 +59,7 @@ export async function PATCH(
     return apiError("bad_request", "At least one field required");
   }
 
-  // ne(id) excludes self so PATCHing the same endpoint back doesn't false-409.
+  // Exclude self so PATCHing the same endpoint back doesn't false-409.
   if (body.endpoint) {
     const duplicate = await db
       .select({ id: merchantApis.id })
@@ -95,7 +95,7 @@ export async function PATCH(
   return apiOk({ api: serializeMerchantApi(updated) });
 }
 
-// Hard delete is safe: no FK references this api row (transactions.merchant_host isn't a FK).
+// Hard delete is safe: nothing FKs this row (merchant_host isn't a FK).
 export async function DELETE(
   req: Request,
   { params }: { params: Promise<{ id: string }> },

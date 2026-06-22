@@ -6,8 +6,8 @@ import { apiError, apiOk } from "@/lib/api";
 
 const IdSchema = z.string().uuid();
 
-// Soft-revoke via revoked_at — never hard DELETE (preserves audit trail and
-// keeps existing FK references valid). Last-key guard prevents bricking the agent.
+// Soft-revoke via revoked_at, never hard DELETE (keeps audit trail + FKs valid).
+// Last-key guard stops the agent being bricked.
 export async function DELETE(
   req: Request,
   ctx: { params: Promise<{ id: string; keyId: string }> },

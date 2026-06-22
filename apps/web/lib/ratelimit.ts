@@ -18,9 +18,8 @@ function getRedis(): Redis | null {
   return redis;
 }
 
-/** True when a real Redis is configured. Money-out paths (cash-out) fail closed
- *  without it — `tryAcquireLock` degrades to a no-op when Redis is absent, which
- *  would silently disable the per-merchant cash-out lock. */
+/** True when Redis is configured. Cash-out paths fail closed without it, since
+ *  the per-merchant lock would otherwise silently become a no-op. */
 export function hasRedis(): boolean {
   return getRedis() !== null;
 }
@@ -66,8 +65,7 @@ class RedisInFlightStore implements InFlightStore {
   constructor(private readonly redis: Redis) {}
 
   async reserveFingerprint(fp: string, ttlMs: number): Promise<boolean> {
-    // SET NX PX — atomic "reserve if absent" with a TTL so a crashed request
-    // can't leak the reservation forever.
+    // Atomic reserve-if-absent with a TTL, so a crash can't leak the reservation.
     const res = await this.redis.set(`inflight:fp:${fp}`, "1", {
       nx: true,
       px: ttlMs,
@@ -100,15 +98,13 @@ export function getInFlightStore(): InFlightStore {
 
 // --- Cross-instance mutex (e.g. prevent overlapping claim-daemon runs) ---
 
-// Compare-and-delete so a holder only ever releases ITS OWN lock — if the TTL
-// expired mid-task and another acquirer took over, the late releaser is a no-op
-// (an unconditional DEL would otherwise free someone else's lock).
+// Fencing token: delete only if we still hold the lock, so a late releaser whose
+// TTL expired can't free someone else's lock.
 const RELEASE_LOCK_LUA =
   "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
 
-/** Try to acquire a lock. Returns a fencing token if acquired, else null. Without
- * Redis (dev/single process) returns a token — there's no cross-instance overlap
- * to guard (money-out paths fail closed separately via `hasRedis`). */
+/** Acquire a lock: returns a fencing token, or null if taken. Without Redis
+ *  always returns a token (single process; money-out guards via `hasRedis`). */
 export async function tryAcquireLock(
   key: string,
   ttlMs: number,

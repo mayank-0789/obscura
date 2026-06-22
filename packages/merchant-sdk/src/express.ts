@@ -33,19 +33,12 @@ const DEFAULT_MAINNET_RPC = "https://api.mainnet-beta.solana.com";
 const DEFAULT_REPLAY_WINDOW_MS = 5 * 60 * 1000;
 const DEFAULT_ATTESTATION_MAX_AGE_MS = 10 * 60 * 1000;
 const PAYMENT_SCHEME = "umbra-mixer-v1" as const;
-// A real envelope is a few hundred bytes; cap the header before decode/parse so a
-// huge PAYMENT-SIGNATURE can't be used to burn CPU/memory on every request.
+// Cap the header before decode so a huge PAYMENT-SIGNATURE can't burn CPU/memory.
 const MAX_PAYMENT_HEADER_BYTES = 8 * 1024;
 
-// x402 deviations (DELIBERATE, internal-only — both Obscura SDKs are first-party
-// and matched, so interop stays in-house):
-//  • `PAYMENT-REQUIRED` is the real x402-v2 challenge header (NOT a deviation).
-//  • The RETRY header is `PAYMENT-SIGNATURE` / `X-Payment-Response` instead of the
-//    spec's `X-PAYMENT` / `X-PAYMENT-RESPONSE` — this part is the deviation.
-//  • The 402 body below is NOT a strictly spec-valid v2 PaymentRequired: we put
-//    `resource`/`mimeType` inside each requirement rather than at top-level with
-//    `extra`. Round-trips fine here (the sign route reads only scheme/network/
-//    asset/amount/payTo). Revisit if we ever open to generic x402 clients.
+// Deliberate x402 deviations, safe because both Obscura SDKs are first-party:
+// retry header is PAYMENT-SIGNATURE (not X-PAYMENT), and the 402 body nests
+// resource/mimeType per requirement. Revisit before opening to generic clients.
 
 export type PaymentRequirements = {
   scheme: "exact";
@@ -68,18 +61,17 @@ type UmbraMixerEnvelope = {
   resource: string;
   queueSignature: string;
   callbackSignature?: string;
-  /** S2: Obscura's ed25519 signature over the payment (base64). */
+  /** Obscura's ed25519 signature over the payment (base64). */
   attestation?: string;
-  /** Stringified unix-ms timestamp the attestation was signed at. */
+  /** Unix-ms string of when the attestation was signed. */
   attestedAt?: string;
 };
 
-/** In-memory single-process replay guard (the SDK default). See ReplayStore. */
-// Cap on retained entries so sustained traffic can't grow the map without bound
-// between expiries. Oldest-first eviction (Map preserves insertion order). A
-// prod multi-instance deploy should use a Redis ReplayStore instead.
+// Cap on retained entries so traffic can't grow the map without bound between
+// expiries. Oldest-first eviction. Multi-instance deploys need a Redis ReplayStore.
 const MAX_REPLAY_ENTRIES = 50_000;
 
+/** Single-process replay guard, the SDK default. See ReplayStore. */
 export class InMemoryReplayStore implements ReplayStore {
   #seen = new Map<string, number>();
   reserve(queueSignature: string, ttlMs: number): boolean {
@@ -88,7 +80,7 @@ export class InMemoryReplayStore implements ReplayStore {
       if (now - when > ttlMs) this.#seen.delete(sig);
     }
     if (this.#seen.has(queueSignature)) return false;
-    // Bound memory: if still at the cap after expiry, drop the oldest entries.
+    // If still at the cap after expiry, drop the oldest entries.
     while (this.#seen.size >= MAX_REPLAY_ENTRIES) {
       const oldest = this.#seen.keys().next().value;
       if (oldest === undefined) break;
@@ -189,9 +181,8 @@ export function obscura(config: MerchantSdkConfig): ObscuraMerchantClient {
           });
 
           if (!verification.ok) {
-            // 503 for a transient/server failure so the agent retries the payment
-            // it already made; 400 for a genuinely bad envelope (NOT 402 — that
-            // would falsely tell the agent SDK "pay again").
+            // 503 (retry) for transient failures; 400 for a bad envelope. Never
+            // 402 — that would wrongly tell the agent to pay again.
             const status = verification.retryable ? 503 : 400;
             res.status(status).json({
               error: verification.retryable
@@ -240,15 +231,14 @@ interface VerifyContext {
 
 type VerifyResult =
   | { ok: true; queueSignature: string; callbackSignature?: string }
-  // `retryable` = a transient/server-side failure (RPC blip, replay store down),
-  // NOT a bad envelope → the caller should answer 503 so the agent retries the
-  // payment it already made, rather than 400 (which the agent treats as terminal).
+  // `retryable` = a transient failure (RPC blip, replay store down), not a bad
+  // envelope → caller answers 503 (agent retries) rather than terminal 400.
   | { ok: false; reason: string; retryable?: boolean };
 
-// Verify the envelope against route config, the Obscura attestation, replay, and
-// on-chain state. Exported for tests (not re-exported from the package index).
+// Verify the envelope against route config, the attestation, replay, and on-chain
+// state. Exported for tests (not re-exported from the package index).
 export async function verifyEnvelope(ctx: VerifyContext): Promise<VerifyResult> {
-  // Bound the header before any decode/parse — cheap DoS guard.
+  // Bound the header before any decode — cheap DoS guard.
   if (ctx.paymentHeader.length > MAX_PAYMENT_HEADER_BYTES) {
     return { ok: false, reason: "payment header too large" };
   }
@@ -290,7 +280,7 @@ export async function verifyEnvelope(ctx: VerifyContext): Promise<VerifyResult> 
   }
 
   // The mixer hides recipient/amount on-chain, so verify Obscura's signature;
-  // a forged/borrowed envelope has no valid signature and is rejected.
+  // a forged or borrowed envelope has no valid signature and is rejected.
   const attestation = checkAttestation(
     envelope,
     ctx.obscuraAttestationPublicKey,
@@ -301,9 +291,9 @@ export async function verifyEnvelope(ctx: VerifyContext): Promise<VerifyResult> 
     return { ok: false, reason: attestation.reason };
   }
 
-  // Keep a seen sig at least as long as an envelope stays acceptable, else it
-  // could be replayed in the gap between the replay and freshness windows.
-  // Reserve up front so a concurrent duplicate sees it in-flight; release on failure.
+  // Remember the sig for as long as the envelope stays acceptable, else it could
+  // be replayed in the gap between the replay and freshness windows. Reserve up
+  // front so a concurrent duplicate sees it in-flight; release on failure.
   const replayTtl = Math.max(ctx.replayWindowMs, ctx.attestationMaxAgeMs);
   let reserved: boolean;
   try {
@@ -392,8 +382,8 @@ export async function verifyEnvelope(ctx: VerifyContext): Promise<VerifyResult> 
 function extractPaymentHeader(
   headers: Record<string, string | string[] | undefined>,
 ): string | undefined {
-  // Case-insensitive: Node/Express lowercases header names, but non-Express
-  // adapters may pass the documented `PAYMENT-SIGNATURE` casing verbatim.
+  // Case-insensitive: Express lowercases headers, but other adapters may pass
+  // the documented PAYMENT-SIGNATURE casing verbatim.
   let raw: string | string[] | undefined;
   for (const key of Object.keys(headers)) {
     if (key.toLowerCase() === "payment-signature") {
@@ -429,8 +419,8 @@ export function buildResourceUrl(
   const headerHost = req.headers["host"];
   const rawHost = Array.isArray(headerHost) ? headerHost[0] : headerHost;
   const host = req.get?.("host") ?? rawHost ?? "localhost";
-  // Behind a TLS proxy req.protocol is "http"; honor X-Forwarded-Proto, but only
-  // when trustProxy is set (the header is spoofable on a directly-exposed app).
+  // Behind a TLS proxy req.protocol is "http"; honor X-Forwarded-Proto only when
+  // trustProxy is set (the header is spoofable on a directly-exposed app).
   let proto = req.protocol ?? "http";
   if (opts?.trustProxy) {
     const fwd = req.headers["x-forwarded-proto"];

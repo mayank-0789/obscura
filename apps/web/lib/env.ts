@@ -2,10 +2,8 @@ import { createEnv } from "@t3-oss/env-nextjs";
 import { z } from "zod";
 import { assertEnvConsistency } from "./env-consistency";
 
-// SKIP_ENV_VALIDATION is a dev/CI escape hatch — it disables BOTH the zod schema
-// validation and the cross-field consistency guard (incl. the Redis-in-prod
-// check). It must never be set in a deployed prod env, or all of those fail-closed
-// guards silently vanish. Hard-fail at boot rather than let that happen.
+// SKIP_ENV_VALIDATION disables both schema validation and the consistency guard.
+// Never allow it in prod — hard-fail at boot if it's set there.
 if (
   typeof window === "undefined" &&
   process.env.NODE_ENV === "production" &&
@@ -41,16 +39,15 @@ export const env = createEnv({
     DEMO_AGENT_API_KEY: z.string().min(1).optional(),
     DEMO_MERCHANT_URL: z.string().url().optional(),
     CRON_SECRET: z.string().min(32).optional(),
-    // Slack-style incoming webhook ({text} payload) the monitor posts to when
-    // money is wedged. Optional — falls back to error-level logs. https only, to
-    // avoid a typo'd internal/link-local URL being fetched server-side.
+    // Slack-style webhook for stuck-money alerts (falls back to error logs).
+    // https only, so a typo'd internal URL can't be fetched server-side.
     ALERT_WEBHOOK_URL: z
       .string()
       .url()
       .refine((u) => u.startsWith("https://"), "must be https")
       .optional(),
-    // ed25519 secret (base64 of the 64-byte tweetnacl secretKey) for signing
-    // payment attestations; validated at boot. Publish the matching pubkey.
+    // ed25519 secret (base64 of the 64-byte key) for signing payment attestations.
+    // Publish the matching pubkey.
     OBSCURA_ATTESTATION_SECRET: z
       .string()
       .refine((s) => Buffer.from(s, "base64").length === 64, {

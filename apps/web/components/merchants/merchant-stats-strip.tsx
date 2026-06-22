@@ -9,11 +9,8 @@ type Props = {
   stats: MerchantMeResponse["stats"] | undefined;
 };
 
-/**
- * Hackathon-grade placeholder series for sparklines. The MerchantMe payload
- * doesn't ship time-series, so we render a deterministic decorative line per
- * cell — the visual is a Tufte stat block, not a real chart.
- */
+// Decorative placeholder series: the payload has no time-series, so sparklines
+// are fixed lines, not real data.
 const PLACEHOLDER_GROWTH = [2, 3, 3, 5, 7, 8, 12, 15, 18, 22, 28, 33];
 const PLACEHOLDER_FLAT = [8, 9, 10, 11, 11, 12, 12, 13, 14, 15, 16, 17];
 const PLACEHOLDER_STEP = [1, 1, 2, 2, 3, 4, 5, 6, 8, 10, 13, 16];

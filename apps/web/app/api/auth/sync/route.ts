@@ -3,8 +3,8 @@ import { requireAuth, AuthError } from "@/lib/auth";
 import { apiError, apiOk } from "@/lib/api";
 import { checkLimit } from "@/lib/ratelimit";
 
-// Upsert the user row keyed by wallet pubkey (authId) on sign-in. Atomic
-// INSERT...ON CONFLICT so concurrent rapid-remount syncs don't race.
+// Upsert the user row keyed by wallet pubkey on sign-in. Atomic upsert so
+// concurrent rapid-remount syncs don't race.
 export async function POST(req: Request) {
   let sub: string;
   try {
@@ -14,8 +14,7 @@ export async function POST(req: Request) {
     throw err;
   }
 
-  // Idempotent self-upsert, but still the lone authenticated write without a
-  // limit — cap rapid remounts/abuse per identity.
+  // Rate-limit per identity: cap rapid remounts/abuse.
   if (!(await checkLimit("auth-sync", sub, 30, "1 m"))) {
     return apiError("rate_limited");
   }
