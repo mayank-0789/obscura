@@ -1,4 +1,6 @@
-// USDG base units: $1 = 1_000_000 (6 decimals). INR paise: ₹1 = 100.
+// Stablecoin base units (USDC/dUSDC, 6 decimals): $1 = 1_000_000. The `*_usdg`
+// column names are legacy unit labels, NOT the USDG token — the asset is USDC.
+// INR paise (₹1 = 100) columns are legacy (Dodo) and removed once Dodo is gone.
 // Soft deletes via status / revoked_at — avoid hard DELETEs.
 
 import {
@@ -27,7 +29,8 @@ export const agentStatus = pgEnum("agent_status", [
 export const budgetPeriod = pgEnum("budget_period", ["monthly", "daily"]);
 
 export const txKind = pgEnum("tx_kind", [
-  "topup",
+  "topup", // legacy (Dodo fiat); removed with Dodo
+  "deposit", // direct on-chain USDC deposit (agent entry)
   "spend",
   "refund",
   "payout",
@@ -178,6 +181,12 @@ export const transactions = pgTable(
     // 'finalized' = success; 'pruned' / 'timed_out' = uncertain (verify on-chain before retry).
     callbackStatus: text("callback_status"),
     dodoPaymentId: text("dodo_payment_id"),
+    // Direct-deposit idempotency key = the on-chain deposit tx signature.
+    // Unique (multiple NULLs allowed) — one credit per deposit tx.
+    depositTxSignature: text("deposit_tx_signature"),
+    // The budget period (its period_start) this spend was charged against, so a
+    // later revert can skip cross-period reverts without inferring from created_at.
+    chargePeriodStart: timestamp("charge_period_start", { withTimezone: true }),
     status: txStatus("status").notNull().default("pending"),
     memo: text("memo"),
     createdAt: timestamp("created_at", { withTimezone: true })
@@ -191,6 +200,8 @@ export const transactions = pgTable(
     uniqueIndex("transactions_solana_sig_idx").on(t.solanaSig),
     // Dodo double-credit guard: only one INSERT with a given payment_id can survive.
     uniqueIndex("transactions_dodo_payment_id_idx").on(t.dodoPaymentId),
+    // Direct-deposit double-credit guard (one tx per on-chain deposit signature).
+    uniqueIndex("transactions_deposit_tx_signature_idx").on(t.depositTxSignature),
     // Merchant-earnings query path.
     index("transactions_counterparty_confirmed_idx")
       .on(t.counterparty, t.status, t.createdAt.desc())
@@ -209,6 +220,8 @@ export const merchants = pgTable(
     // ETA→ETA mixer destination (derived server-side via HMAC).
     etaAddress: text("eta_address").notNull(),
     dodoAccountId: text("dodo_account_id"),
+    // Cash-out destination wallet (owner address) the merchant withdraws ETA→ATA to.
+    payoutWallet: text("payout_wallet"),
     umbraStatus: umbraAccountStatus("umbra_status"),
     umbraRegisteredAt: timestamp("umbra_registered_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })

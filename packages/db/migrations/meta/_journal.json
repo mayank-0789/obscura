@@ -36,6 +36,13 @@
       "when": 1782039032364,
       "tag": "0004_add_uncertain_tx_status",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1782123636693,
+      "tag": "0005_loud_wendigo",
+      "breakpoints": true
     }
   ]
 }
