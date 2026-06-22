@@ -34,7 +34,7 @@ export type MerchantContext = {
   authMode: "session" | "api_key";
 };
 
-/** Dual-mode: `mk_` Bearer → API-key lookup; otherwise NextAuth session. */
+/** Dual-mode: `mk_` Bearer → API-key lookup; otherwise the SIWS session cookie. */
 export async function requireMerchant(req: Request): Promise<MerchantContext> {
   const token = req.headers
     .get("authorization")

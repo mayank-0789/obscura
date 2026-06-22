@@ -183,10 +183,26 @@ async function performSign(input: {
         counterparty: requirements.payTo,
         merchantHost,
         chargePeriodStart,
+        idempotencyKey: body.idempotencyKey,
         status: "pending",
       })
+      // DB backstop for the Redis in-flight lock: if a live charge already holds
+      // this (agent, key) — Redis lock lost/flushed — the partial unique index
+      // makes this a no-op so we never double-charge.
+      .onConflictDoNothing({
+        target: [transactions.agentId, transactions.idempotencyKey],
+        where: sql`${transactions.idempotencyKey} is not null and ${transactions.status} <> 'failed'`,
+      })
       .returning({ id: transactions.id });
-    if (!row) throw new Error("transactions insert returned no rows");
+    if (!row) {
+      // Conflict: the original charge stands. Revert the cap debit we just made
+      // and reject as a duplicate (don't release the lock — it's a real dupe).
+      await safeRevertCap(budget.id, amount);
+      return apiError(
+        "conflict",
+        "duplicate request: this idempotency key was already processed",
+      );
+    }
     pendingTxId = row.id;
   } catch (err) {
     console.error(

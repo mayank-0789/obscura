@@ -10,7 +10,6 @@ import { useAgentBalance } from "@/hooks/use-agent-balance";
 import { useAgentTransactions } from "@/hooks/use-agent-transactions";
 import type { AgentDTO } from "@/types/agent";
 import { AppShell } from "@/components/dashboard/app-shell";
-import { Kbd } from "@/components/dashboard/kbd";
 import { RecentSpendsList } from "@/components/dashboard/recent-spends-list";
 import { SectionMarker } from "@/components/ui/section-marker";
 
@@ -38,7 +37,6 @@ export function AgentDetail({ id }: { id: string }) {
 
 function Content({ agent }: { agent: AgentDTO }) {
   const solscanUrl = solscanAccountUrl(agent.etaAddress);
-  const isActive = agent.status === "active";
   const budget = agent.budget;
 
   const percent =
@@ -106,16 +104,8 @@ function Content({ agent }: { agent: AgentDTO }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3 font-mono text-[11px] uppercase tracking-[0.18em]">
-          {isActive && (
-            <Link
-              href={`/topup?agent_id=${agent.id}`}
-              className="inline-flex items-center gap-2 border-b pb-1"
-              style={{ borderColor: "#e63946", color: "#e63946" }}
-            >
-              fund
-              <Kbd>⌘F</Kbd>
-            </Link>
-          )}
+          {/* Fund action removed with Dodo — the direct-USDC deposit UI
+              (show deposit address) lands in the frontend pass. */}
           <Link
             href={`/dashboard?agent=${agent.id}`}
             className="inline-flex items-center gap-2 border-b pb-1"

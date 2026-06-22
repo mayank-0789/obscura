@@ -50,6 +50,13 @@
       "when": 1782127523373,
       "tag": "0006_lucky_otto_octavius",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1782130337298,
+      "tag": "0007_petite_mac_gargan",
+      "breakpoints": true
     }
   ]
 }

@@ -1,5 +1,5 @@
 import { Connection } from "@solana/web3.js";
-import { and, asc, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, lt, sql } from "drizzle-orm";
 import { db, transactions } from "@/lib/db";
 import { apiOk } from "@/lib/api";
 import { env } from "@/lib/env";
@@ -44,10 +44,11 @@ export async function GET(req: Request): Promise<Response> {
     .where(
       // No upper age bound: aged-out rows must be reachable so they get
       // dead-lettered, not abandoned pending forever. Oldest first.
+      // queue_signature may be NULL: an orphan pending row (sign route died
+      // before recording it) must still be reachable so it gets dead-lettered.
       and(
         eq(transactions.status, "pending"),
         inArray(transactions.kind, ["spend", "deposit"]),
-        isNotNull(transactions.queueSignature),
         lt(transactions.createdAt, sql`now() - interval '${sql.raw(`${MIN_AGE_SECONDS} seconds`)}'`),
       ),
     )
@@ -70,7 +71,38 @@ export async function GET(req: Request): Promise<Response> {
   let deadLettered = 0;
 
   for (const row of candidates) {
-    if (!row.queueSignature) continue;
+    // Orphan pending: the sign route died after inserting the row but before
+    // recording a queue signature. No on-chain handle to check — once aged out,
+    // dead-letter to uncertain (never revert: the mixer call may have fired).
+    if (!row.queueSignature) {
+      const agedOut =
+        row.createdAt.getTime() <
+        Date.now() - DEAD_LETTER_AFTER_HOURS * 60 * 60 * 1000;
+      if (!agedOut) {
+        skipped += 1;
+        continue;
+      }
+      const flipped = await db
+        .update(transactions)
+        .set({
+          status: "uncertain",
+          memo: sql`COALESCE(${transactions.memo}, ${`reconciler: orphan pending (no queue signature) after ${DEAD_LETTER_AFTER_HOURS}h — manual review`})`,
+        })
+        .where(
+          and(eq(transactions.id, row.id), eq(transactions.status, "pending")),
+        )
+        .returning({ id: transactions.id });
+      if (flipped.length === 0) {
+        skipped += 1;
+      } else {
+        console.warn(
+          `[cron/reconcile] tx=${row.id} orphan pending (no queue sig) aged out → marked uncertain (manual review)`,
+        );
+        deadLettered += 1;
+      }
+      continue;
+    }
+
     let txInfo: Awaited<ReturnType<typeof connection.getTransaction>> = null;
     try {
       txInfo = await connection.getTransaction(row.queueSignature, {

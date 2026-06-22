@@ -155,52 +155,56 @@ async function handleEvent(
     return "skipped";
   }
 
-  const existing = await db
-    .select({ id: webhookLog.id })
-    .from(webhookLog)
-    .where(
-      and(
-        eq(webhookLog.provider, "helius"),
-        eq(webhookLog.eventId, event.signature),
-      ),
-    )
-    .limit(1);
-  if (existing.length > 0) return "skipped";
-
-  let matched = 0;
-  for (const transfer of stablecoinTransfers) {
-    // A transfer is either an outbound spend settlement (from=agent → merchant,
-    // matches a pending spend) or an inbound direct deposit (→ agent address).
-    if (await confirmPendingTx(event.signature, transfer)) matched += 1;
-    else if (await handleDeposit(event.signature, transfer)) matched += 1;
-  }
-
-  // Inside the race window with no match → decline idempotency so Helius retries
-  // (closes the race where on-chain confirmation lands before sign-route INSERT commits).
-  const eventAgeSeconds = event.timestamp
-    ? Math.max(0, Math.floor(Date.now() / 1000) - event.timestamp)
-    : Number.MAX_SAFE_INTEGER;
-  if (matched === 0 && eventAgeSeconds < PENDING_RACE_WINDOW_SECONDS) {
-    console.warn(
-      `[helius-webhook] no pending match yet for sig=${event.signature.slice(0, 12)}…; ` +
-        `eventAge=${eventAgeSeconds}s < ${PENDING_RACE_WINDOW_SECONDS}s — declining idempotency to allow retry`,
-    );
-    return "retry";
-  }
-
-  await db
+  // Claim the event first: this partial insert is the atomic guard against a
+  // concurrent re-delivery double-processing. processedAt stays null until we
+  // finish; no row back → another delivery owns it → skip.
+  const [claim] = await db
     .insert(webhookLog)
-    .values({
-      provider: "helius",
-      eventId: event.signature,
-      payload: event,
-      processedAt: new Date(),
-    })
+    .values({ provider: "helius", eventId: event.signature, payload: event })
     .onConflictDoNothing({
       target: [webhookLog.provider, webhookLog.eventId],
-    });
+    })
+    .returning({ id: webhookLog.id });
+  if (!claim) return "skipped";
 
-  return matched > 0 ? "processed" : "skipped";
+  try {
+    let matched = 0;
+    for (const transfer of stablecoinTransfers) {
+      // A transfer is either an outbound spend settlement (from=agent → merchant,
+      // matches a pending spend) or an inbound direct deposit (→ agent address).
+      if (await confirmPendingTx(event.signature, transfer)) matched += 1;
+      else if (await handleDeposit(event.signature, transfer)) matched += 1;
+    }
+
+    // Inside the race window with no match → release the claim and decline
+    // idempotency so Helius retries (closes the race where on-chain confirmation
+    // lands before the sign-route INSERT commits).
+    const eventAgeSeconds = event.timestamp
+      ? Math.max(0, Math.floor(Date.now() / 1000) - event.timestamp)
+      : Number.MAX_SAFE_INTEGER;
+    if (matched === 0 && eventAgeSeconds < PENDING_RACE_WINDOW_SECONDS) {
+      await db.delete(webhookLog).where(eq(webhookLog.id, claim.id));
+      console.warn(
+        `[helius-webhook] no pending match yet for sig=${event.signature.slice(0, 12)}…; ` +
+          `eventAge=${eventAgeSeconds}s < ${PENDING_RACE_WINDOW_SECONDS}s — declining idempotency to allow retry`,
+      );
+      return "retry";
+    }
+
+    await db
+      .update(webhookLog)
+      .set({ processedAt: new Date() })
+      .where(eq(webhookLog.id, claim.id));
+    return matched > 0 ? "processed" : "skipped";
+  } catch (err) {
+    // Free the claim so Helius's retry can reprocess — the downstream money ops
+    // (deposit-sig unique, status='pending' guard) are independently idempotent.
+    await db
+      .delete(webhookLog)
+      .where(eq(webhookLog.id, claim.id))
+      .catch(() => {});
+    throw err;
+  }
 }
 
 async function verifySignatureOnChain(signature: string): Promise<boolean> {
@@ -235,7 +239,9 @@ async function verifyDepositOnChain(
   try {
     const tx = await getConnection().getTransaction(signature, {
       maxSupportedTransactionVersion: 0,
-      commitment: "confirmed",
+      // 'finalized' — a deposit credits real money, so don't act on a balance
+      // delta that a fork could still roll back. Helius only fires on finalized.
+      commitment: "finalized",
     });
     if (!tx || tx.meta?.err) return false;
     const mint = env.STABLECOIN_MINT;

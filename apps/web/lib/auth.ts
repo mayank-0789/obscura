@@ -33,7 +33,7 @@ export async function requireAuth(_req?: Request): Promise<{ sub: string }> {
   return { sub: session.sub };
 }
 
-/** Google sub → DB row. Split from `requireUser` for dual-auth reuse. */
+/** Wallet pubkey (authId) → DB row. Split from `requireUser` for dual-auth reuse. */
 export async function loadUserByAuthId(authId: string): Promise<User> {
   const [user] = await db
     .select()

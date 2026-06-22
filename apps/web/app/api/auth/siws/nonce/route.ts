@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
-import { issueNonce } from "@/lib/ratelimit";
+import { issueNonce, checkLimit } from "@/lib/ratelimit";
+import { clientIp } from "@/lib/client-ip";
 import { env } from "@/lib/env";
 
 // Build the SolanaSignInInput the wallet signs. The nonce is server-issued and
@@ -8,6 +9,14 @@ import { env } from "@/lib/env";
 const NONCE_TTL_MS = 5 * 60 * 1000;
 
 export async function GET(req: Request) {
+  const ip = clientIp(
+    req.headers.get("x-forwarded-for"),
+    req.headers.get("x-real-ip"),
+  );
+  if (!(await checkLimit("siws-nonce", ip, 60, "1 m"))) {
+    return NextResponse.json({ error: "rate_limited" }, { status: 429 });
+  }
+
   const url = new URL(req.url);
   const nonce = randomBytes(16).toString("hex"); // 32 alphanumeric chars
   await issueNonce(nonce, NONCE_TTL_MS);

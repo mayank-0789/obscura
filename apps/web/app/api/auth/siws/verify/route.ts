@@ -5,7 +5,8 @@ import type {
   SolanaSignInInput,
   SolanaSignInOutput,
 } from "@solana/wallet-standard-features";
-import { consumeNonce } from "@/lib/ratelimit";
+import { consumeNonce, checkLimit } from "@/lib/ratelimit";
+import { clientIp } from "@/lib/client-ip";
 import {
   createSessionToken,
   SESSION_COOKIE,
@@ -16,6 +17,14 @@ import {
 const ISSUED_AT_TOLERANCE_MS = 10 * 60 * 1000;
 
 export async function POST(req: Request) {
+  const ip = clientIp(
+    req.headers.get("x-forwarded-for"),
+    req.headers.get("x-real-ip"),
+  );
+  if (!(await checkLimit("siws-verify", ip, 30, "1 m"))) {
+    return NextResponse.json({ error: "rate_limited" }, { status: 429 });
+  }
+
   let body: {
     input?: SolanaSignInInput;
     output?: {

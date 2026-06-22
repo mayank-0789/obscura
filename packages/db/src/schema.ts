@@ -183,6 +183,9 @@ export const transactions = pgTable(
     // Direct-deposit idempotency key = the on-chain deposit tx signature.
     // Unique (multiple NULLs allowed) — one credit per deposit tx.
     depositTxSignature: text("deposit_tx_signature"),
+    // Spend idempotency key (client-supplied, x402/sign). DB backstop for the
+    // Redis in-flight lock: one live charge per (agent, key). Null for deposits.
+    idempotencyKey: text("idempotency_key"),
     // The budget period (its period_start) this spend was charged against, so a
     // later revert can skip cross-period reverts without inferring from created_at.
     chargePeriodStart: timestamp("charge_period_start", { withTimezone: true }),
@@ -201,6 +204,13 @@ export const transactions = pgTable(
     uniqueIndex("transactions_dodo_payment_id_idx").on(t.dodoPaymentId),
     // Direct-deposit double-credit guard (one tx per on-chain deposit signature).
     uniqueIndex("transactions_deposit_tx_signature_idx").on(t.depositTxSignature),
+    // Spend double-charge backstop: one live charge per (agent, idempotency key).
+    // Partial — failed rows drop out so a no-charge failure stays retryable.
+    uniqueIndex("transactions_agent_idem_key_idx")
+      .on(t.agentId, t.idempotencyKey)
+      .where(
+        sql`${t.idempotencyKey} is not null and ${t.status} <> 'failed'`,
+      ),
     // Merchant-earnings query path.
     index("transactions_counterparty_confirmed_idx")
       .on(t.counterparty, t.status, t.createdAt.desc())

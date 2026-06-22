@@ -59,13 +59,13 @@ PHASE 2 (reuses P1.1–P1.4; consumes P1.6/P1.7 plumbing)
   - **Secrets** — `UMBRA_AGENT_SEED_SECRET` + gas-wallet key: documented blast-radius + rotation (raw env acceptable for beta; real secret-manager optional).
 - **Done when:** push runs tests; crons fire on staging; prod boot fails closed without Redis.
 
-## P1.1 — Wallet identity (SIWS) — ⏭️ MOVED TO THE FRONTEND PASS
-> **Resequenced 2026-06-22:** SIWS is woven through ~20 client files (`useSession`/
-> `signIn`/`signOut` in providers/nav/hooks/components), so it cannot be done
-> "backend only" — it's a frontend change. The backend redesign (P1.2–P1.9) builds on
-> the **existing Google login** via the `authGuard`/`requireUser` abstraction (it only
-> needs `user.id`, source-agnostic). SIWS lands in the frontend pass — still pre-launch,
-> so the "no user-drift" reason is intact, and the swap stays contained behind `authGuard`.
+## P1.1 — Wallet identity (SIWS) — ✅ DONE (full-stack)
+> **Built 2026-06-22** (commits `62b8e34` scaffold → `a098484` atomic flip → `be8b2c3`
+> subject-binding fix). NextAuth/Google fully removed. Server: HMAC `obscura_session`
+> cookie, nonce/`verifySignIn` routes (subject = signature-verified pubkey, not the
+> client `address`). Client: wallet-adapter (`wallets=[]` auto-detect) + a `useSession()`
+> shim; ~20 consumer files repointed. Audited (held). Client UX is typecheck-verified
+> only — runtime-verify the connect→sign-in flow on devnet/local.
 
 - **Goal:** owner identity = Solana wallet, set now (zero users to migrate).
 - **Builds on:** P1.0 (Redis for nonce store).
@@ -124,13 +124,13 @@ PHASE 2 (reuses P1.1–P1.4; consumes P1.6/P1.7 plumbing)
   - Fee sink = the gas/fee wallet's USDC account.
 - **Done when:** a deposit + a spend complete with the subject keypair paying its own gas from a managed float, and the USDC fee covers it.
 
-## P1.5 — Agent provisioning *(done, except the frontend-coupled cap-unit change)*
+## P1.5 — Agent provisioning *(done)*
 > **Status 2026-06-22:** provisioning derives the keypair, registers the ETA eagerly,
-> and now also registers the deposit address with Helius (P1.6). **Deferred:** switching
-> the create-agent cap input from INR→USDC is frontend-coupled (the create-agent form
-> sends `monthlyCapInr`), so the cap stays INR-input + FX-converted for now (functionally
-> `capUsdg` is what's enforced); the USDC-cap contract change lands with the frontend
-> pass. The flat 0.05 SOL seed is retained (Umbra needs the signer funded) — see P1.4.
+> and registers the deposit address with Helius (P1.6). The cap is now **USDC-native end
+> to end**: the create-agent form sends `monthlyCapUsdc` (whole dollars), `agents/route.ts`
+> converts dollars → 6-dec micros (`capUsdg`), and the budget guard enforces micros — no
+> INR/FX anywhere in the path. The flat 0.05 SOL seed is retained (Umbra needs the signer
+> funded) — see P1.4.
 
 - **Goal:** create agent → derive keypair → register ETA eagerly.
 - **Builds on:** P1.1 (owner), P1.4 (gas float).
