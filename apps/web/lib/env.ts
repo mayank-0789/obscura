@@ -2,6 +2,20 @@ import { createEnv } from "@t3-oss/env-nextjs";
 import { z } from "zod";
 import { assertEnvConsistency } from "./env-consistency";
 
+// SKIP_ENV_VALIDATION is a dev/CI escape hatch — it disables BOTH the zod schema
+// validation and the cross-field consistency guard (incl. the Redis-in-prod
+// check). It must never be set in a deployed prod env, or all of those fail-closed
+// guards silently vanish. Hard-fail at boot rather than let that happen.
+if (
+  typeof window === "undefined" &&
+  process.env.NODE_ENV === "production" &&
+  process.env.SKIP_ENV_VALIDATION
+) {
+  throw new Error(
+    "[env] SKIP_ENV_VALIDATION must not be set in production — it disables env validation and the boot guards",
+  );
+}
+
 export const env = createEnv({
   server: {
     DATABASE_URL: z.string().url(),

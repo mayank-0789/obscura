@@ -37,11 +37,15 @@ const PAYMENT_SCHEME = "umbra-mixer-v1" as const;
 // huge PAYMENT-SIGNATURE can't be used to burn CPU/memory on every request.
 const MAX_PAYMENT_HEADER_BYTES = 8 * 1024;
 
-// Header-name deviation from the x402 spec (DELIBERATE): we use `PAYMENT-REQUIRED`
-// / `PAYMENT-SIGNATURE` (and `X-Payment-Response`) instead of the spec's
-// `X-PAYMENT` / `X-PAYMENT-RESPONSE`. Both Obscura SDKs (agent + merchant) are
-// first-party and matched, so interop is internal. Revisit if we open to generic
-// x402 clients.
+// x402 deviations (DELIBERATE, internal-only — both Obscura SDKs are first-party
+// and matched, so interop stays in-house):
+//  • `PAYMENT-REQUIRED` is the real x402-v2 challenge header (NOT a deviation).
+//  • The RETRY header is `PAYMENT-SIGNATURE` / `X-Payment-Response` instead of the
+//    spec's `X-PAYMENT` / `X-PAYMENT-RESPONSE` — this part is the deviation.
+//  • The 402 body below is NOT a strictly spec-valid v2 PaymentRequired: we put
+//    `resource`/`mimeType` inside each requirement rather than at top-level with
+//    `extra`. Round-trips fine here (the sign route reads only scheme/network/
+//    asset/amount/payTo). Revisit if we ever open to generic x402 clients.
 
 export type PaymentRequirements = {
   scheme: "exact";

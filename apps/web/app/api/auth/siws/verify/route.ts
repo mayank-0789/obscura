@@ -93,9 +93,12 @@ export async function POST(req: Request) {
   }
 
   // CRITICAL: the session subject MUST be the signature-verified publicKey, NOT
-  // the client-supplied `address` field (which verifySignIn does not check).
-  // Otherwise an attacker could sign with their own key but claim a victim's
-  // address and have a session minted for the victim.
+  // the client-supplied `address` field (which verifySignIn does not check), and
+  // NOT the `address` line inside the signed message (we issue no `input.address`,
+  // so verifySignIn never binds it either). Deriving `sub` from publicKey below is
+  // the whole defense — never trust either `address` value. Otherwise an attacker
+  // could sign with their own key but claim a victim's address and be minted a
+  // session for the victim.
   const pubkey = new PublicKey(rehydrated.account.publicKey).toBase58();
   if (output.account.address !== pubkey) {
     return NextResponse.json({ error: "address_mismatch" }, { status: 401 });

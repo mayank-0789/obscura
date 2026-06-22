@@ -1,6 +1,8 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { and, desc, eq, gte } from "drizzle-orm";
 import { z } from "zod";
+import { PublicKey } from "@obscura-app/solana";
+import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import {
   db,
   transactions,
@@ -239,18 +241,41 @@ async function verifyDepositOnChain(
   try {
     const tx = await getConnection().getTransaction(signature, {
       maxSupportedTransactionVersion: 0,
-      // 'finalized' — a deposit credits real money, so don't act on a balance
-      // delta that a fork could still roll back. Helius only fires on finalized.
-      commitment: "finalized",
+      // 'confirmed' (NOT finalized): Helius enhanced webhooks fire at the
+      // confirmed level, and getTransaction(finalized) returns null until ~32
+      // more blocks land — which would silently drop real deposits. Crediting
+      // here is safe anyway because the ATA→ETA MPC sweep is the true money gate:
+      // a forked-away deposit simply isn't in the ATA, so the sweep fails and
+      // nothing is credited to the spendable balance.
+      commitment: "confirmed",
     });
     if (!tx || tx.meta?.err) return false;
     const mint = env.STABLECOIN_MINT;
     const pre = tx.meta?.preTokenBalances ?? [];
     const post = tx.meta?.postTokenBalances ?? [];
-    // Sum the stablecoin balance increase across accounts owned by toOwner.
+    // `owner` is optional on TokenBalance and some RPCs omit it. Derive the
+    // recipient's ATA ourselves (trustlessly) and match by owner OR that ATA so
+    // a missing `owner` can't make a real deposit silently undercount to 0.
+    let expectedAta: string | null = null;
+    try {
+      expectedAta = getAssociatedTokenAddressSync(
+        new PublicKey(mint),
+        new PublicKey(toOwner),
+        true,
+      ).toBase58();
+    } catch {
+      expectedAta = null;
+    }
+    const keys = tx.transaction.message.getAccountKeys({
+      accountKeysFromLookups: tx.meta?.loadedAddresses,
+    });
     let delta = 0n;
     for (const p of post) {
-      if (p.mint !== mint || p.owner !== toOwner) continue;
+      if (p.mint !== mint) continue;
+      const acct = keys.get(p.accountIndex)?.toBase58() ?? null;
+      const isOurs =
+        p.owner === toOwner || (expectedAta !== null && acct === expectedAta);
+      if (!isOurs) continue;
       const postAmt = BigInt(p.uiTokenAmount.amount);
       const preEntry = pre.find((x) => x.accountIndex === p.accountIndex);
       const preAmt = preEntry ? BigInt(preEntry.uiTokenAmount.amount) : 0n;
@@ -385,6 +410,11 @@ async function handleDeposit(
 
   // Idempotency: one credit per on-chain deposit signature (unique index). A
   // re-delivery hits onConflictDoNothing and returns no row → already handled.
+  // KNOWN LIMITATION: the dedup key is the signature alone, so a SINGLE tx
+  // carrying multiple stablecoin transfers into (distinct) agent addresses
+  // credits only the first — batched multi-recipient deposits under-credit. A
+  // normal direct deposit is one transfer per tx, so this is deferred; the fix
+  // is a (signature, agent) key + per-recipient summing.
   const [pending] = await db
     .insert(transactions)
     .values({
@@ -411,6 +441,12 @@ async function handleDeposit(
       amountMicros: netMicros,
     });
     const status = classifyCallback(settlement.callbackStatus);
+    // A deposit's funds are already on-chain in the agent ATA, so a non-confirmed
+    // sweep is NEVER terminal — it's recoverable by re-running the sweep. Map a
+    // 'failed' (pruned) sweep to 'uncertain' so it's surfaced (monitor) + admin-
+    // resolvable, not silently dropped (reconcile only re-scans 'pending'). A
+    // 'pending' (timed-out) sweep stays pending for reconcile to re-check.
+    const depositStatus = status === "failed" ? "uncertain" : status;
     await db
       .update(transactions)
       .set({
@@ -419,25 +455,28 @@ async function handleDeposit(
         callbackStatus: settlement.callbackStatus ?? null,
         // No solanaSig: it carries a UNIQUE index and an MPC callback sig could
         // collide and throw mid-deposit. deposit_tx_signature is the dedup key.
-        status,
-        confirmedAt: status === "confirmed" ? new Date() : null,
+        status: depositStatus,
+        confirmedAt: depositStatus === "confirmed" ? new Date() : null,
       })
       .where(eq(transactions.id, pending.id));
     console.info(
       `[helius-webhook] deposit agent=${agent.id} sig=${signature.slice(0, 12)}… ` +
-        `fee=${feeMicros} status=${status}`,
+        `fee=${feeMicros} status=${depositStatus}`,
     );
   } catch (err) {
+    // Sweep threw → funds are still in the agent ATA (recoverable via re-sweep:
+    // admin resolve / deposit-sweep reconcile #108). 'uncertain', not 'failed',
+    // so it's surfaced and not treated as a terminal drop of real money.
     await db
       .update(transactions)
       .set({
-        status: "failed",
+        status: "uncertain",
         memo: err instanceof Error ? err.message.slice(0, 500) : String(err),
       })
       .where(eq(transactions.id, pending.id));
     console.error(
       `[helius-webhook] deposit sweep failed agent=${agent.id} sig=${signature.slice(0, 12)}… ` +
-        "(funds remain in agent ATA; recoverable by sweep reconcile):",
+        "(funds remain in agent ATA; recoverable by re-sweep):",
       err,
     );
   }

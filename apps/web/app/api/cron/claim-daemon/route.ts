@@ -108,9 +108,12 @@ async function claimForMerchant(
   try {
     const client = await buildSubjectUmbraClient("merchant", merchantId);
     const scan = getBurnableStealthPoolNoteScannerFunction({ client });
-    // Zero-arg scanner; the SDK manages the cursor internally. We keep no
-    // persistent cursor: the relayer rejects spent-nullifier double-claims, so
-    // correctness holds; cost is at most one redundant prove per spent note.
+    // The SDK scanner IS idempotent and tracks scan progress — but only via a
+    // store adapter passed in `deps`, which we don't wire. Without it the progress
+    // lives in this per-invocation client instance, so each cron run effectively
+    // re-scans from scratch. That's intentional: the relayer rejects spent-
+    // nullifier double-claims (classified as benign below), so correctness holds;
+    // the only cost is at most one redundant prove per already-claimed note.
     const scanResult = await scan();
     // Notes addressed to this merchant as receiver, created from a sender's ETA.
     // Our pay flow only ever creates ETA-sourced receiver notes, so the other

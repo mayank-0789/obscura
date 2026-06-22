@@ -76,6 +76,12 @@ async function getSubjectSigner(
   subject: UmbraSubject,
   subjectId: string,
 ): Promise<IUmbraSigner> {
+  // INVARIANT (do not break): Umbra derives its master seed (which derives all
+  // viewing/decryption keys) by hashing this signer's `signMessage` SIGNATURE,
+  // not the keypair bytes. It works across restarts ONLY because ed25519 signing
+  // is deterministic (RFC 8032) → same derived key ⇒ same signature ⇒ same seed.
+  // Never wrap this signer with non-deterministic signing, or every subject's
+  // derived keys silently change and their encrypted balances become unreadable.
   return createSignerFromPrivateKeyBytes(
     deriveKeypair(subject, subjectId).secretKey,
   );
@@ -229,7 +235,15 @@ export async function selfDepositAtaIntoEta(input: {
   return settlement;
 }
 
-/** Subject's encrypted balance, or null when not registered/funded. */
+/**
+ * Subject's encrypted (shared-mode) balance, or null when not registered/funded.
+ * CAVEAT: a freshly-credited balance can briefly be in `mxe` mode (decryptable
+ * only after conversion to shared mode), which we return as null here. So `null`
+ * means "no readable shared balance right now", NOT "definitely zero funds" —
+ * callers (e.g. the cash-out balance gate) treat it as 0, which is fail-safe
+ * (rejects rather than over-withdraws) but can briefly under-report just-claimed
+ * funds until they convert to shared mode.
+ */
 export async function getEncryptedBalance(
   subject: UmbraSubject,
   subjectId: string,
