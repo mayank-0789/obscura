@@ -1,0 +1,1 @@
+DROP TABLE "x402_nonces" CASCADE;

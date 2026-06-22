@@ -11,12 +11,6 @@ import {
   Transaction,
   sendAndConfirmTransaction,
 } from "@solana/web3.js";
-import {
-  TOKEN_PROGRAM_ID,
-  createAssociatedTokenAccountIdempotentInstruction,
-  createTransferInstruction,
-  getAssociatedTokenAddress,
-} from "@solana/spl-token";
 import { address } from "@solana/kit";
 import {
   createSignerFromPrivateKeyBytes,
@@ -198,78 +192,6 @@ function adaptSettlement(result: {
         : null,
     callbackStatus: result.callback?.status ?? null,
   };
-}
-
-/**
- * Fund a subject's encrypted balance from the treasury.
- *
- * The treasury is registered on Umbra under the legacy (v4) key pipeline, so it
- * fails v5's `assertUserAccountKeyConsistency` and can no longer act as an Umbra
- * depositor directly. Instead we (1) move the stablecoin to the subject's own
- * token account with a plain SPL transfer — an ordinary token move with no Umbra
- * key check — then (2) have the subject self-deposit ATA → its own ETA. The
- * subject is registered under the current (v5) scheme, so its key check passes.
- *
- * Only `callbackStatus = 'finalized'` is a confirmed success; other states are
- * uncertain.
- */
-export async function depositTreasuryToEncryptedAccount(input: {
-  subject: UmbraSubject;
-  subjectId: string;
-  amountMicros: bigint;
-}): Promise<MixerSettlement> {
-  const mint = getStablecoinMint();
-  const mintBase58 = mint.toBase58();
-  const treasury = getTreasury();
-  const subjectPubkey = deriveKeypair(input.subject, input.subjectId).publicKey;
-
-  // Step 1: plain SPL transfer treasury → subject's stablecoin ATA. An ordinary
-  // token transfer (no Umbra account / key-consistency check), so the treasury's
-  // legacy registration is irrelevant here.
-  const connection = getConnection();
-  const treasuryAta = await getAssociatedTokenAddress(
-    mint,
-    treasury.publicKey,
-    false,
-    TOKEN_PROGRAM_ID,
-  );
-  const subjectAta = await getAssociatedTokenAddress(
-    mint,
-    subjectPubkey,
-    false,
-    TOKEN_PROGRAM_ID,
-  );
-  // Privacy: never log the exact deposit amount (it's the user's top-up size).
-  console.info(
-    `[umbra/deposit] SPL transfer treasury → ${input.subject}=${input.subjectId} ` +
-      `mint=${mintBase58}`,
-  );
-  const transferTx = new Transaction().add(
-    createAssociatedTokenAccountIdempotentInstruction(
-      treasury.publicKey,
-      subjectAta,
-      subjectPubkey,
-      mint,
-      TOKEN_PROGRAM_ID,
-    ),
-    createTransferInstruction(
-      treasuryAta,
-      subjectAta,
-      treasury.publicKey,
-      input.amountMicros,
-      [],
-      TOKEN_PROGRAM_ID,
-    ),
-  );
-  const transferSig = await sendAndConfirmTransaction(connection, transferTx, [
-    treasury,
-  ]);
-  console.info(`[umbra/deposit] transfer sig=${transferSig}`);
-
-  // Step 2: subject self-deposits ATA → its own ETA. Extracted so the direct
-  // -deposit watcher can reuse just this leg (the dev funds the ATA directly,
-  // so there's no treasury transfer to do).
-  return selfDepositAtaIntoEta(input);
 }
 
 /**

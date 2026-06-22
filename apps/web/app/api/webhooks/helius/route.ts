@@ -345,8 +345,8 @@ async function handleDeposit(
   const from = transfer.fromUserAccount;
   if (!to || !from) return false;
 
-  // Legacy treasury→agent funding (the Dodo path) is handled end-to-end by
-  // depositTreasuryToEncryptedAccount — never double-process it as a deposit.
+  // Treasury-originated transfers (no longer produced post-Dodo) are never
+  // direct deposits — skip defensively.
   if (from === env.TREASURY_PUBLIC_KEY) return false;
 
   // Direct deposit = inbound transfer to a known, active agent's address.

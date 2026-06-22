@@ -95,7 +95,7 @@ export async function PATCH(
   return apiOk({ api: serializeMerchantApi(updated) });
 }
 
-// Hard delete is safe: x402_nonces FK is ON DELETE SET NULL, transactions.merchant_host isn't a FK.
+// Hard delete is safe: no FK references this api row (transactions.merchant_host isn't a FK).
 export async function DELETE(
   req: Request,
   { params }: { params: Promise<{ id: string }> },

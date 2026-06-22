@@ -10,7 +10,6 @@ import {
   timestamp,
   bigint,
   jsonb,
-  boolean,
   numeric,
   pgEnum,
   uniqueIndex,
@@ -306,31 +305,6 @@ export const webhookLog = pgTable(
   ],
 );
 
-// x402 replay protection; expired rows dropped by hourly TTL cron.
-export const x402Nonces = pgTable(
-  "x402_nonces",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    nonce: text("nonce").notNull(),
-    merchantApiId: uuid("merchant_api_id").references(
-      () => merchantApis.id,
-      { onDelete: "set null" },
-    ),
-    agentId: uuid("agent_id").references(() => agents.id, {
-      onDelete: "set null",
-    }),
-    consumed: boolean("consumed").notNull().default(false),
-    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-  },
-  (t) => [
-    uniqueIndex("x402_nonces_nonce_idx").on(t.nonce),
-    index("x402_nonces_expires_at_idx").on(t.expiresAt),
-  ],
-);
-
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 
@@ -357,6 +331,3 @@ export type NewMerchantApi = typeof merchantApis.$inferInsert;
 
 export type WebhookLog = typeof webhookLog.$inferSelect;
 export type NewWebhookLog = typeof webhookLog.$inferInsert;
-
-export type X402Nonce = typeof x402Nonces.$inferSelect;
-export type NewX402Nonce = typeof x402Nonces.$inferInsert;

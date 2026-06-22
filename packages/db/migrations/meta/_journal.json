@@ -43,6 +43,13 @@
       "when": 1782123636693,
       "tag": "0005_loud_wendigo",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1782127523373,
+      "tag": "0006_lucky_otto_octavius",
+      "breakpoints": true
     }
   ]
 }
