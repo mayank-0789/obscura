@@ -12,7 +12,6 @@ export type EnvConsistencyInput = {
   umbraNetwork: "devnet" | "mainnet" | "localnet";
   solanaCluster: "mainnet-beta" | "devnet";
   stablecoinMint: string;
-  dodoEnvironment: "test_mode" | "live_mode";
   // Optional so unit tests can omit them; the Redis guard only fires when
   // nodeEnv is explicitly "production" (i.e. a deployed Railway env).
   nodeEnv?: string;
@@ -39,15 +38,11 @@ export function checkEnvConsistency(c: EnvConsistencyInput): {
       errors.push(`UMBRA_NETWORK=mainnet but NEXT_PUBLIC_SOLANA_CLUSTER=${c.solanaCluster} (expected mainnet-beta)`);
     if (DEVNET_MINTS.has(c.stablecoinMint))
       errors.push(`UMBRA_NETWORK=mainnet but STABLECOIN_MINT is a devnet mint`);
-    if (c.dodoEnvironment !== "live_mode")
-      warnings.push(`UMBRA_NETWORK=mainnet but DODO_ENVIRONMENT=${c.dodoEnvironment} (no real top-ups will process)`);
   } else if (c.umbraNetwork === "devnet") {
     if (c.solanaCluster !== "devnet")
       errors.push(`UMBRA_NETWORK=devnet but NEXT_PUBLIC_SOLANA_CLUSTER=${c.solanaCluster} (expected devnet)`);
     if (c.stablecoinMint === MAINNET_USDC)
       errors.push(`UMBRA_NETWORK=devnet but STABLECOIN_MINT is the mainnet USDC mint`);
-    if (c.dodoEnvironment === "live_mode")
-      warnings.push(`UMBRA_NETWORK=devnet but DODO_ENVIRONMENT=live_mode (live Dodo would make real charges on a test env)`);
   }
 
   return { errors, warnings };
