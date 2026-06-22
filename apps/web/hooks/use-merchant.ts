@@ -9,6 +9,7 @@ export type MerchantMeResponse = {
     id: string;
     name: string | null;
     etaAddress: string;
+    payoutWallet: string | null;
     createdAt: string;
   };
   stats: {

@@ -22,7 +22,7 @@ const GROUPS: NavGroup[] = [
       { label: "dashboard", href: "/merchants/dashboard", matchDeeper: true },
       { label: "payments", href: "/merchants/payments" },
       { label: "apis", href: "/merchants/apis" },
-      { label: "cash-out", href: "/merchants/cashout", soon: true },
+      { label: "cash-out", href: "/merchants/cashout" },
     ],
   },
   {
@@ -60,7 +60,7 @@ export function MerchantSidebar({ merchantEtaAddress }: { merchantEtaAddress: st
 
       <div className="border-t border-[#1f1f1f] px-5 py-4">
         <div className="font-mono text-[10px] uppercase tracking-[0.22em] text-[#5a5a5a]">
-          payout wallet
+          receive address
         </div>
         {merchantEtaAddress ? (
           <>

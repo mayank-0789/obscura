@@ -29,7 +29,7 @@ export function PayoutWalletCard({
     return (
       <section aria-labelledby="payout-wallet-heading">
         <div id="payout-wallet-heading">
-          <SectionMarker index="00" label="Payout wallet" />
+          <SectionMarker index="00" label="Receive address" />
         </div>
         <div
           className="mt-6 px-1 py-6"
