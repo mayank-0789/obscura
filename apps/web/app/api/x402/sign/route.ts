@@ -10,7 +10,7 @@ import { quoteInrToUsdg } from "@/lib/fx";
 import { debitCap } from "@/lib/budget-ops";
 import { classifyCallback } from "@/lib/settlement";
 import { acquireInFlight, releaseInFlight } from "@/lib/inflight";
-import { getInFlightStore } from "@/lib/ratelimit";
+import { getInFlightStore, tryAcquireLock } from "@/lib/ratelimit";
 import { PublicKey } from "@obscura-app/solana";
 import type { PaymentRequired, PaymentRequirements } from "x402-solana";
 import {
@@ -21,7 +21,13 @@ import {
 const SignBody = z.object({
   paymentRequiredHeader: z.string().min(1),
   resourceUrl: z.string().url(),
+  // Durable, client-generated, reused across retries of one logical payment.
+  idempotencyKey: z.string().min(1).max(200).optional(),
 });
+
+// A used idempotency key is remembered long enough that no realistic retry
+// (or out-of-band replay from another instance) can slip past and double-debit.
+const IDEM_TTL_MS = 24 * 60 * 60 * 1000;
 
 // Networks this server accepts in an x402 challenge: the simple alias + the
 // canonical CAIP-2, both sourced from x402-solana so decode and validate can't
@@ -96,6 +102,22 @@ async function performSign(input: {
 }): Promise<Response> {
   const { agent, budget, body, requirements, amount } = input;
   const t0 = Date.now(); // hot-path timing (Phase 3 measure-first)
+
+  // Durable idempotency: a used key blocks any later retry/out-of-band replay
+  // from double-debiting. Reserved (never released) with a long TTL; a new
+  // logical payment uses a fresh key. No-op in dev without Redis (prod requires it).
+  if (body.idempotencyKey) {
+    const fresh = await tryAcquireLock(
+      `idem:${agent.id}:${body.idempotencyKey}`,
+      IDEM_TTL_MS,
+    );
+    if (!fresh) {
+      return apiError(
+        "conflict",
+        "duplicate request: this idempotency key was already processed",
+      );
+    }
+  }
 
   // Recipient must be an active registered merchant, else funds leave into an
   // unclaimable note. Check before any cap debit / note mint.

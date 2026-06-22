@@ -110,11 +110,18 @@ export class Obscura {
     paymentRequiredHeader: string,
     resourceUrl: string,
   ): Promise<string> {
+    // One durable idempotency key per logical payment, reused across every retry
+    // so a retried sign can never double-debit — the server dedupes on it.
+    const idempotencyKey = globalThis.crypto.randomUUID();
     let attempt = 0;
     let lastErr: unknown;
     while (attempt <= this.#signMaxRetries) {
       try {
-        return await this.#requestSignature(paymentRequiredHeader, resourceUrl);
+        return await this.#requestSignature(
+          paymentRequiredHeader,
+          resourceUrl,
+          idempotencyKey,
+        );
       } catch (err) {
         lastErr = err;
         if (!isRetryableSignError(err)) {
@@ -137,6 +144,7 @@ export class Obscura {
   async #requestSignature(
     paymentRequiredHeader: string,
     resourceUrl: string,
+    idempotencyKey: string,
   ): Promise<string> {
     const controller = new AbortController();
     const timer = setTimeout(
@@ -152,7 +160,7 @@ export class Obscura {
           Authorization: `Bearer ${this.#apiKey}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ paymentRequiredHeader, resourceUrl }),
+        body: JSON.stringify({ paymentRequiredHeader, resourceUrl, idempotencyKey }),
         signal: controller.signal,
       });
     } catch (err) {
