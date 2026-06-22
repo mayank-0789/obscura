@@ -295,6 +295,41 @@ export const merchantApis = pgTable(
   ],
 );
 
+// Merchant cash-out (ETA→ATA withdrawal) audit + idempotency. Separate from the
+// agent-keyed `transactions` table — a payout has no agent.
+export const payouts = pgTable(
+  "payouts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    merchantId: uuid("merchant_id")
+      .notNull()
+      .references(() => merchants.id, { onDelete: "cascade" }),
+    // Owner address the funds were withdrawn to (the merchant's payout wallet).
+    destinationWallet: text("destination_wallet").notNull(),
+    grossUsdg: bigint("gross_usdg", { mode: "bigint" }).notNull(),
+    netUsdg: bigint("net_usdg", { mode: "bigint" }).notNull(),
+    feeUsdg: bigint("fee_usdg", { mode: "bigint" }).notNull(),
+    queueSignature: text("queue_signature"),
+    callbackSignature: text("callback_signature"),
+    callbackStatus: text("callback_status"),
+    status: txStatus("status").notNull().default("pending"),
+    idempotencyKey: text("idempotency_key"),
+    memo: text("memo"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("payouts_merchant_id_created_at_idx").on(t.merchantId, t.createdAt),
+    // One live payout per (merchant, idempotency key); failed rows drop out so a
+    // no-charge failure stays retryable (mirrors the spend backstop).
+    uniqueIndex("payouts_merchant_idem_key_idx")
+      .on(t.merchantId, t.idempotencyKey)
+      .where(sql`${t.idempotencyKey} is not null and ${t.status} <> 'failed'`),
+  ],
+);
+
 export const webhookLog = pgTable(
   "webhook_log",
   {
@@ -341,3 +376,6 @@ export type NewMerchantApi = typeof merchantApis.$inferInsert;
 
 export type WebhookLog = typeof webhookLog.$inferSelect;
 export type NewWebhookLog = typeof webhookLog.$inferInsert;
+
+export type Payout = typeof payouts.$inferSelect;
+export type NewPayout = typeof payouts.$inferInsert;

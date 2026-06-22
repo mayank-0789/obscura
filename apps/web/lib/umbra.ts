@@ -27,6 +27,8 @@ import {
   getETAIntoReceiverBurnableStealthPoolNoteCreatorFunction,
 } from "@umbra-privacy/sdk/deposit";
 import { getEncryptedBalanceQuerierFunction } from "@umbra-privacy/sdk/query";
+import { getETAIntoATAWithdrawerFunction } from "@umbra-privacy/sdk/withdrawal";
+import { createAssociatedTokenAccountIdempotent } from "@solana/spl-token";
 import type { U64 } from "@umbra-privacy/sdk/types";
 import {
   getETAIntoStealthPoolNoteCreatorProver,
@@ -289,4 +291,49 @@ export async function createReceiverClaimableUtxo(input: {
       `callbackStatus=${settlement.callbackStatus ?? "(none)"}`,
   );
   return { ...settlement, createProofAccountSignature };
+}
+
+/**
+ * Merchant cash-out (EXIT): withdraw `amountMicros` from the merchant's ETA to
+ * the payout wallet's USDC ATA. One-hop, arbitrary recipient (Arcium MPC
+ * queue→callback; only `callbackStatus = 'finalized'` confirms the funds landed).
+ * The merchant ETA keypair signs and pays gas — no relayer, no ZK. The withdrawer
+ * does NOT auto-create the destination ATA, so create it idempotently first.
+ */
+export async function withdrawEtaIntoAta(input: {
+  subject: UmbraSubject;
+  subjectId: string;
+  // base58 owner (the payout wallet); the SDK derives + targets its ATA.
+  destinationOwner: string;
+  amountMicros: bigint;
+}): Promise<MixerSettlement> {
+  const mint = getStablecoinMint();
+  const ownerPubkey = new PublicKey(input.destinationOwner);
+  const startedAt = Date.now();
+
+  // Ensure the destination ATA exists (idempotent = always-safe). The treasury/
+  // gas wallet pays the ~rent; the withdrawer won't create it for us.
+  await createAssociatedTokenAccountIdempotent(
+    getConnection(),
+    getTreasury(),
+    mint,
+    ownerPubkey,
+  );
+
+  const client = await buildSubjectUmbraClient(input.subject, input.subjectId);
+  const withdraw = getETAIntoATAWithdrawerFunction({ client });
+  const result = await withdraw(
+    address(ownerPubkey.toBase58()),
+    address(mint.toBase58()),
+    input.amountMicros as U64,
+  );
+  const settlement = adaptSettlement(result);
+  console.info(
+    `[umbra/withdraw] ${input.subject}=${input.subjectId} → ${shortAddr(input.destinationOwner)} ` +
+      `took=${Date.now() - startedAt}ms ` +
+      `queueSig=${settlement.queueSignature} ` +
+      `callbackSig=${settlement.callbackSignature ?? "(none)"} ` +
+      `callbackStatus=${settlement.callbackStatus ?? "(none)"}`,
+  );
+  return settlement;
 }
