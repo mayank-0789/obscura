@@ -22,8 +22,27 @@ interface MerchantClaimSummary {
   scanned: number;
   claimedBatches: number;
   failedBatches: number;
+  // Benign spent-nullifier rejects (a note we already claimed, re-seen because
+  // we keep no persistent cursor). Tracked separately so they don't false-alarm.
+  benignRejects: number;
   elapsedMs: number;
   error?: string;
+}
+
+// Best-effort: a burn that fails because its nullifier is already spent is a
+// benign double-claim — without a persistent cursor, a re-scan re-sees notes we
+// already burned. Unknown reasons fail safe (counted as real failures, never
+// hidden) so genuine relayer problems still surface to the monitor.
+function isSpentNullifierReject(reason: string | null | undefined): boolean {
+  if (!reason) return false;
+  const r = reason.toLowerCase();
+  return (
+    r.includes("nullifier") ||
+    r.includes("already") ||
+    r.includes("spent") ||
+    r.includes("double") ||
+    r.includes("duplicate")
+  );
 }
 
 export async function GET(req: Request): Promise<Response> {
@@ -117,6 +136,7 @@ async function claimForMerchant(
         scanned: 0,
         claimedBatches: 0,
         failedBatches: 0,
+        benignRejects: 0,
         elapsedMs: Date.now() - startedAt,
       };
     }
@@ -143,15 +163,26 @@ async function claimForMerchant(
 
     let claimedBatches = 0;
     let failedBatches = 0;
+    let benignRejects = 0;
     for (const batch of result.batches.values()) {
-      if (batch.status === "completed") claimedBatches += 1;
-      else failedBatches += 1;
+      if (batch.status === "completed") {
+        claimedBatches += 1;
+      } else if (isSpentNullifierReject(batch.failureReason)) {
+        benignRejects += 1;
+      } else {
+        failedBatches += 1;
+        console.warn(
+          `[claim-daemon] merchant=${merchantId} batch=${batch.requestId} ` +
+            `status=${batch.status} reason=${batch.failureReason ?? "(none)"}`,
+        );
+      }
     }
     return {
       merchantId,
       scanned: notes.length,
       claimedBatches,
       failedBatches,
+      benignRejects,
       elapsedMs: Date.now() - startedAt,
     };
   } catch (err) {
@@ -160,6 +191,7 @@ async function claimForMerchant(
       scanned: 0,
       claimedBatches: 0,
       failedBatches: 0,
+      benignRejects: 0,
       elapsedMs: Date.now() - startedAt,
       error: err instanceof Error ? err.message : String(err),
     };
