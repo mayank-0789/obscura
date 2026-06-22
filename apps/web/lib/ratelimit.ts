@@ -18,6 +18,13 @@ function getRedis(): Redis | null {
   return redis;
 }
 
+/** True when a real Redis is configured. Money-out paths (cash-out) fail closed
+ *  without it — `tryAcquireLock` degrades to a no-op when Redis is absent, which
+ *  would silently disable the per-merchant cash-out lock. */
+export function hasRedis(): boolean {
+  return getRedis() !== null;
+}
+
 function getLimiter(
   name: string,
   max: number,
