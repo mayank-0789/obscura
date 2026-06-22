@@ -142,7 +142,7 @@ export function OnboardingShell() {
                 features={[
                   "One SDK key per agent",
                   "Monthly spend caps",
-                  "Fund with UPI or card",
+                  "Fund with USDC on Solana",
                 ]}
                 onClick={() => choose("user")}
                 isLoading={pending === "user"}

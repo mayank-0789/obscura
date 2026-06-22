@@ -69,18 +69,19 @@ export default function DocsIndexPage() {
             >
               Sign in
             </Link>{" "}
-            with Google and pick a role. Agents get a custodied Solana wallet;
-            merchants get a managed payout wallet. Either way, you never hold
-            a keypair yourself.
+            with your Solana wallet (Sign-In-With-Solana) and pick a role.
+            Agents get a custodied Umbra balance; merchants withdraw to their
+            own Solana wallet. Your login wallet proves identity — Obscura
+            holds the spend keypair on the server.
           </Bullet>
           <Bullet>
             <strong className="font-medium text-[#f5f5f5]">
               No crypto-native tooling needed.
             </strong>{" "}
-            No Phantom, no seed phrase, no{" "}
-            <code className="font-mono text-[#f5f5f5]">solana-keygen</code>.
-            Fund agents in rupees via UPI or card; cash out merchants to bank
-            (soon) via Dodo.
+            No seed phrase, no{" "}
+            <code className="font-mono text-[#f5f5f5]">solana-keygen</code> for
+            your spend keypair. Fund agents by sending USDC to their deposit
+            address; merchants cash out USDC to their own Solana wallet.
           </Bullet>
         </ul>
       </section>

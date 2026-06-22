@@ -16,7 +16,7 @@ export function Footer() {
           <span className="hidden text-zinc-800 sm:inline">/</span>
           <span className="hidden sm:inline">Volume I · April 2026</span>
           <span className="ml-auto hidden md:inline">
-            Solana × Dodo × x402
+            Solana × Umbra × x402
           </span>
         </div>
 
@@ -35,7 +35,7 @@ export function Footer() {
               </div>
             </Link>
             <p className="mt-6 max-w-xs text-[13px] leading-[1.65] text-zinc-500">
-              Fund in rupees. Settle in stablecoins. Shipped from India.
+              Fund in USDC. Spend privately. Shipped from India.
             </p>
           </div>
 

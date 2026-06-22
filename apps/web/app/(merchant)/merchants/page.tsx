@@ -88,7 +88,7 @@ function Hero() {
           <p className="mt-8 max-w-[58ch] text-[15px] leading-[1.6] text-[#888] sm:text-[16px] md:mt-10">
             Drop one line of middleware into your server. Earn USDC on Solana
             per request, settled inside encrypted balances via Umbra. Cash out
-            to your bank through Dodo — no subscription pages, no chargebacks.
+            to your own Solana wallet anytime — no subscription pages, no chargebacks.
           </p>
 
           <div className="mt-10 flex flex-wrap items-center gap-x-6 gap-y-4 font-mono text-[11px] uppercase tracking-[0.18em] sm:gap-x-8 md:mt-12">
@@ -136,7 +136,7 @@ function Hero() {
             <span className="text-[#f5f5f5]">
               Live dashboard wakes up on sign-up.
             </span>{" "}
-            Cash-out routes through Dodo — INR or USD.
+            Cash out to your Solana wallet in USDC.
           </p>
         </aside>
       </div>
@@ -187,8 +187,8 @@ const FIGURES = [
   },
   {
     value: "T+0",
-    label: "Cash out via Dodo payouts — bank in hours.",
-    source: "INR · USD · GST-compliant",
+    label: "Cash out to your Solana wallet — on-chain, anytime.",
+    source: "USDC · self-custody · no chargebacks",
     spark: [80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80],
   },
 ];
@@ -284,7 +284,7 @@ function HowItWorks() {
           </h2>
           <p className="mt-5 max-w-[42ch] text-[14px] leading-[1.6] text-[#888] sm:mt-6 sm:text-[15px]">
             No subscription pages, no chargebacks. Pay-per-call, settled
-            on-chain inside encrypted balances, cashable in rupees.
+            on-chain inside encrypted balances, cashable to your wallet in USDC.
           </p>
         </div>
         <div className="col-span-12 grid grid-cols-1 gap-px md:col-span-8 md:grid-cols-3">
@@ -315,10 +315,10 @@ function HowItWorks() {
             n="03"
             tag="earn"
             title="Watch USDC accrue."
-            blurb="Payments land in your encrypted Umbra balance per request. Cash out to your bank through Dodo."
+            blurb="Payments land in your encrypted Umbra balance per request. Cash out to your own Solana wallet in USDC, anytime."
             bullets={[
-              "INR and USD payouts",
-              "GST-compliant invoicing",
+              "USDC payouts to your wallet",
+              "Self-custody, no chargebacks",
               "Settles on-chain, per request",
             ]}
           />
@@ -657,12 +657,12 @@ const FAQ_ITEMS = [
     a: "They don't get a response. The middleware returns HTTP 402 with payment terms and only runs your handler after the X-Payment header is verified on-chain. You never serve unpaid requests.",
   },
   {
-    q: "How do I cash out to a bank?",
-    a: "USDC accrues in your encrypted Umbra balance. Cash-out routes through Dodo's payout API — INR and USD supported, GST-compliant invoicing, MoR coverage, typical settlement within hours.",
+    q: "How do I cash out?",
+    a: "USDC accrues in your encrypted Umbra balance. Cash out to your own Solana wallet whenever you want — the withdrawal settles on-chain through the mixer, so the payout doesn't link back to who paid you. You hold the keys; there's no bank, broker, or middleman.",
   },
   {
     q: "What about refunds and chargebacks?",
-    a: "Payments are per-call and settled on-chain, so chargebacks in the card sense don't exist. Agents are deterministic, disputes are rare, and Dodo provides MoR coverage on the cash-out leg.",
+    a: "Payments are per-call and settled on-chain, so chargebacks in the card sense don't exist. Agents are deterministic and disputes are rare — and since cash-out is a self-custody on-chain withdrawal, no third party can claw funds back.",
   },
   {
     q: "Can I price different endpoints differently?",
@@ -670,7 +670,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "Do I need to know Solana?",
-    a: "No. The middleware abstracts it entirely. You watch a USDC balance rise in your encrypted account and click cash-out when you want rupees. The Solana layer is opaque if you want it to be.",
+    a: "No. The middleware abstracts it entirely. You watch a USDC balance rise in your encrypted account and click cash-out to your wallet when you want it. The Solana layer is opaque if you want it to be.",
   },
   {
     q: "Is x402 locked to Obscura?",

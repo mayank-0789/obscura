@@ -78,7 +78,7 @@ export function EarningsCard() {
           </span>
         </div>
         <span className="text-[11px] text-zinc-500">
-          $47.93 → bank (Dodo)
+          $47.93 → wallet (USDC)
         </span>
       </div>
     </div>

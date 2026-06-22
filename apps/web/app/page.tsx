@@ -190,10 +190,10 @@ const FIGURES = [
     spark: [12, 18, 22, 28, 30, 33, 36, 38, 41, 43, 45, 46],
   },
   {
-    value: "₹500",
-    label: "minimum top-up to ship your first agent",
+    value: "$1",
+    label: "minimum deposit to ship your first agent",
     source: "Obscura",
-    spark: [500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500],
+    spark: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
   },
 ];
 
@@ -213,7 +213,7 @@ function Numbers() {
         Agent commerce isn&apos;t theoretical.
       </h2>
       <p className="mt-4 max-w-[56ch] text-[14px] leading-[1.6] text-[#888] sm:text-[15px] md:mt-5">
-        It&apos;s already happening. Obscura is the rail between rupee top-ups
+        It&apos;s already happening. Obscura is the rail between USDC deposits
         and the agents that transact on Solana — confidentially.
       </p>
 
@@ -395,7 +395,7 @@ const STACK = [
   ["arcium", "MPC compute"],
   ["helius", "RPC"],
   ["x402", "HTTP micropayments"],
-  ["dodo", "fiat MoR (top-ups)"],
+  ["siws", "wallet sign-in"],
 ];
 
 function Stack() {
@@ -436,8 +436,8 @@ function Stack() {
 
 const FAQ_ITEMS = [
   {
-    q: "Does my user need a crypto wallet?",
-    a: "No. Every agent gets a server-derived Umbra encrypted token account, provisioned on sign-up. Users fund it with UPI or card. They never see a seed phrase.",
+    q: "How do I fund an agent?",
+    a: "You sign in with a Solana wallet, then send USDC straight to the agent's deposit address — it's swept into the agent's private balance automatically. Each agent's Umbra account is server-derived; there's no seed phrase to manage.",
   },
   {
     q: "Who controls the money?",
@@ -449,7 +449,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "What does it cost?",
-    a: "Free during private beta. Production pricing is 2% platform fee on the fiat leg plus ~1% network + FX, surfaced upfront on the top-up screen. Merchants receive the full USDC amount minus Solana fees.",
+    a: "Free during private beta. Production pricing is a small fee at the deposit and cash-out boundaries — no FX, no fiat leg. Merchants receive USDC minus Solana network fees.",
   },
 ];
 
