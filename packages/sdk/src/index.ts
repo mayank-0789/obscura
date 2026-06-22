@@ -22,8 +22,8 @@ const DEFAULT_MAX_RETRIES = 2;
 const DEFAULT_RETRY_BASE_MS = 500;
 const MAX_RETRY_BACKOFF_MS = 8_000;
 
-// Terminal = don't retry: signing_failed/timeout/network_error (debit may have
-// landed → avoid a double-debit), plus codes a retry can't change (over_cap, etc.).
+// Terminal = don't retry. Covers cases where the debit may have landed (avoid
+// double-debit) and codes a retry can't change (over_cap, etc.).
 const TERMINAL_CODES = new Set<ObscuraErrorCode>([
   "conflict",
   "over_cap",
@@ -39,7 +39,7 @@ const TERMINAL_CODES = new Set<ObscuraErrorCode>([
   "network_error",
 ]);
 
-// Retryable only if it's an ObscuraError with a non-terminal code.
+/** Retryable only if it's an ObscuraError with a non-terminal code. */
 export function isRetryableSignError(err: unknown): boolean {
   return err instanceof ObscuraError && !TERMINAL_CODES.has(err.code);
 }
@@ -98,8 +98,7 @@ export class Obscura {
       url,
     );
 
-    // Merge via Headers so callers passing `new Headers(...)` or `[[k,v]]` form
-    // don't silently lose their own headers.
+    // Merge via Headers so callers' own headers (any input form) aren't dropped.
     const mergedHeaders = new Headers(init?.headers);
     mergedHeaders.set("PAYMENT-SIGNATURE", paymentSignatureHeader);
 
@@ -110,8 +109,8 @@ export class Obscura {
     paymentRequiredHeader: string,
     resourceUrl: string,
   ): Promise<string> {
-    // One durable idempotency key per logical payment, reused across every retry
-    // so a retried sign can never double-debit — the server dedupes on it.
+    // One idempotency key per logical payment, reused across retries so a retried
+    // sign can't double-debit — the server dedupes on it.
     const idempotencyKey = globalThis.crypto.randomUUID();
     let attempt = 0;
     let lastErr: unknown;

@@ -5,16 +5,13 @@ import { db, payouts } from "@/lib/db";
 import { env } from "@/lib/env";
 import { constantTimeEqual } from "@/lib/secure-compare";
 
-// Resolve a dead-lettered ('uncertain') cash-out after manual review. A withdraw
-// that threw or aged out can't be proven from here, so an operator checks the
-// chain and decides:
-//   confirm  — the withdrawal DID land (ETA debited, funds reached the wallet).
-//   writeoff — it did NOT land (balance intact) → safe for the merchant to retry.
-// Either way the row leaves 'uncertain', which unblocks the merchant's one-open-
-// payout invariant. There is no cap to revert for a payout.
+// Resolve an 'uncertain' cash-out after manual on-chain review:
+//   confirm  — the withdrawal landed (ETA debited, funds reached the wallet).
+//   writeoff — it did not (balance intact) → safe for the merchant to retry.
+// Either way the row leaves 'uncertain', unblocking the one-open-payout rule.
 //
-// SAFETY: 'writeoff' tells the merchant they can cash out again — only choose it
-// after verifying on-chain that the ETA was NOT debited, else a retry double-withdraws.
+// SAFETY: only 'writeoff' after verifying on-chain the ETA was NOT debited,
+// else the merchant's retry double-withdraws.
 const Body = z.object({
   payoutId: z.string().uuid(),
   resolution: z.enum(["confirm", "writeoff"]),

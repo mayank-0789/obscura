@@ -12,8 +12,7 @@ const QuerySchema = z.object({
   cursor: z.string().min(1).optional(),
 });
 
-// Reads must hit the partial index on (counterparty, status, kind='spend');
-// keep the underlying query aligned with that predicate.
+// Keep this query aligned with the partial index (counterparty, status, kind='spend').
 export async function GET(req: Request) {
   const ctx = await merchantAuthGuard(req);
   if (ctx instanceof Response) return ctx;
@@ -25,7 +24,7 @@ export async function GET(req: Request) {
   });
   if (!parsed.success) return apiError("bad_request");
 
-  // Malformed cursor → 400 instead of silently restarting at page 1.
+  // Malformed cursor → 400, not a silent restart at page 1.
   let cursor;
   if (parsed.data.cursor) {
     const decoded = decodeMerchantTxCursor(parsed.data.cursor);
@@ -42,8 +41,8 @@ export async function GET(req: Request) {
   return apiOk({
     transactions: rows.map((r) => ({
       id: r.id,
-      // Per-merchant pseudonym — never expose the raw payer agentId (lets a
-      // merchant correlate a payer across merchants / with the real id).
+      // Per-merchant pseudonym — never expose the raw agentId (would let a
+      // merchant correlate a payer across merchants).
       payerRef: payerPseudonym(ctx.merchant.id, r.agentId),
       amountUsdg: r.amountUsdg.toString(),
       counterparty: r.counterparty,

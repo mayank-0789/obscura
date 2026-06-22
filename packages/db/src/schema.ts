@@ -1,6 +1,6 @@
-// Stablecoin base units (USDC/dUSDC, 6 decimals): $1 = 1_000_000. The `*_usdg`
+// Money is stablecoin base units (USDC, 6 decimals): $1 = 1_000_000. `*_usdg`
 // column names are legacy unit labels, NOT the USDG token — the asset is USDC.
-// INR paise (₹1 = 100) columns are legacy (Dodo) and removed once Dodo is gone.
+// `*_inr` paise columns are legacy Dodo, dropped once Dodo is gone.
 // Soft deletes via status / revoked_at — avoid hard DELETEs.
 
 import {
@@ -68,7 +68,7 @@ export const users = pgTable(
     email: text("email"),
     phone: text("phone"),
     role: userRole("role").notNull().default("user"),
-    // Source of truth for "has the user onboarded?"; localStorage flag is just a flicker hint.
+    // Source of truth for onboarding done; the localStorage flag is a flicker hint.
     onboardedAt: timestamp("onboarded_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -186,8 +186,8 @@ export const transactions = pgTable(
     // Spend idempotency key (client-supplied, x402/sign). DB backstop for the
     // Redis in-flight lock: one live charge per (agent, key). Null for deposits.
     idempotencyKey: text("idempotency_key"),
-    // The budget period (its period_start) this spend was charged against, so a
-    // later revert can skip cross-period reverts without inferring from created_at.
+    // The budget period this spend hit (its period_start), so a later revert can
+    // skip cross-period reverts without guessing from created_at.
     chargePeriodStart: timestamp("charge_period_start", { withTimezone: true }),
     status: txStatus("status").notNull().default("pending"),
     memo: text("memo"),
@@ -327,10 +327,8 @@ export const payouts = pgTable(
     uniqueIndex("payouts_merchant_idem_key_idx")
       .on(t.merchantId, t.idempotencyKey)
       .where(sql`${t.idempotencyKey} is not null and ${t.status} <> 'failed'`),
-    // Hard DB invariant: at most ONE in-flight (pending/uncertain) payout per
-    // merchant. Converts the cash-out "one open payout" guard from a TOCTOU-prone
-    // SELECT into a constraint — closes the different-idempotency-key concurrent
-    // double-withdraw regardless of Redis/lock state.
+    // Hard invariant: at most ONE in-flight (pending/uncertain) payout per
+    // merchant. Blocks concurrent double-withdraws regardless of Redis/lock state.
     uniqueIndex("payouts_merchant_open_idx")
       .on(t.merchantId)
       .where(sql`${t.status} in ('pending', 'uncertain')`),

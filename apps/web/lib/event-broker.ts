@@ -1,7 +1,7 @@
 import "server-only";
 
-// Single-instance only. Multi-replica needs Redis Pub/Sub — webhook on A and
-// SSE client on B will lose events.
+// Single-instance only. Multi-replica would lose events (webhook on A, SSE
+// client on B) — that needs Redis Pub/Sub.
 
 export type MerchantPaymentEvent = {
   kind: "payment";

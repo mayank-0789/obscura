@@ -60,7 +60,7 @@ export async function POST(req: Request) {
     .where(eq(agents.userId, user.id));
   if (agentCount >= AGENTS_PER_USER_LIMIT) return apiError("agent_limit_reached");
 
-  // Pre-generate the agent UUID so eta_address derivation is deterministic before any I/O.
+  // Pre-generate the UUID so eta_address derivation is deterministic before I/O.
   const agentId = crypto.randomUUID();
   const etaAddress = deriveAgentEtaAddress(agentId);
   console.info(
@@ -119,10 +119,10 @@ async function createAgentWallet(input: {
 }): Promise<{ etaAddress: string; umbraRegisteredAt: Date } | Response> {
   try {
     await fundSubjectAddressIfNeeded(input.etaAddress);
-    // Eager-register on Umbra so the recipient-pre-reg gotcha never bites later deposits/transfers.
+    // Register on Umbra up front so later deposits/transfers don't fail.
     await registerSubjectOnUmbra("agent", input.agentId);
-    // Watch this agent's deposit address so direct USDC deposits trigger the
-    // ATA→ETA sweep (best-effort; the helius reconciler re-adds on drift).
+    // Watch the deposit address so direct USDC deposits trigger the ATA→ETA
+    // sweep (best-effort; the helius reconciler re-adds on drift).
     await registerAgentDepositAddress(input.etaAddress);
     return { etaAddress: input.etaAddress, umbraRegisteredAt: new Date() };
   } catch (err) {

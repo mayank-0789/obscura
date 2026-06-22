@@ -20,8 +20,8 @@ import { classifyCallback } from "@/lib/settlement";
 import { shortAddr } from "@/lib/log-redact";
 import { clientIp } from "@/lib/client-ip";
 
-// Pin to nodejs — the in-process eventBroker singleton is process-pinned, so
-// flipping to edge would silently break realtime SSE updates.
+// Pin to nodejs — the eventBroker singleton is process-local, so edge
+// would break realtime SSE updates.
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
@@ -30,7 +30,7 @@ const CONFIRM_WINDOW_MINUTES = 60; // don't auto-confirm orphan pending rows old
 // Ignore dust deposits — each one triggers a full MPC sweep. Tunable ($0.01).
 const MIN_DEPOSIT_MICROS = 10_000n;
 
-// Pre-filter malformed signatures before any RPC/DB write — leaked-token defense.
+// Reject malformed signatures before any RPC/DB work — leaked-token defense.
 const SOLANA_SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{87,88}$/;
 
 const TokenTransferSchema = z.object({
@@ -58,8 +58,8 @@ const BodySchema = z
   .array(EventSchema)
   .max(MAX_EVENTS_PER_BATCH);
 
-// Decline idempotency on no-match within this window so Helius retries us
-// rather than wedging on a sign-route INSERT race.
+// On no-match inside this window, decline so Helius retries instead of
+// losing the event to a sign-route INSERT race.
 const PENDING_RACE_WINDOW_SECONDS = 120;
 
 export async function POST(req: Request) {
@@ -148,7 +148,7 @@ async function handleEvent(
     return "skipped";
   }
 
-  // On-chain re-verify: even with a leaked auth token, an attacker cannot forge a Solana signature.
+  // On-chain re-verify: a leaked auth token still can't forge a Solana signature.
   const onchainOk = await verifySignatureOnChain(event.signature);
   if (!onchainOk) {
     console.warn(
@@ -157,9 +157,8 @@ async function handleEvent(
     return "skipped";
   }
 
-  // Claim the event first: this partial insert is the atomic guard against a
-  // concurrent re-delivery double-processing. processedAt stays null until we
-  // finish; no row back → another delivery owns it → skip.
+  // Claim the event first: this insert is the atomic guard against a
+  // concurrent re-delivery. No row back → another delivery owns it → skip.
   const [claim] = await db
     .insert(webhookLog)
     .values({ provider: "helius", eventId: event.signature, payload: event })
@@ -172,15 +171,14 @@ async function handleEvent(
   try {
     let matched = 0;
     for (const transfer of stablecoinTransfers) {
-      // A transfer is either an outbound spend settlement (from=agent → merchant,
-      // matches a pending spend) or an inbound direct deposit (→ agent address).
+      // A transfer is either a spend settlement (agent → merchant) or an
+      // inbound direct deposit (→ agent address).
       if (await confirmPendingTx(event.signature, transfer)) matched += 1;
       else if (await handleDeposit(event.signature, transfer)) matched += 1;
     }
 
-    // Inside the race window with no match → release the claim and decline
-    // idempotency so Helius retries (closes the race where on-chain confirmation
-    // lands before the sign-route INSERT commits).
+    // Inside the race window with no match → release the claim so Helius
+    // retries (on-chain confirm can land before the sign-route INSERT commits).
     const eventAgeSeconds = event.timestamp
       ? Math.max(0, Math.floor(Date.now() / 1000) - event.timestamp)
       : Number.MAX_SAFE_INTEGER;
@@ -199,8 +197,8 @@ async function handleEvent(
       .where(eq(webhookLog.id, claim.id));
     return matched > 0 ? "processed" : "skipped";
   } catch (err) {
-    // Free the claim so Helius's retry can reprocess — the downstream money ops
-    // (deposit-sig unique, status='pending' guard) are independently idempotent.
+    // Free the claim so Helius retries — downstream money ops
+    // (deposit-sig unique, status='pending' guard) are idempotent.
     await db
       .delete(webhookLog)
       .where(eq(webhookLog.id, claim.id))
@@ -231,8 +229,8 @@ async function verifySignatureOnChain(signature: string): Promise<boolean> {
   }
 }
 
-// Confirm a claimed deposit via on-chain balance deltas (the webhook payload is
-// an untrusted hint): recipient owner must have gained >= claimedAmount of the mint.
+// Confirm a deposit via on-chain balance deltas (the payload is an untrusted
+// hint): recipient must have gained >= claimedAmount of the mint.
 async function verifyDepositOnChain(
   signature: string,
   toOwner: string,
@@ -241,21 +239,19 @@ async function verifyDepositOnChain(
   try {
     const tx = await getConnection().getTransaction(signature, {
       maxSupportedTransactionVersion: 0,
-      // 'confirmed' (NOT finalized): Helius enhanced webhooks fire at the
-      // confirmed level, and getTransaction(finalized) returns null until ~32
-      // more blocks land — which would silently drop real deposits. Crediting
-      // here is safe anyway because the ATA→ETA MPC sweep is the true money gate:
-      // a forked-away deposit simply isn't in the ATA, so the sweep fails and
-      // nothing is credited to the spendable balance.
+      // 'confirmed', not finalized: Helius webhooks fire at confirmed, and
+      // finalized would return null for ~32 blocks and drop real deposits.
+      // Safe because the ATA→ETA sweep is the real money gate — a forked-away
+      // deposit isn't in the ATA, so the sweep fails and nothing is credited.
       commitment: "confirmed",
     });
     if (!tx || tx.meta?.err) return false;
     const mint = env.STABLECOIN_MINT;
     const pre = tx.meta?.preTokenBalances ?? [];
     const post = tx.meta?.postTokenBalances ?? [];
-    // `owner` is optional on TokenBalance and some RPCs omit it. Derive the
-    // recipient's ATA ourselves (trustlessly) and match by owner OR that ATA so
-    // a missing `owner` can't make a real deposit silently undercount to 0.
+    // `owner` is optional and some RPCs omit it. Derive the recipient's ATA
+    // ourselves and match by owner OR that ATA so a missing `owner` can't
+    // make a real deposit undercount to 0.
     let expectedAta: string | null = null;
     try {
       expectedAta = getAssociatedTokenAddressSync(
@@ -336,8 +332,8 @@ async function confirmPendingTx(
       solanaSig: signature,
       confirmedAt: new Date(),
     })
-    // status='pending' guard: never resurrect a row a concurrent reconcile already
-    // failed+cap-reverted (that would credit the merchant while the cap is gone).
+    // status='pending' guard: never resurrect a row a concurrent reconcile
+    // already failed+cap-reverted (would credit the merchant with cap gone).
     .where(and(eq(transactions.id, match.id), eq(transactions.status, "pending")))
     .returning();
   if (!updated) return false;
@@ -363,10 +359,9 @@ async function confirmPendingTx(
 }
 
 /**
- * Direct on-chain deposit: a dev sends USDC straight to an agent's deposit
- * address (the agent ETA keypair's ATA). Sweep it ATA→ETA via the agent's own
- * key. Idempotent by the deposit signature (unique index). Returns true if this
- * transfer was a deposit we recorded (regardless of MPC settlement outcome).
+ * Direct deposit: USDC sent straight to an agent's deposit address (its ETA
+ * ATA). Sweep it ATA→ETA via the agent's key. Idempotent by deposit signature.
+ * Returns true if we recorded the deposit (whatever the sweep outcome).
  */
 async function handleDeposit(
   signature: string,
@@ -376,11 +371,10 @@ async function handleDeposit(
   const from = transfer.fromUserAccount;
   if (!to || !from) return false;
 
-  // Treasury-originated transfers (no longer produced post-Dodo) are never
-  // direct deposits — skip defensively.
+  // Treasury-originated transfers are never direct deposits — skip defensively.
   if (from === env.TREASURY_PUBLIC_KEY) return false;
 
-  // Direct deposit = inbound transfer to a known, active agent's address.
+  // Direct deposit = inbound transfer to a known active agent address.
   const [agent] = await db
     .select({ id: agents.id })
     .from(agents)
@@ -408,13 +402,10 @@ async function handleDeposit(
 
   const { netMicros, feeMicros } = splitDeposit(gross);
 
-  // Idempotency: one credit per on-chain deposit signature (unique index). A
-  // re-delivery hits onConflictDoNothing and returns no row → already handled.
-  // KNOWN LIMITATION: the dedup key is the signature alone, so a SINGLE tx
-  // carrying multiple stablecoin transfers into (distinct) agent addresses
-  // credits only the first — batched multi-recipient deposits under-credit. A
-  // normal direct deposit is one transfer per tx, so this is deferred; the fix
-  // is a (signature, agent) key + per-recipient summing.
+  // One credit per deposit signature (unique index); re-delivery returns no row.
+  // KNOWN LIMIT: dedup key is the signature alone, so one tx with transfers to
+  // multiple agents credits only the first. Normal deposits are one transfer per
+  // tx, so deferred; fix is a (signature, agent) key + per-recipient summing.
   const [pending] = await db
     .insert(transactions)
     .values({
@@ -430,10 +421,9 @@ async function handleDeposit(
     .returning({ id: transactions.id });
   if (!pending) return false;
 
-  // Sweep the net into the agent's ETA (Arcium MPC; only 'finalized' confirms).
-  // With DEPOSIT_FEE_BPS=0, net===gross. When a fee is enabled, feeMicros stays
-  // in the agent ATA and must be swept to the fee wallet by the deposit-sweep
-  // reconcile (P1.8 / #108) before turning the fee on.
+  // Sweep the net into the agent's ETA (MPC; only 'finalized' confirms).
+  // With DEPOSIT_FEE_BPS=0, net===gross. If a fee is enabled, feeMicros stays
+  // in the agent ATA and must be swept to the fee wallet (#108) before enabling.
   try {
     const settlement = await selfDepositAtaIntoEta({
       subject: "agent",
@@ -441,11 +431,10 @@ async function handleDeposit(
       amountMicros: netMicros,
     });
     const status = classifyCallback(settlement.callbackStatus);
-    // A deposit's funds are already on-chain in the agent ATA, so a non-confirmed
-    // sweep is NEVER terminal — it's recoverable by re-running the sweep. Map a
-    // 'failed' (pruned) sweep to 'uncertain' so it's surfaced (monitor) + admin-
-    // resolvable, not silently dropped (reconcile only re-scans 'pending'). A
-    // 'pending' (timed-out) sweep stays pending for reconcile to re-check.
+    // Funds are already in the agent ATA, so a non-confirmed sweep is never
+    // terminal — re-running recovers it. Map 'failed' (pruned) to 'uncertain'
+    // so it's surfaced + admin-resolvable, not dropped. 'pending' (timed-out)
+    // stays pending for reconcile to re-check.
     const depositStatus = status === "failed" ? "uncertain" : status;
     await db
       .update(transactions)
@@ -453,8 +442,8 @@ async function handleDeposit(
         queueSignature: settlement.queueSignature,
         callbackSignature: settlement.callbackSignature ?? null,
         callbackStatus: settlement.callbackStatus ?? null,
-        // No solanaSig: it carries a UNIQUE index and an MPC callback sig could
-        // collide and throw mid-deposit. deposit_tx_signature is the dedup key.
+        // No solanaSig: it's UNIQUE and an MPC callback sig could collide
+        // and throw. deposit_tx_signature is the dedup key.
         status: depositStatus,
         confirmedAt: depositStatus === "confirmed" ? new Date() : null,
       })
@@ -464,9 +453,9 @@ async function handleDeposit(
         `fee=${feeMicros} status=${depositStatus}`,
     );
   } catch (err) {
-    // Sweep threw → funds are still in the agent ATA (recoverable via re-sweep:
-    // admin resolve / deposit-sweep reconcile #108). 'uncertain', not 'failed',
-    // so it's surfaced and not treated as a terminal drop of real money.
+    // Sweep threw → funds remain in the agent ATA (recoverable by re-sweep:
+    // admin resolve / reconcile #108). 'uncertain', not 'failed', so it's
+    // surfaced and not treated as a terminal money drop.
     await db
       .update(transactions)
       .set({
@@ -494,7 +483,7 @@ function extractAtomicAmount(
     }
   }
   if (typeof transfer.tokenAmount === "number") {
-    // Math.round (not floor) — IEEE-754 scaling can land at .999… and silently miss the match.
+    // Math.round, not floor — float scaling can land at .999… and miss the match.
     const scale = 10 ** env.STABLECOIN_DECIMALS;
     return BigInt(Math.round(transfer.tokenAmount * scale));
   }

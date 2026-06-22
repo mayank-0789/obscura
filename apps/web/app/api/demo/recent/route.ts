@@ -23,9 +23,8 @@ export const runtime = "nodejs";
 const HISTORY_LIMIT = 10;
 const HEARTBEAT_INTERVAL_MS = 25_000;
 
-// SSE connection caps (#117/#118). Per-instance (matches the in-process broker —
-// multi-instance fan-out is deferred past beta): a public, unauthenticated stream
-// otherwise has no ceiling on open connections.
+// SSE connection caps, per-instance (broker is in-process). Without them this
+// public, unauthenticated stream has no ceiling on open connections.
 const MAX_GLOBAL_CONNECTIONS = 200;
 const MAX_CONNECTIONS_PER_IP = 3;
 let globalConnectionCount = 0;
@@ -56,8 +55,8 @@ export async function GET(req: Request) {
       { status: 429, headers: { "Content-Type": "application/json" } },
     );
   }
-  // Reserve synchronously (no await between the check and the increment) so two
-  // concurrent opens can't both slip past the cap. release() is idempotent.
+  // Reserve synchronously (no await before the increment) so two concurrent
+  // opens can't both slip past the cap. release() is idempotent.
   globalConnectionCount += 1;
   perIpConnectionCounts.set(ip, ipCount + 1);
   let released = false;
@@ -73,7 +72,7 @@ export async function GET(req: Request) {
   let history: DemoRunEvent[];
   try {
     const demoAgentId = await resolveDemoAgentId(env.DEMO_AGENT_API_KEY);
-    // Stale/unmatched key → still open the stream so live publishes work even with empty hydration.
+    // Stale/unmatched key → still open the stream; live publishes work with empty history.
     history = demoAgentId ? await loadHistory(demoAgentId) : [];
   } catch (err) {
     release();
@@ -100,7 +99,7 @@ export async function GET(req: Request) {
         }
       };
 
-      // controller.enqueue can throw post-disconnect without firing abort; close to avoid leaks.
+      // enqueue can throw after disconnect without firing abort; close to avoid leaks.
       const safeEnqueue = (chunk: string) => {
         if (closed) return;
         try {
@@ -112,7 +111,7 @@ export async function GET(req: Request) {
 
       safeEnqueue(`: connected\n\n`);
 
-      // Reverse to oldest-first so the client's prepend-on-receive lands newest-at-top.
+      // Oldest-first so the client's prepend-on-receive lands newest-at-top.
       for (const evt of [...history].reverse()) {
         safeEnqueue(`event: demo_run\ndata: ${JSON.stringify(evt)}\n\n`);
       }
@@ -161,7 +160,7 @@ async function loadHistory(agentId: string): Promise<DemoRunEvent[]> {
     .orderBy(desc(transactions.createdAt))
     .limit(HISTORY_LIMIT);
 
-  // Endpoint isn't persisted; reconstruct from price tier and fall back to merchantHost.
+  // Endpoint isn't stored; reconstruct from price tier, fall back to merchantHost.
   return rows.map((row) => ({
     kind: "demo_run" as const,
     endpoint: endpointFromAmount(row.amountUsdg) ?? row.merchantHost ?? "?",

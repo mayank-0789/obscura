@@ -1,9 +1,8 @@
 // Merchant cash-out (EXIT) fee math. Pure/dependency-free for easy unit tests.
 const BPS_DENOM = 10_000n;
 
-// Exit fee (bps) at the ETA→ATA boundary. 0 = unset (not guessed). When turned
-// on, feeMicros stays in the merchant ETA and must be swept to Obscura's fee ETA
-// by a fee-sweep job before enabling — mirrors the deposit-fee follow-up.
+// Exit fee (bps) at the ETA→ATA boundary; 0 = off. Before enabling, add a job
+// to sweep the retained feeMicros from the merchant ETA to Obscura's fee ETA.
 export const EXIT_FEE_BPS = 0n;
 
 // Split a gross cash-out (USDC micros) into net (withdrawn) + fee; net+fee===gross.

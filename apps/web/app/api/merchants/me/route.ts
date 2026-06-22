@@ -24,7 +24,7 @@ export async function GET(req: Request) {
 }
 
 const PatchBody = z.object({
-  // Owner address funds are withdrawn to at cash-out. Validated as a real pubkey.
+  // Wallet funds are withdrawn to at cash-out. Validated as a real pubkey.
   payoutWallet: z.string().trim().min(32).max(44),
 });
 
@@ -32,8 +32,7 @@ export async function PATCH(req: Request) {
   const ctx = await merchantAuthGuard(req);
   if (ctx instanceof Response) return ctx;
 
-  // Changing the cash-out destination is sensitive → session-only (an mk_ key
-  // must not be able to redirect where the money lands).
+  // Session-only: an mk_ key must not be able to redirect where money lands.
   if (ctx.authMode !== "session") return apiError("forbidden");
 
   let body: z.infer<typeof PatchBody>;

@@ -50,9 +50,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "bad_request" }, { status: 400 });
   }
 
-  // Rehydrate the Uint8Arrays the client sent as number[] (don't survive JSON).
-  // chains/features are required by the WalletAccount type but unused by
-  // verifySignIn (it only needs publicKey + the signed message + signature).
+  // Rehydrate the Uint8Arrays the client sent as number[] (JSON drops them).
+  // chains/features are required by the type but unused by verifySignIn.
   const rehydrated: SolanaSignInOutput = {
     account: {
       address: output.account.address,
@@ -64,8 +63,8 @@ export async function POST(req: Request) {
     signedMessage: new Uint8Array(output.signedMessage),
   };
 
-  // verifySignIn reconstructs the SIWS message from `input`, confirms the wallet
-  // signed exactly that, and checks the Ed25519 signature against the pubkey.
+  // verifySignIn rebuilds the SIWS message from `input` and checks the
+  // Ed25519 signature against the pubkey.
   if (!verifySignIn(input, rehydrated)) {
     return NextResponse.json({ error: "invalid_signature" }, { status: 401 });
   }
@@ -92,13 +91,9 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "nonce_invalid" }, { status: 401 });
   }
 
-  // CRITICAL: the session subject MUST be the signature-verified publicKey, NOT
-  // the client-supplied `address` field (which verifySignIn does not check), and
-  // NOT the `address` line inside the signed message (we issue no `input.address`,
-  // so verifySignIn never binds it either). Deriving `sub` from publicKey below is
-  // the whole defense — never trust either `address` value. Otherwise an attacker
-  // could sign with their own key but claim a victim's address and be minted a
-  // session for the victim.
+  // CRITICAL: derive the session subject from the verified publicKey, never the
+  // client-supplied `address` (verifySignIn checks neither). Otherwise an attacker
+  // could sign with their own key but claim a victim's address.
   const pubkey = new PublicKey(rehydrated.account.publicKey).toBase58();
   if (output.account.address !== pubkey) {
     return NextResponse.json({ error: "address_mismatch" }, { status: 401 });

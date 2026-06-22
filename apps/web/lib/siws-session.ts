@@ -2,9 +2,8 @@ import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { env } from "@/lib/env";
 
-// App session for SIWS: an HMAC-signed cookie (keyed by AUTH_SECRET), not a
-// third-party session lib. Source of truth for "who is logged in" — the client
-// wallet pubkey is UX only and never trusted for auth.
+// SIWS session: an HMAC-signed cookie (keyed by AUTH_SECRET) — the source of
+// truth for who's logged in. The client wallet pubkey is UX only, never trusted.
 
 export const SESSION_COOKIE = "obscura_session";
 export const SESSION_MAX_AGE_S = 7 * 24 * 60 * 60; // 7 days

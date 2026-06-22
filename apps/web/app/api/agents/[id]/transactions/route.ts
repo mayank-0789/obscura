@@ -22,7 +22,7 @@ export async function GET(
 
   const { id } = await ctx.params;
 
-  // Ownership check up front so unowned agent ids 404 before we hit transactions.
+  // Check ownership first so unowned agent ids 404 before the tx query.
   const [agent] = await db
     .select({ id: agents.id })
     .from(agents)
@@ -37,7 +37,7 @@ export async function GET(
   });
   if (!parsed.success) return apiError("bad_request");
 
-  // Cursor encodes (created_at, id) so same-microsecond ties don't drop rows.
+  // Cursor encodes (created_at, id) so same-time ties don't drop rows.
   let cursor;
   if (parsed.data.cursor) {
     const decoded = decodeAgentTxCursor(parsed.data.cursor);

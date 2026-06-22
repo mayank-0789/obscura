@@ -3,15 +3,14 @@ import { eventBroker, merchantPaymentTopic } from "@/lib/event-broker";
 
 export const dynamic = "force-dynamic";
 
-// Pin to nodejs — the eventBroker singleton is process-pinned to globalThis;
-// edge isolates would silently decouple SSE subscribers from webhook publishers.
+// Pin to nodejs — the eventBroker singleton is process-local, so edge would
+// decouple SSE subscribers from webhook publishers.
 export const runtime = "nodejs";
 
-// SSE keepalive: 25s heartbeat to defeat proxy idle-timeouts; close + unsubscribe on disconnect.
+// 25s heartbeat to beat proxy idle-timeouts; close + unsubscribe on disconnect.
 const HEARTBEAT_INTERVAL_MS = 25_000;
 
-// Best-effort, per-process (the event broker is in-process; multi-instance
-// fan-out is deferred past beta). On N replicas the effective cap is N×.
+// Per-process cap (broker is in-process). On N replicas the effective cap is N×.
 const MAX_CONNECTIONS_PER_MERCHANT = 5;
 const merchantConnectionCounts = new Map<string, number>();
 
@@ -19,9 +18,8 @@ export async function GET(req: Request) {
   const ctx = await merchantAuthGuard(req);
   if (ctx instanceof Response) return ctx;
 
-  // Dashboard realtime feature → session-only. Don't let an `mk_` API key hold
-  // long-lived streams open (credential-amplification surface); programmatic
-  // consumers should poll the transactions API.
+  // Session-only: don't let an `mk_` API key hold long-lived streams open
+  // (credential amplification). Programmatic consumers should poll the tx API.
   if (ctx.authMode !== "session") {
     return new Response(
       JSON.stringify({

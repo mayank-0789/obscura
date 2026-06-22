@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-// Endpoints + prices mirror the demo merchant's tiers; literal duplication is intentional.
+// Endpoints + prices mirror the demo merchant's tiers (duplication intentional).
 type DemoEndpoint = "/headlines" | "/article/47" | "/digest";
 
 type Button = {
@@ -58,7 +58,7 @@ export function DemoClient({ configured }: { configured: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  // SSE stream only mounts when the demo route is configured (else /api/demo/recent 503s).
+  // Only stream when configured, else /api/demo/recent 503s.
   useEffect(() => {
     if (!configured) return;
     const controller = new AbortController();
@@ -368,7 +368,7 @@ function SidePanel({ recent }: { recent: RecentRun[] }) {
   );
 }
 
-/* ─── streaming helpers (unchanged from prior implementation) ─────────── */
+/* ─── streaming helpers ───────────────────────────────────────────── */
 
 type AnyStep = {
   phase: string;

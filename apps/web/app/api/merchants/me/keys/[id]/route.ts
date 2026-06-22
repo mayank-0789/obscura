@@ -6,8 +6,8 @@ import { merchantAuthGuard } from "@/lib/merchant-auth";
 
 const IdSchema = z.string().uuid();
 
-// Soft-revoke via revoked_at — never hard DELETE. Session-only so an mk_-authed
-// caller can't revoke sibling keys (or itself).
+// Soft-revoke via revoked_at, never hard DELETE. Session-only so an mk_ caller
+// can't revoke sibling keys or itself.
 export async function DELETE(
   req: Request,
   { params }: { params: Promise<{ id: string }> },

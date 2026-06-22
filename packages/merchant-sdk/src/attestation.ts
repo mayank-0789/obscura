@@ -9,16 +9,15 @@ export type AttestationFields = {
   recipient: string;
   resource: string;
   queueSignature: string;
-  // "" when the MPC callback hasn't landed yet. Bound into the signature so a
-  // borrowed envelope can't have a foreign callbackSignature swapped in.
+  // "" until the MPC callback lands. Signed in so a borrowed envelope can't have
+  // a foreign callbackSignature swapped in.
   callbackSignature: string;
   attestedAt: string; // unix-ms string, for freshness
 };
 
 /**
- * Canonical message that gets signed/verified. MUST be byte-identical to the
- * backend's builder — the golden test vector (pinned in both packages) guards
- * against drift. Versioned so the format can evolve (v2 binds callbackSignature).
+ * Canonical signed/verified message. MUST be byte-identical to the backend's
+ * builder (a golden test vector guards drift). v2 binds callbackSignature.
  */
 export function buildAttestationMessage(f: AttestationFields): string {
   return (
@@ -53,9 +52,8 @@ export type AttestationEnvelope = {
 export type AttestationCheckResult = { ok: true } | { ok: false; reason: string };
 
 /**
- * Full payment-attestation gate: presence → numeric timestamp → freshness (with
- * a small future-skew guard) → signature. `nowMs` is injected so this is pure
- * and unit-testable. Used by verifyEnvelope.
+ * Full attestation gate: presence → numeric timestamp → freshness → signature.
+ * `nowMs` is injected so this stays pure and testable. Used by verifyEnvelope.
  */
 export function checkAttestation(
   envelope: AttestationEnvelope,
@@ -97,8 +95,8 @@ export function checkAttestation(
 }
 
 /**
- * Verify an Obscura attestation. Returns false (never throws) on any malformed
- * input — a bad signature or pubkey is a verification failure, not a crash.
+ * Verify an Obscura attestation. Returns false (never throws) on malformed
+ * input — a bad signature or pubkey is a failure, not a crash.
  */
 export function verifyAttestation(
   fields: AttestationFields,

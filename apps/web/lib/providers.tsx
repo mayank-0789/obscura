@@ -27,8 +27,8 @@ export function Providers({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    // wallets={[]} — Wallet Standard wallets (Phantom, Solflare, Backpack)
-    // register themselves; autoConnect reconnects a previously-approved wallet.
+    // wallets={[]} — Wallet Standard wallets self-register; autoConnect
+    // reconnects a previously-approved one.
     <ConnectionProvider endpoint={endpoint}>
       <WalletProvider wallets={[]} autoConnect>
         <WalletModalProvider>

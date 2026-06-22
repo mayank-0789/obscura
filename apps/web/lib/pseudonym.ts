@@ -2,8 +2,8 @@ import "server-only";
 import { createHmac } from "node:crypto";
 import { env } from "@/lib/env";
 
-// Subkey derived from AUTH_SECRET with domain separation — avoids a new env var
-// while keeping pseudonyms independent of any other use of AUTH_SECRET.
+// Subkey off AUTH_SECRET with domain separation, so pseudonyms stay independent
+// of other AUTH_SECRET uses without needing a new env var.
 const PSEUDONYM_KEY = createHmac("sha256", env.AUTH_SECRET)
   .update("obscura/payer-pseudonym/v1")
   .digest();

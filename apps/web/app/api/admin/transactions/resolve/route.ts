@@ -6,9 +6,9 @@ import { env } from "@/lib/env";
 import { revertCapForPeriod } from "@/lib/budget-ops";
 import { constantTimeEqual } from "@/lib/secure-compare";
 
-// Resolve a dead-lettered ('uncertain') transaction after manual review. Reconcile
-// can't prove a mixer-hidden settlement on-chain, so an operator decides:
-//   confirm  — it did land: keep the cap consumed, mark confirmed.
+// Resolve an 'uncertain' transaction after manual review (mixer hides the
+// settlement on-chain, so an operator decides):
+//   confirm  — it landed: keep the cap consumed, mark confirmed.
 //   writeoff — it did not: mark failed; for a spend, revert the held cap.
 const Body = z.object({
   transactionId: z.string().uuid(),

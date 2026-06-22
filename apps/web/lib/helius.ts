@@ -16,10 +16,9 @@ type HeliusWebhookConfig = {
 };
 
 /**
- * Append pubkey to the webhook's `accountAddresses` so Helius pushes us transfers
- * touching it. Idempotent. GET-modify-PUT isn't atomic — concurrent signups can
- * clobber; the reconciler is the safety net. Best-effort: failures don't throw
- * (the address is still in the DB; the reconciler re-adds it).
+ * Add pubkey to the webhook's watched addresses (idempotent). The GET-modify-PUT
+ * isn't atomic, so concurrent signups can clobber — the reconciler re-adds them.
+ * Best-effort: failures don't throw.
  */
 async function appendWatchedAddress(pubkey: string, label: string): Promise<void> {
   if (!env.HELIUS_API_KEY || !env.HELIUS_WEBHOOK_ID) {
@@ -57,10 +56,8 @@ export async function registerAgentDepositAddress(
   await appendWatchedAddress(pubkey, "agent deposit");
 }
 
-/**
- * Diff-merge reconciler for webhook drift. Never removes addresses — a missing
- * wallet is more likely a stale read than a deletion intent.
- */
+/** Reconcile webhook drift by adding any missing addresses. Never removes —
+ *  a missing wallet is more likely a stale read than an intentional delete. */
 export type HeliusReconcileResult =
   | { ok: false; reason: "not_configured" }
   | {

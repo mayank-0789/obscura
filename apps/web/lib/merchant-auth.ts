@@ -45,8 +45,7 @@ export async function requireMerchant(req: Request): Promise<MerchantContext> {
     .trim();
 
   if (token && token.startsWith(MERCHANT_KEY_PREFIX)) {
-    // Throttle API-key auth per IP — bounds hammering / unthrottled DB load on
-    // this lookup path. Generous: mk_ is low-QPS management traffic, not a hot path.
+    // Throttle key auth per IP to bound DB load. Generous — mk_ is low-QPS.
     const ip = clientIp(
       req.headers.get("x-forwarded-for"),
       req.headers.get("x-real-ip"),
@@ -79,8 +78,7 @@ async function resolveByApiKey(token: string): Promise<MerchantContext> {
   const row = rows[0];
   if (!row) throw new MerchantAuthError("invalid_token");
 
-  // Throttled lastUsedAt bump: only when stale (>5m). A hot key would otherwise
-  // double every request's write load. Conditional UPDATE — no extra read.
+  // Bump lastUsedAt only when stale (>5m), so a hot key doesn't write every request.
   void db
     .update(merchantApiKeys)
     .set({ lastUsedAt: new Date() })

@@ -1,5 +1,5 @@
-// Cross-field env guard: refuse to boot a mis-wired environment (prod on devnet
-// config, or staging pointed at mainnet) before it can touch real money.
+// Refuse to boot a mis-wired environment (e.g. prod on devnet config) before it
+// can touch real money.
 
 const MAINNET_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const DEVNET_MINTS = new Set([
@@ -12,8 +12,7 @@ export type EnvConsistencyInput = {
   umbraNetwork: "devnet" | "mainnet" | "localnet";
   solanaCluster: "mainnet-beta" | "devnet";
   stablecoinMint: string;
-  // Optional so unit tests can omit them; the Redis guard only fires when
-  // nodeEnv is explicitly "production" (i.e. a deployed Railway env).
+  // Optional for tests; the Redis guard only fires when nodeEnv === "production".
   nodeEnv?: string;
   hasRedis?: boolean;
 };
@@ -25,9 +24,8 @@ export function checkEnvConsistency(c: EnvConsistencyInput): {
   const errors: string[] = [];
   const warnings: string[] = [];
 
-  // Deployed (Railway) envs run multiple instances; the in-flight/double-spend
-  // guard, claim lock, and replay protection all silently degrade to per-process
-  // without Redis. Refuse to boot a deployed env without it.
+  // Multi-instance deploys need Redis: without it the double-spend guard, claim
+  // lock, and replay protection silently degrade to per-process. Refuse to boot.
   if (c.nodeEnv === "production" && !c.hasRedis)
     errors.push(
       "NODE_ENV=production but Upstash Redis (UPSTASH_REDIS_REST_URL/TOKEN) is not set — required for multi-instance locks, in-flight guard, and replay protection",

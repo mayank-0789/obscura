@@ -4,8 +4,7 @@ import { issueNonce, checkLimit } from "@/lib/ratelimit";
 import { clientIp } from "@/lib/client-ip";
 import { env } from "@/lib/env";
 
-// Build the SolanaSignInInput the wallet signs. The nonce is server-issued and
-// single-use (consumed at /verify) — the replay defense.
+// Nonce is server-issued and single-use (consumed at /verify) — replay defense.
 const NONCE_TTL_MS = 5 * 60 * 1000;
 
 export async function GET(req: Request) {

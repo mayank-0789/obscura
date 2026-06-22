@@ -1,14 +1,11 @@
 import { and, eq, sql } from "drizzle-orm";
 import { budgets, type DB } from "@obscura-app/db";
 
-// Cap ops on an injectable DB so they're integration-tested against real Postgres.
-// Import tables from @obscura-app/db, not @/lib/db (avoids the env-bound singleton).
+// Injectable DB so cap ops can be integration-tested against real Postgres.
 
-// Atomically debit the monthly cap; over-cap affects no rows. Returns the budget
-// period the debit was charged against (period_start) so the caller can tag the
-// spend with the exact period in the SAME statement — no TOCTOU against a lazy
-// reset that could otherwise land between the debit and a separate period read.
-// Returns null when over-cap (nothing debited).
+// Atomically debit the monthly cap (over-cap hits no rows, returns null).
+// Returns the charged period so the caller can tag the spend in the same
+// statement — no TOCTOU against a concurrent budget reset.
 export async function debitCap(
   db: DB,
   opts: { agentId: string; amount: bigint },
@@ -23,10 +20,9 @@ export async function debitCap(
   return row?.periodStart ?? null;
 }
 
-// Revert a failed spend's cap, but only against the period it was charged in
-// (skip if the budget reset since — avoids inflating the fresh period).
-// Prefer the explicit charge_period_start tag (exact-period match); fall back to
-// the created_at heuristic for legacy spends that predate the tag.
+// Refund a failed spend's cap, only against the period it was charged in (so a
+// reset since then isn't inflated). Uses the charge_period_start tag, falling
+// back to created_at for legacy spends.
 export async function revertCapForPeriod(
   db: DB,
   opts: {

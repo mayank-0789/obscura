@@ -16,7 +16,7 @@ const Body = z.object({
   endpoint: z.string(),
 });
 
-// Per-IP rate limit so a scraper can't drain the demo agent's monthly cap.
+// Per-IP limit so a scraper can't drain the demo agent's monthly cap.
 const RATE_LIMIT_MAX = 10;
 const RATE_LIMIT_WINDOW = "1 h" as const;
 
@@ -140,7 +140,7 @@ function extractClientIp(req: Request): string {
   );
 }
 
-// Hash + truncate to 4 hex chars for "IP …a04" display; raw IP is never logged or shown.
+// Hash + last 4 hex chars for "IP …a04" display; raw IP is never logged or shown.
 const REDACT_SALT = "obscura-demo-v1";
 function redactIp(ip: string): string {
   const digest = createHash("sha256").update(`${REDACT_SALT}|${ip}`).digest("hex");
@@ -148,7 +148,7 @@ function redactIp(ip: string): string {
 }
 
 function canonicalBaseUrl(): string {
-  // Fixed to env: trusting X-Forwarded-Host could let a caller redirect
-  // orchestrator fetches (which carry DEMO_AGENT_API_KEY) to an attacker host.
+  // From env, not X-Forwarded-Host: otherwise a caller could redirect
+  // orchestrator fetches (they carry DEMO_AGENT_API_KEY) to an attacker host.
   return env.NEXT_PUBLIC_APP_URL.replace(/\/+$/, "");
 }

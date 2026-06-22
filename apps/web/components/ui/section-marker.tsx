@@ -1,10 +1,4 @@
-/**
- * SectionMarker — the index/rule/label triplet that opens every Swiss-grid
- * section. The numbered index ("00", "01", …) is signal-red; the rule is a
- * short hairline in foreground; the label is muted mono-uppercase.
- *
- *   00 ─── label
- */
+/** Section opener: red index + hairline rule + muted label. "00 ─── label" */
 export function SectionMarker({
   index,
   label,
@@ -25,18 +19,14 @@ export function SectionMarker({
   );
 }
 
-/**
- * Hairline — a thin rule with optional inline label.
- *
- *   ────────────────  or  ─── LABEL ────────────────
- */
+/** Thin horizontal rule with an optional inline label. */
 export function Hairline({
   label,
   strong = false,
   className = "",
 }: {
   label?: string;
-  /** Foreground (1px) instead of subtle (#1f1f1f). */
+  /** Brighter foreground rule instead of the subtle default. */
   strong?: boolean;
   className?: string;
 }) {

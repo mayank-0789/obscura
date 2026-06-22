@@ -39,7 +39,7 @@ export async function POST(req: Request) {
   const ctx = await merchantAuthGuard(req);
   if (ctx instanceof Response) return ctx;
 
-  // Gate to session-mode auth so an mk_-authed caller can't mint more mk_ keys (credential amplification).
+  // Session-only so an mk_ caller can't mint more mk_ keys (credential amplification).
   if (ctx.authMode !== "session") {
     return apiError("forbidden");
   }

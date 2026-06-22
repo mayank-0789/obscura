@@ -1,7 +1,6 @@
 /**
- * Cross-instance replay guard. The default is in-memory (single process). For a
- * multi-instance deploy, pass a Redis-backed implementation (e.g. SET NX PX) so a
- * paid envelope can't be replayed once per instance inside the freshness window.
+ * Cross-instance replay guard. Default is in-memory (single process). For
+ * multi-instance, pass a Redis-backed impl (e.g. SET NX PX) to block replays.
  */
 export interface ReplayStore {
   /** Reserve `queueSignature` for `ttlMs`. Returns true if newly reserved
@@ -12,12 +11,12 @@ export interface ReplayStore {
 }
 
 export type MerchantSdkConfig = {
-  /** Merchant's Umbra-side ETA address (Solana pubkey, base58). NOT a regular SPL wallet. */
+  /** Merchant's Umbra ETA address (base58 pubkey). NOT a regular SPL wallet. */
   merchantEtaAddress: string;
-  // Obscura's published attestation pubkey (base58). Required — the SDK verifies
-  // each payment against it (the mixer hides amount/recipient on-chain).
+  /** Obscura's attestation pubkey (base58). Required — the SDK verifies every
+   *  payment against it since the mixer hides amount/recipient on-chain. */
   obscuraAttestationPublicKey: string;
-  // Max age of an attestation before it's rejected, ms. Default 10 min.
+  /** Max attestation age before rejection, ms. Default 10 min. */
   attestationMaxAgeMs?: number;
   /** "solana" (mainnet) or "solana-devnet". Defaults to devnet. */
   network?: "solana" | "solana-devnet";
@@ -27,13 +26,13 @@ export type MerchantSdkConfig = {
   decimals?: number;
   /** Solana RPC URL. Defaults to the public endpoint — bring your own for prod load. */
   rpcUrl?: string;
-  // How long a queueSig is remembered to block replay. Default 5 min.
+  /** How long a queueSig is remembered to block replay. Default 5 min. */
   replayWindowMs?: number;
-  // Replay guard store. Default in-memory (single process). Pass a Redis-backed
-  // ReplayStore for multi-instance deploys.
+  /** Replay guard store. Default in-memory; pass a Redis-backed one for
+   *  multi-instance deploys. */
   replayStore?: ReplayStore;
-  // Honor X-Forwarded-Proto — set only behind a trusted TLS proxy (Railway etc.),
-  // else it's spoofable. Default false.
+  /** Honor X-Forwarded-Proto — set only behind a trusted TLS proxy, else it's
+   *  spoofable. Default false. */
   trustProxy?: boolean;
 };
 
