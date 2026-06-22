@@ -141,6 +141,22 @@ describe("verifyEnvelope", () => {
     expect(r).toMatchObject({ ok: false });
   });
 
+  it("rejects an oversized payment header before decoding (DoS guard)", async () => {
+    const huge = "A".repeat(9 * 1024);
+    const r = await verifyEnvelope(ctx({ paymentHeader: huge }));
+    expect(r).toMatchObject({ ok: false, reason: expect.stringContaining("too large") });
+  });
+
+  it("marks a transient RPC error as retryable (so the merchant answers 503, not 400)", async () => {
+    const flaky = {
+      getTransaction: async () => {
+        throw new Error("rpc timeout");
+      },
+    } as unknown as Connection;
+    const r = await verifyEnvelope(ctx({ connection: flaky }));
+    expect(r).toMatchObject({ ok: false, retryable: true });
+  });
+
   it("reserves with a TTL covering the attestation window, not just the replay window", async () => {
     let capturedTtl = 0;
     const store = {

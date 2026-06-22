@@ -66,6 +66,10 @@ export function checkAttestation(
   if (!envelope.attestation || !envelope.attestedAt) {
     return { ok: false, reason: "missing Obscura attestation" };
   }
+  // Strict integer string — Number() would also accept "1e20", " 12 ", "0x..".
+  if (!/^\d+$/.test(envelope.attestedAt)) {
+    return { ok: false, reason: "attestation timestamp is not a number" };
+  }
   const attestedAtMs = Number(envelope.attestedAt);
   if (!Number.isFinite(attestedAtMs)) {
     return { ok: false, reason: "attestation timestamp is not a number" };

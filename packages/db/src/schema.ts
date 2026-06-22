@@ -327,6 +327,13 @@ export const payouts = pgTable(
     uniqueIndex("payouts_merchant_idem_key_idx")
       .on(t.merchantId, t.idempotencyKey)
       .where(sql`${t.idempotencyKey} is not null and ${t.status} <> 'failed'`),
+    // Hard DB invariant: at most ONE in-flight (pending/uncertain) payout per
+    // merchant. Converts the cash-out "one open payout" guard from a TOCTOU-prone
+    // SELECT into a constraint — closes the different-idempotency-key concurrent
+    // double-withdraw regardless of Redis/lock state.
+    uniqueIndex("payouts_merchant_open_idx")
+      .on(t.merchantId)
+      .where(sql`${t.status} in ('pending', 'uncertain')`),
   ],
 );
 

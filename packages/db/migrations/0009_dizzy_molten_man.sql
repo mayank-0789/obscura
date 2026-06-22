@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "payouts_merchant_open_idx" ON "payouts" USING btree ("merchant_id") WHERE "payouts"."status" in ('pending', 'uncertain');

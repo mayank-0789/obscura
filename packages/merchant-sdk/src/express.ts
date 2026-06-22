@@ -33,6 +33,9 @@ const DEFAULT_MAINNET_RPC = "https://api.mainnet-beta.solana.com";
 const DEFAULT_REPLAY_WINDOW_MS = 5 * 60 * 1000;
 const DEFAULT_ATTESTATION_MAX_AGE_MS = 10 * 60 * 1000;
 const PAYMENT_SCHEME = "umbra-mixer-v1" as const;
+// A real envelope is a few hundred bytes; cap the header before decode/parse so a
+// huge PAYMENT-SIGNATURE can't be used to burn CPU/memory on every request.
+const MAX_PAYMENT_HEADER_BYTES = 8 * 1024;
 
 // Header-name deviation from the x402 spec (DELIBERATE): we use `PAYMENT-REQUIRED`
 // / `PAYMENT-SIGNATURE` (and `X-Payment-Response`) instead of the spec's
@@ -68,6 +71,11 @@ type UmbraMixerEnvelope = {
 };
 
 /** In-memory single-process replay guard (the SDK default). See ReplayStore. */
+// Cap on retained entries so sustained traffic can't grow the map without bound
+// between expiries. Oldest-first eviction (Map preserves insertion order). A
+// prod multi-instance deploy should use a Redis ReplayStore instead.
+const MAX_REPLAY_ENTRIES = 50_000;
+
 export class InMemoryReplayStore implements ReplayStore {
   #seen = new Map<string, number>();
   reserve(queueSignature: string, ttlMs: number): boolean {
@@ -76,6 +84,12 @@ export class InMemoryReplayStore implements ReplayStore {
       if (now - when > ttlMs) this.#seen.delete(sig);
     }
     if (this.#seen.has(queueSignature)) return false;
+    // Bound memory: if still at the cap after expiry, drop the oldest entries.
+    while (this.#seen.size >= MAX_REPLAY_ENTRIES) {
+      const oldest = this.#seen.keys().next().value;
+      if (oldest === undefined) break;
+      this.#seen.delete(oldest);
+    }
     this.#seen.set(queueSignature, now);
     return true;
   }
@@ -171,10 +185,14 @@ export function obscura(config: MerchantSdkConfig): ObscuraMerchantClient {
           });
 
           if (!verification.ok) {
-            // 400, NOT 402: agent already paid and produced a bad envelope.
-            // Returning 402 would falsely tell the agent SDK "pay again".
-            res.status(400).json({
-              error: "invalid_payment",
+            // 503 for a transient/server failure so the agent retries the payment
+            // it already made; 400 for a genuinely bad envelope (NOT 402 — that
+            // would falsely tell the agent SDK "pay again").
+            const status = verification.retryable ? 503 : 400;
+            res.status(status).json({
+              error: verification.retryable
+                ? "verification_unavailable"
+                : "invalid_payment",
               reason: verification.reason,
             });
             return;
@@ -218,11 +236,19 @@ interface VerifyContext {
 
 type VerifyResult =
   | { ok: true; queueSignature: string; callbackSignature?: string }
-  | { ok: false; reason: string };
+  // `retryable` = a transient/server-side failure (RPC blip, replay store down),
+  // NOT a bad envelope → the caller should answer 503 so the agent retries the
+  // payment it already made, rather than 400 (which the agent treats as terminal).
+  | { ok: false; reason: string; retryable?: boolean };
 
 // Verify the envelope against route config, the Obscura attestation, replay, and
 // on-chain state. Exported for tests (not re-exported from the package index).
 export async function verifyEnvelope(ctx: VerifyContext): Promise<VerifyResult> {
+  // Bound the header before any decode/parse — cheap DoS guard.
+  if (ctx.paymentHeader.length > MAX_PAYMENT_HEADER_BYTES) {
+    return { ok: false, reason: "payment header too large" };
+  }
+
   let envelope: UmbraMixerEnvelope;
   try {
     const raw = Buffer.from(ctx.paymentHeader, "base64").toString("utf8");
@@ -275,10 +301,17 @@ export async function verifyEnvelope(ctx: VerifyContext): Promise<VerifyResult> 
   // could be replayed in the gap between the replay and freshness windows.
   // Reserve up front so a concurrent duplicate sees it in-flight; release on failure.
   const replayTtl = Math.max(ctx.replayWindowMs, ctx.attestationMaxAgeMs);
-  const reserved = await ctx.replayStore.reserve(
-    envelope.queueSignature,
-    replayTtl,
-  );
+  let reserved: boolean;
+  try {
+    reserved = await ctx.replayStore.reserve(envelope.queueSignature, replayTtl);
+  } catch (err) {
+    // Replay store down (e.g. Redis blip) — transient, not a bad envelope.
+    return {
+      ok: false,
+      retryable: true,
+      reason: `replay store unavailable: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
   if (!reserved) {
     return { ok: false, reason: "queueSignature already used (replay)" };
   }
@@ -294,6 +327,7 @@ export async function verifyEnvelope(ctx: VerifyContext): Promise<VerifyResult> 
     } catch (err) {
       return {
         ok: false,
+        retryable: true,
         reason: `RPC error fetching queue tx: ${err instanceof Error ? err.message : String(err)}`,
       };
     }
@@ -325,6 +359,7 @@ export async function verifyEnvelope(ctx: VerifyContext): Promise<VerifyResult> 
       } catch (err) {
         return {
           ok: false,
+          retryable: true,
           reason: `RPC error fetching callback tx: ${err instanceof Error ? err.message : String(err)}`,
         };
       }
@@ -339,17 +374,29 @@ export async function verifyEnvelope(ctx: VerifyContext): Promise<VerifyResult> 
         : {}),
     };
   } finally {
-    if (!verified) await ctx.replayStore.release(envelope.queueSignature);
+    // Never let a release failure escape and mask the real result.
+    if (!verified) {
+      try {
+        await ctx.replayStore.release(envelope.queueSignature);
+      } catch {
+        // best-effort; the entry expires on its own TTL
+      }
+    }
   }
 }
 
 function extractPaymentHeader(
   headers: Record<string, string | string[] | undefined>,
 ): string | undefined {
-  const raw =
-    headers["payment-signature"] ??
-    headers["PAYMENT-SIGNATURE"] ??
-    headers["Payment-Signature"];
+  // Case-insensitive: Node/Express lowercases header names, but non-Express
+  // adapters may pass the documented `PAYMENT-SIGNATURE` casing verbatim.
+  let raw: string | string[] | undefined;
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === "payment-signature") {
+      raw = headers[key];
+      break;
+    }
+  }
   if (Array.isArray(raw)) return raw[0];
   return raw;
 }

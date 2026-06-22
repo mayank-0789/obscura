@@ -121,6 +121,14 @@ describe("checkAttestation (freshness + skew)", () => {
     );
   });
 
+  it("rejects a non-integer attestedAt that Number() would coerce (1e20, hex, whitespace)", () => {
+    for (const bad of ["1e20", "0x10", " 123 ", "12.5"]) {
+      expect(checkAttestation(env(GOLDEN_SIG, bad), GOLDEN_PUBKEY, MAX_AGE, AT).ok).toBe(
+        false,
+      );
+    }
+  });
+
   it("rejects a tampered payload (invalid signature)", () => {
     const tampered = { ...env(GOLDEN_SIG), amount: "20000" };
     expect(checkAttestation(tampered, GOLDEN_PUBKEY, MAX_AGE, AT + 1000)).toEqual({

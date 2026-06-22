@@ -294,11 +294,28 @@ export async function createReceiverClaimableUtxo(input: {
 }
 
 /**
+ * Idempotently create the payout wallet's USDC ATA (the withdrawer does NOT
+ * auto-create it). Treasury/gas wallet pays the rent. MUST run BEFORE the withdraw
+ * — and crucially, a failure here means NO debit has occurred, so the caller can
+ * treat it as a retryable failure rather than an uncertain (possibly-debited) one.
+ * USDC/dUSDC are legacy SPL Token-program mints, so the default ATA derivation is
+ * correct; if a Token-2022 mint is ever configured this must pass its program id.
+ */
+export async function ensureDestinationAta(destinationOwner: string): Promise<void> {
+  await createAssociatedTokenAccountIdempotent(
+    getConnection(),
+    getTreasury(),
+    getStablecoinMint(),
+    new PublicKey(destinationOwner),
+  );
+}
+
+/**
  * Merchant cash-out (EXIT): withdraw `amountMicros` from the merchant's ETA to
  * the payout wallet's USDC ATA. One-hop, arbitrary recipient (Arcium MPC
  * queue→callback; only `callbackStatus = 'finalized'` confirms the funds landed).
- * The merchant ETA keypair signs and pays gas — no relayer, no ZK. The withdrawer
- * does NOT auto-create the destination ATA, so create it idempotently first.
+ * The merchant ETA keypair signs and pays gas — no relayer, no ZK. The destination
+ * ATA must already exist (call `ensureDestinationAta` first).
  */
 export async function withdrawEtaIntoAta(input: {
   subject: UmbraSubject;
@@ -310,15 +327,6 @@ export async function withdrawEtaIntoAta(input: {
   const mint = getStablecoinMint();
   const ownerPubkey = new PublicKey(input.destinationOwner);
   const startedAt = Date.now();
-
-  // Ensure the destination ATA exists (idempotent = always-safe). The treasury/
-  // gas wallet pays the ~rent; the withdrawer won't create it for us.
-  await createAssociatedTokenAccountIdempotent(
-    getConnection(),
-    getTreasury(),
-    mint,
-    ownerPubkey,
-  );
 
   const client = await buildSubjectUmbraClient(input.subject, input.subjectId);
   const withdraw = getETAIntoATAWithdrawerFunction({ client });

@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db, payouts } from "@/lib/db";
 import { apiError, apiOk } from "@/lib/api";
@@ -6,6 +6,7 @@ import { merchantAuthGuard } from "@/lib/merchant-auth";
 import {
   getEncryptedBalance,
   withdrawEtaIntoAta,
+  ensureDestinationAta,
   fundSubjectAddressIfNeeded,
   deriveMerchantEtaAddress,
 } from "@/lib/umbra";
@@ -66,7 +67,8 @@ export async function POST(req: Request) {
 
   // Per-merchant lock: never let two cash-outs for one merchant run concurrently.
   const lockKey = `cashout:merchant:${merchant.id}`;
-  if (!(await tryAcquireLock(lockKey, LOCK_TTL_MS))) {
+  const lockToken = await tryAcquireLock(lockKey, LOCK_TTL_MS);
+  if (!lockToken) {
     return apiError("conflict", "a cash-out is already in progress");
   }
   try {
@@ -93,46 +95,68 @@ export async function POST(req: Request) {
 
     // Balance gate against the on-chain ETA balance — the true settled, claimed-in
     // number (earnings rows are looser; see merchant-queries). Never over-withdraw.
+    // Don't echo the balance: this is a confidential product (privacy leak).
     const balance = (await getEncryptedBalance("merchant", merchant.id)) ?? 0n;
     if (grossMicros > balance) {
       return apiError(
         "insufficient_funds",
-        `cash-out ${grossMicros} exceeds available ETA balance ${balance}`,
+        "requested amount exceeds your available balance",
       );
     }
 
     const { netMicros, feeMicros } = splitWithdrawal(grossMicros);
 
-    // Durable idempotency backstop: one live payout per (merchant, key). A failed
-    // row drops out of the partial index so a real retry can re-insert.
-    const [row] = await db
-      .insert(payouts)
-      .values({
-        merchantId: merchant.id,
-        destinationWallet: merchant.payoutWallet,
-        grossUsdg: grossMicros,
-        netUsdg: netMicros,
-        feeUsdg: feeMicros,
-        idempotencyKey: body.idempotencyKey,
-        status: "pending",
-      })
-      .onConflictDoNothing({
-        target: [payouts.merchantId, payouts.idempotencyKey],
-        where: sql`${payouts.idempotencyKey} is not null and ${payouts.status} <> 'failed'`,
-      })
-      .returning({ id: payouts.id });
-    if (!row) {
-      return apiError(
-        "conflict",
-        "duplicate cash-out: this idempotency key was already processed",
-      );
-    }
-    const payoutId = row.id;
-
+    // Insert the pending row. Two unique indexes make this the authoritative
+    // double-withdraw guard (the SELECT above is just a friendlier fast path):
+    //   - (merchant, idempotency_key) WHERE status<>'failed' → same-key dedupe
+    //   - (merchant) WHERE status IN (pending,uncertain) → one open payout, period
+    // A different-key concurrent request that races past the SELECT still trips the
+    // second index → 23505 → conflict. Failed rows drop out of both so retries work.
+    let payoutId: string;
     try {
-      // The merchant ETA keypair pays the withdrawal gas — keep its float topped.
-      await fundSubjectAddressIfNeeded(deriveMerchantEtaAddress(merchant.id));
+      const inserted = await db
+        .insert(payouts)
+        .values({
+          merchantId: merchant.id,
+          destinationWallet: merchant.payoutWallet,
+          grossUsdg: grossMicros,
+          netUsdg: netMicros,
+          feeUsdg: feeMicros,
+          idempotencyKey: body.idempotencyKey,
+          status: "pending",
+        })
+        .returning({ id: payouts.id });
+      const id = inserted[0]?.id;
+      if (!id) throw new Error("payouts insert returned no rows");
+      payoutId = id;
+    } catch (err) {
+      if (isUniqueViolation(err)) {
+        return apiError(
+          "conflict",
+          "a cash-out for this request is already in progress, under review, or completed",
+        );
+      }
+      throw err;
+    }
 
+    // Pre-withdraw prep (idempotent dest-ATA + the merchant's gas float). A failure
+    // here means NO debit can have occurred → mark 'failed' (retryable, drops out of
+    // both indexes) rather than 'uncertain' (which would strand + block the merchant).
+    try {
+      await ensureDestinationAta(merchant.payoutWallet);
+      await fundSubjectAddressIfNeeded(deriveMerchantEtaAddress(merchant.id));
+    } catch (err) {
+      await markPayout(payoutId, "failed", err);
+      console.error(
+        `[cashout] merchant=${merchant.id} payout=${payoutId} pre-withdraw prep failed (no debit):`,
+        err,
+      );
+      return apiError("server_error", "cash-out could not be started; safe to retry");
+    }
+
+    // The withdraw itself. From here a thrown error is genuinely uncertain (the ETA
+    // may already be debited) → 'uncertain' (manual review, never a blind retry).
+    try {
       const settlement = await withdrawEtaIntoAta({
         subject: "merchant",
         subjectId: merchant.id,
@@ -162,34 +186,52 @@ export async function POST(req: Request) {
         });
       }
       if (status === "failed") {
-        // pruned → the debit did NOT land; the row is now 'failed' (retryable).
+        // pruned: the MPC computation was dropped before the callback, so the ETA
+        // debit did NOT land — safe to retry. (Load-bearing SDK invariant for the
+        // withdrawal op, same as the note-create path; confirm on devnet.)
         return apiError(
           "signing_failed",
           "cash-out did not go through; your balance was not debited — safe to retry",
         );
       }
-      // pending/unknown: the debit may still land. Leave pending; reconcile/admin resolves.
+      // pending/unknown: the debit may still land. Leave pending; reconcile resolves.
       return apiError(
         "signing_failed",
         "cash-out is in flight; check payout status before retrying",
       );
     } catch (err) {
-      // We can't prove whether the ETA was debited → uncertain (manual review),
-      // never a blind auto-retry that could double-withdraw.
-      await db
-        .update(payouts)
-        .set({
-          status: "uncertain",
-          memo: err instanceof Error ? err.message.slice(0, 500) : String(err),
-        })
-        .where(eq(payouts.id, payoutId));
+      await markPayout(payoutId, "uncertain", err);
       console.error(
-        `[cashout] merchant=${merchant.id} payout=${payoutId} withdraw failed:`,
+        `[cashout] merchant=${merchant.id} payout=${payoutId} withdraw failed (uncertain):`,
         err,
       );
       return apiError("server_error", "cash-out could not be confirmed; under review");
     }
   } finally {
-    await releaseLock(lockKey);
+    await releaseLock(lockKey, lockToken);
   }
+}
+
+async function markPayout(
+  payoutId: string,
+  status: "failed" | "uncertain",
+  err: unknown,
+): Promise<void> {
+  await db
+    .update(payouts)
+    .set({
+      status,
+      memo: err instanceof Error ? err.message.slice(0, 500) : String(err),
+    })
+    .where(eq(payouts.id, payoutId));
+}
+
+/** Postgres unique-violation (SQLSTATE 23505) — a duplicate-key/open-payout race. */
+function isUniqueViolation(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    (err as { code?: string }).code === "23505"
+  );
 }

@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import {
   db,
   merchants,
@@ -9,6 +9,8 @@ import {
 } from "@/lib/db";
 import { apiError } from "@/lib/api";
 import { AuthError, loadUserByAuthId, requireAuth } from "@/lib/auth";
+import { checkLimit } from "@/lib/ratelimit";
+import { clientIp } from "@/lib/client-ip";
 import {
   hashMerchantApiKey,
   MERCHANT_KEY_PREFIX,
@@ -18,7 +20,8 @@ export type MerchantAuthErrorCode =
   | "missing_token"
   | "invalid_token"
   | "user_not_synced"
-  | "not_found";
+  | "not_found"
+  | "rate_limited";
 
 export class MerchantAuthError extends Error {
   constructor(public readonly code: MerchantAuthErrorCode) {
@@ -42,6 +45,15 @@ export async function requireMerchant(req: Request): Promise<MerchantContext> {
     .trim();
 
   if (token && token.startsWith(MERCHANT_KEY_PREFIX)) {
+    // Throttle API-key auth per IP — bounds hammering / unthrottled DB load on
+    // this lookup path. Generous: mk_ is low-QPS management traffic, not a hot path.
+    const ip = clientIp(
+      req.headers.get("x-forwarded-for"),
+      req.headers.get("x-real-ip"),
+    );
+    if (!(await checkLimit("merchant-api-key-auth", ip, 300, "1 m"))) {
+      throw new MerchantAuthError("rate_limited");
+    }
     return resolveByApiKey(token);
   }
   return resolveBySession();
@@ -67,11 +79,17 @@ async function resolveByApiKey(token: string): Promise<MerchantContext> {
   const row = rows[0];
   if (!row) throw new MerchantAuthError("invalid_token");
 
-  // Fire-and-forget lastUsedAt bump.
+  // Throttled lastUsedAt bump: only when stale (>5m). A hot key would otherwise
+  // double every request's write load. Conditional UPDATE — no extra read.
   void db
     .update(merchantApiKeys)
     .set({ lastUsedAt: new Date() })
-    .where(eq(merchantApiKeys.id, row.keyId))
+    .where(
+      and(
+        eq(merchantApiKeys.id, row.keyId),
+        sql`(${merchantApiKeys.lastUsedAt} is null or ${merchantApiKeys.lastUsedAt} < now() - interval '5 minutes')`,
+      ),
+    )
     .catch((err) => {
       console.error("[merchant-auth] lastUsedAt bump failed:", err);
     });

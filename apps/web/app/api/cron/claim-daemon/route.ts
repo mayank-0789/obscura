@@ -80,14 +80,15 @@ export async function GET(req: Request): Promise<Response> {
     // Per-merchant lock: never let two overlapping runs (cron overlap / multiple
     // instances) claim the same merchant's notes concurrently.
     const lockKey = `claim:merchant:${m.id}`;
-    if (!(await tryAcquireLock(lockKey, CLAIM_LOCK_TTL_MS))) {
+    const lockToken = await tryAcquireLock(lockKey, CLAIM_LOCK_TTL_MS);
+    if (!lockToken) {
       skippedLocked += 1;
       continue;
     }
     try {
       summaries.push(await claimForMerchant(m.id));
     } finally {
-      await releaseLock(lockKey);
+      await releaseLock(lockKey, lockToken);
     }
   }
 

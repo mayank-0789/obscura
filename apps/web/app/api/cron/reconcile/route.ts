@@ -1,6 +1,6 @@
 import { Connection } from "@solana/web3.js";
 import { and, asc, eq, inArray, lt, sql } from "drizzle-orm";
-import { db, transactions } from "@/lib/db";
+import { db, transactions, payouts } from "@/lib/db";
 import { apiOk } from "@/lib/api";
 import { env } from "@/lib/env";
 import { cronAuthGuard } from "@/lib/cron-auth";
@@ -197,12 +197,124 @@ export async function GET(req: Request): Promise<Response> {
     failed += 1;
   }
 
+  // Cash-out (payouts) live in their own table — reconcile them too, else a crash
+  // between the ETA debit and the row-update strands the merchant in 'pending' AND
+  // (via the one-open-payout invariant) blocks all their future cash-outs forever.
+  const payoutSummary = await reconcilePayouts(connection);
+
   return apiOk({
     ok: true,
     processed: candidates.length,
     failed,
     deadLettered,
     skipped,
+    ...payoutSummary,
     elapsedMs: Date.now() - startedAt,
   });
+}
+
+async function reconcilePayouts(connection: Connection): Promise<{
+  payoutsProcessed: number;
+  payoutsFailed: number;
+  payoutsDeadLettered: number;
+  payoutsSkipped: number;
+}> {
+  const rows = await db
+    .select({
+      id: payouts.id,
+      queueSignature: payouts.queueSignature,
+      createdAt: payouts.createdAt,
+    })
+    .from(payouts)
+    .where(
+      and(
+        eq(payouts.status, "pending"),
+        lt(
+          payouts.createdAt,
+          sql`now() - interval '${sql.raw(`${MIN_AGE_SECONDS} seconds`)}'`,
+        ),
+      ),
+    )
+    .orderBy(asc(payouts.createdAt))
+    .limit(BATCH_LIMIT);
+
+  let payoutsFailed = 0;
+  let payoutsDeadLettered = 0;
+  let payoutsSkipped = 0;
+
+  // Atomic flip guarded on status='pending' (kills a two-runner double-flip).
+  const flip = async (id: string, status: "failed" | "uncertain", note: string) =>
+    db
+      .update(payouts)
+      .set({
+        status,
+        memo: sql`COALESCE(${payouts.memo}, ${note})`,
+      })
+      .where(and(eq(payouts.id, id), eq(payouts.status, "pending")))
+      .returning({ id: payouts.id });
+
+  for (const row of rows) {
+    const agedOut =
+      row.createdAt.getTime() <
+      Date.now() - DEAD_LETTER_AFTER_HOURS * 60 * 60 * 1000;
+
+    // Orphan: crashed before recording a queue signature — no on-chain handle.
+    if (!row.queueSignature) {
+      if (!agedOut) {
+        payoutsSkipped += 1;
+        continue;
+      }
+      const flipped = await flip(
+        row.id,
+        "uncertain",
+        `reconciler: orphan pending payout (no queue signature) after ${DEAD_LETTER_AFTER_HOURS}h — manual review`,
+      );
+      if (flipped.length === 0) payoutsSkipped += 1;
+      else payoutsDeadLettered += 1;
+      continue;
+    }
+
+    let txInfo: Awaited<ReturnType<typeof connection.getTransaction>> = null;
+    try {
+      txInfo = await connection.getTransaction(row.queueSignature, {
+        maxSupportedTransactionVersion: 0,
+      });
+    } catch {
+      payoutsSkipped += 1;
+      continue;
+    }
+
+    // Queue success never proves the withdraw finalized (MPC callback), so never
+    // auto-confirm here. Aged + unprovable → uncertain; on-chain error → failed
+    // (no debit landed → retryable; no cap to revert for a payout).
+    const action = decideReconcileAction(txInfo, { agedOut });
+    if (action === "leave_pending") {
+      payoutsSkipped += 1;
+      continue;
+    }
+    if (action === "dead_letter") {
+      const flipped = await flip(
+        row.id,
+        "uncertain",
+        `reconciler: payout settlement unverified after ${DEAD_LETTER_AFTER_HOURS}h — manual review`,
+      );
+      if (flipped.length === 0) payoutsSkipped += 1;
+      else payoutsDeadLettered += 1;
+      continue;
+    }
+    const flipped = await flip(
+      row.id,
+      "failed",
+      "reconciler: withdraw queue tx failed on chain",
+    );
+    if (flipped.length === 0) payoutsSkipped += 1;
+    else payoutsFailed += 1;
+  }
+
+  return {
+    payoutsProcessed: rows.length,
+    payoutsFailed,
+    payoutsDeadLettered,
+    payoutsSkipped,
+  };
 }

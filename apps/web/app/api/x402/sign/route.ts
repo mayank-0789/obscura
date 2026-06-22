@@ -154,8 +154,8 @@ async function performSign(input: {
 
   // Durable idempotency: reserve after the gates (a rejected request mustn't burn
   // the key); released below on no-charge paths. 24h TTL.
-  const fresh = await tryAcquireLock(idemLockKey, IDEM_TTL_MS);
-  if (!fresh) {
+  const idemToken = await tryAcquireLock(idemLockKey, IDEM_TTL_MS);
+  if (!idemToken) {
     return apiError(
       "conflict",
       "duplicate request: this idempotency key was already processed",
@@ -167,7 +167,7 @@ async function performSign(input: {
   // statement — no TOCTOU against a concurrent lazy reset.
   const chargePeriodStart = await debitCap(db, { agentId: agent.id, amount });
   if (!chargePeriodStart) {
-    await releaseLock(idemLockKey); // nothing charged → free the key for a real retry
+    await releaseLock(idemLockKey, idemToken); // nothing charged → free the key for a real retry
     return apiError("over_cap", `amount ${amount} would exceed monthly cap`);
   }
 
@@ -210,7 +210,7 @@ async function performSign(input: {
       err,
     );
     await safeRevertCap(budget.id, amount);
-    await releaseLock(idemLockKey); // didn't charge → allow a retry
+    await releaseLock(idemLockKey, idemToken); // didn't charge → allow a retry
     return apiError("server_error");
   }
 
@@ -241,7 +241,7 @@ async function performSign(input: {
       // pruned: the MPC computation was dropped before the callback, so the
       // credit definitely did NOT land. Refund the cap — the agent wasn't charged.
       await safeRevertCap(budget.id, amount);
-      await releaseLock(idemLockKey); // credit didn't land → allow a retry
+      await releaseLock(idemLockKey, idemToken); // credit didn't land → allow a retry
       console.warn(
         `[x402/sign] tx=${pendingTxId} agent=${agent.id} callbackStatus=pruned ` +
           `— credit did not land; cap reverted`,
@@ -308,7 +308,7 @@ async function performSign(input: {
     );
     await safeRevertCap(budget.id, amount);
     await safeMarkTxFailed(pendingTxId, err);
-    await releaseLock(idemLockKey); // exception before settlement → allow a retry
+    await releaseLock(idemLockKey, idemToken); // exception before settlement → allow a retry
     return apiError("signing_failed");
   }
 }
