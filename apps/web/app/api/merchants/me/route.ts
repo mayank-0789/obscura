@@ -12,6 +12,7 @@ export async function GET(req: Request) {
       id: ctx.merchant.id,
       name: ctx.merchant.name,
       etaAddress: ctx.merchant.etaAddress,
+      payoutWallet: ctx.merchant.payoutWallet,
       createdAt: ctx.merchant.createdAt,
     },
     stats,
