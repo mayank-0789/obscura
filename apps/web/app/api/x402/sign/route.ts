@@ -162,11 +162,8 @@ async function performSign(input: {
 
   const merchantHost = safeHost(body.resourceUrl);
 
-  // Durable idempotency: reserve the key right before the first state-changing
-  // step (after the merchant/balance/over-cap gates) so a rejection in those
-  // gates never poisons the key for a legitimate re-attempt. Held un-released
-  // for 24h on any charging outcome; released below on paths that didn't charge.
-  // No-op in dev without Redis (prod boot guard requires Redis).
+  // Durable idempotency: reserve after the gates (a rejected request mustn't burn
+  // the key); released below on no-charge paths. 24h TTL.
   const fresh = await tryAcquireLock(idemLockKey, IDEM_TTL_MS);
   if (!fresh) {
     return apiError(

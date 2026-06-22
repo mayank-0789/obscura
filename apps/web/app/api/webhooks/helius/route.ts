@@ -225,12 +225,8 @@ async function verifySignatureOnChain(signature: string): Promise<boolean> {
   }
 }
 
-/**
- * Verify a claimed deposit against the actual transaction: the recipient owner
- * must have received at least `claimedAmount` of the stablecoin mint on-chain in
- * this tx. Defends against a leaked webhook token forging the payload's transfer
- * fields — we trust the chain's balance deltas, not the JSON.
- */
+// Confirm a claimed deposit via on-chain balance deltas (the webhook payload is
+// an untrusted hint): recipient owner must have gained >= claimedAmount of the mint.
 async function verifyDepositOnChain(
   signature: string,
   toOwner: string,
@@ -370,9 +366,7 @@ async function handleDeposit(
     return false;
   }
 
-  // The webhook payload's transfer fields are an UNTRUSTED hint (forgeable if the
-  // auth token leaks). Confirm the claimed credit (mint + recipient owner +
-  // amount) actually landed on-chain before crediting anything.
+  // Payload is untrusted — confirm the credit actually landed on-chain.
   if (!(await verifyDepositOnChain(signature, to, gross))) {
     console.warn(
       `[helius-webhook] deposit NOT verified on-chain, ignored: sig=${signature.slice(0, 12)}… ` +
