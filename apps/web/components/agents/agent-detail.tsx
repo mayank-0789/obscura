@@ -4,11 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { solscanAccountUrl } from "@/lib/solscan";
-import {
-  formatInr,
-  formatUsdg,
-  STABLECOIN_TICKER,
-} from "@/lib/money-format";
+import { formatUsdg, STABLECOIN_TICKER } from "@/lib/money-format";
 import { useAgent } from "@/hooks/use-agent";
 import { useAgentBalance } from "@/hooks/use-agent-balance";
 import { useAgentTransactions } from "@/hooks/use-agent-transactions";
@@ -157,12 +153,8 @@ function Content({ agent }: { agent: AgentDTO }) {
           <Metric
             index="fig. 1.3"
             label={budget ? `${budget.period} cap` : "Cap"}
-            value={budget ? `₹${formatInr(budget.capInr)}` : "—"}
-            sub={
-              budget
-                ? `≈ $${formatUsdg(budget.capUsdg)} ${STABLECOIN_TICKER}`
-                : ""
-            }
+            value={budget ? `$${formatUsdg(budget.capUsdg)}` : "—"}
+            sub={budget ? STABLECOIN_TICKER : ""}
           />
         </div>
       </section>

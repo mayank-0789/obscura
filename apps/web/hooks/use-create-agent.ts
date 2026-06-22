@@ -6,12 +6,11 @@ import type { AgentDTO } from "@/types/agent";
 
 export type CreateAgentInput = {
   name: string;
-  monthlyCapInr: number;
+  monthlyCapUsdc: number;
 };
 
 export type CreateAgentResult = {
   agent: AgentDTO;
-  rateSnapshot: number;
   apiKey: string;
 };
 

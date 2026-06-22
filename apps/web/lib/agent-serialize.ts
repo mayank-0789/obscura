@@ -2,7 +2,7 @@ import "server-only";
 import type { Agent, Budget } from "@/lib/db";
 import type { AgentDTO } from "@/types/agent";
 
-type BudgetSnapshot = Pick<Budget, "period" | "capInr" | "capUsdg" | "spentUsdg">;
+type BudgetSnapshot = Pick<Budget, "period" | "capUsdg" | "spentUsdg">;
 
 /** DB row → wire. bigints stringified, Date → ISO. */
 export function serializeAgent(
@@ -18,7 +18,6 @@ export function serializeAgent(
     budget: budget
       ? {
           period: budget.period,
-          capInr: budget.capInr.toString(),
           capUsdg: budget.capUsdg.toString(),
           spentUsdg: budget.spentUsdg.toString(),
         }

@@ -6,7 +6,6 @@ import { agentAuthGuard } from "@/lib/agent-auth";
 import { env } from "@/lib/env";
 import { createReceiverClaimableUtxo, getEncryptedBalance } from "@/lib/umbra";
 import { signAttestation } from "@/lib/attestation";
-import { quoteInrToUsdg } from "@/lib/fx";
 import { debitCap } from "@/lib/budget-ops";
 import { classifyCallback } from "@/lib/settlement";
 import { acquireInFlight, releaseInFlight } from "@/lib/inflight";
@@ -122,26 +121,17 @@ async function performSign(input: {
     return apiError("bad_request", "payTo is not an active registered merchant");
   }
 
-  // Lazy monthly reset: re-derive capUsdg from capInr at the current FX rate so a
-  // fixed-INR cap doesn't drift. FX fetch runs only when a reset is due.
+  // Lazy monthly reset: cap is a fixed USDC amount now, so just zero the spend
+  // and roll the period forward (atomic UPDATE … WHERE due — no read needed).
   const dueReset = sql`${budgets.agentId} = ${agent.id} AND ${budgets.period} = 'monthly' AND now() - ${budgets.periodStart} >= interval '1 month'`;
-  const [due] = await db
-    .select({ capInr: budgets.capInr })
-    .from(budgets)
-    .where(dueReset)
-    .limit(1);
-  if (due) {
-    const { usdg: newCapUsdg } = await quoteInrToUsdg(due.capInr);
-    await db
-      .update(budgets)
-      .set({
-        spentUsdg: sql`0`,
-        capUsdg: newCapUsdg,
-        periodStart: sql`now()`,
-        updatedAt: sql`now()`,
-      })
-      .where(dueReset);
-  }
+  await db
+    .update(budgets)
+    .set({
+      spentUsdg: sql`0`,
+      periodStart: sql`now()`,
+      updatedAt: sql`now()`,
+    })
+    .where(dueReset);
 
   // Balance pre-check is racy under concurrent spends — acceptable; worst case is a wasted prove.
   try {
