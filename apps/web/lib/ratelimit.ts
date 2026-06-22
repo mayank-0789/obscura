@@ -109,3 +109,19 @@ export async function releaseLock(key: string): Promise<void> {
   const client = getRedis();
   if (client) await client.del(`lock:${key}`);
 }
+
+// --- SIWS single-use nonce ---
+
+/** Store a server-issued sign-in nonce with a TTL. No-op without Redis (dev). */
+export async function issueNonce(nonce: string, ttlMs: number): Promise<void> {
+  const client = getRedis();
+  if (client) await client.set(`siws:nonce:${nonce}`, "1", { px: ttlMs });
+}
+
+/** Consume a nonce once (get+del). True if it was issued and unused. Without
+ *  Redis (dev) returns true — prod requires Redis via the boot guard. */
+export async function consumeNonce(nonce: string): Promise<boolean> {
+  const client = getRedis();
+  if (!client) return true;
+  return (await client.getdel(`siws:nonce:${nonce}`)) !== null;
+}
