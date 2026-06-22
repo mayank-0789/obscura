@@ -21,10 +21,21 @@ export async function debitCap(
 
 // Revert a failed spend's cap, but only against the period it was charged in
 // (skip if the budget reset since — avoids inflating the fresh period).
+// Prefer the explicit charge_period_start tag (exact-period match); fall back to
+// the created_at heuristic for legacy spends that predate the tag.
 export async function revertCapForPeriod(
   db: DB,
-  opts: { agentId: string; amount: bigint; chargedAt: Date },
+  opts: {
+    agentId: string;
+    amount: bigint;
+    chargePeriodStart?: Date | null;
+    chargedAt: Date;
+  },
 ): Promise<void> {
+  const periodMatch =
+    opts.chargePeriodStart != null
+      ? eq(budgets.periodStart, opts.chargePeriodStart)
+      : sql`${budgets.periodStart} <= ${opts.chargedAt}`;
   await db
     .update(budgets)
     .set({
@@ -35,7 +46,7 @@ export async function revertCapForPeriod(
       and(
         eq(budgets.agentId, opts.agentId),
         eq(budgets.period, "monthly"),
-        sql`${budgets.periodStart} <= ${opts.chargedAt}`,
+        periodMatch,
       ),
     );
 }

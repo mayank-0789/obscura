@@ -18,6 +18,7 @@ interface PendingRow {
   agentId: string;
   amountUsdg: bigint;
   queueSignature: string | null;
+  chargePeriodStart: Date | null;
   createdAt: Date;
 }
 
@@ -34,6 +35,7 @@ export async function GET(req: Request): Promise<Response> {
       agentId: transactions.agentId,
       amountUsdg: transactions.amountUsdg,
       queueSignature: transactions.queueSignature,
+      chargePeriodStart: transactions.chargePeriodStart,
       createdAt: transactions.createdAt,
     })
     .from(transactions)
@@ -145,6 +147,7 @@ export async function GET(req: Request): Promise<Response> {
     await revertCapForPeriod(db, {
       agentId: row.agentId,
       amount: row.amountUsdg,
+      chargePeriodStart: row.chargePeriodStart,
       chargedAt: row.createdAt,
     });
     console.log(

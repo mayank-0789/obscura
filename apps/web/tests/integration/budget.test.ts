@@ -72,4 +72,36 @@ describe("budget cap ops (integration · pglite)", () => {
     await revertCapForPeriod(tdb.db, { agentId, amount: 4_000n, chargedAt: past });
     expect(await spent()).toBe(4_000n); // unchanged
   });
+
+  const periodStart = async () => {
+    const [b] = await tdb.db
+      .select({ periodStart: budgets.periodStart })
+      .from(budgets)
+      .where(eq(budgets.agentId, agentId));
+    return b!.periodStart;
+  };
+
+  it("reverts on an exact charge-period match (explicit tag)", async () => {
+    await debitCap(tdb.db, { agentId, amount: 4_000n });
+    await revertCapForPeriod(tdb.db, {
+      agentId,
+      amount: 4_000n,
+      chargePeriodStart: await periodStart(),
+      chargedAt: new Date(),
+    });
+    expect(await spent()).toBe(0n);
+  });
+
+  it("does NOT revert when the charge-period tag is from a prior period", async () => {
+    await debitCap(tdb.db, { agentId, amount: 4_000n });
+    // Tag points at a period the budget already rolled past → skip the revert.
+    const priorPeriod = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000);
+    await revertCapForPeriod(tdb.db, {
+      agentId,
+      amount: 4_000n,
+      chargePeriodStart: priorPeriod,
+      chargedAt: new Date(),
+    });
+    expect(await spent()).toBe(4_000n); // unchanged
+  });
 });
