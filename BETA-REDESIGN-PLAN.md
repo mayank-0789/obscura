@@ -245,7 +245,32 @@ PHASE 2 (reuses P1.1–P1.4; consumes P1.6/P1.7 plumbing)
 
 # PHASE 2 — MERCHANT (RECEIVER) SIDE *(reuses P1.1–P1.4; consumes P1.6/P1.7)*
 
-## P2.1 — Merchant identity + ETA + payout-wallet capture
+> ## ✅ PHASE 2 STATUS — MERCHANT BACKEND BUILT END TO END (2026-06-22)
+> The merchant-side logic, P2.1–P2.6, is implemented, gated green (`check-types`
+> 7/7 · `lint` 0 · tests sdk 4 / merchant-sdk 32 / web 47) and audited.
+>
+> **Intentionally NOT done — by design:**
+> 1. **P2.7 merchant dashboard UI + docs/marketing copy — DEFERRED (frontend pass).**
+>    Phase-2 UI is deferred (same call as the agent-side deposit UI). The cash-out
+>    UI, payout-wallet settings card, sidebar `soon:true` removal, and the
+>    Dodo/INR/"coming soon" docs+marketing copy cleanup all land in the frontend pass.
+>    The backend they sit on (P2.6 cash-out, P2.1 payout wallet) is done.
+> 2. **Devnet integration testing — YOURS.** Live-network paths static-verified only:
+>    the claim-daemon scan/burn via the Umbra relayer (P2.4), and the ETA→ATA
+>    withdrawal MPC + `destinationAddress=owner` assumption (P2.6).
+>
+> **Deferred follow-ups (tracked, not blocking beta):** automated payout reconcile
+> for stuck pending/uncertain payouts (rare crash case; table gives visibility + the
+> withdraw awaits finalization synchronously); exit-fee collection sweep (moot at
+> EXIT_FEE_BPS=0); claim-daemon persistent cursor (deliberately omitted — relayer
+> rejects double-claims and we classify them as benign).
+
+## P2.1 — Merchant identity + ETA + payout-wallet capture — ✅ DONE
+> **Status 2026-06-22:** provisioning already derived the merchant ETA, SOL-seeded it,
+> eagerly registered on Umbra, minted the `mk_` key, and registered the ETA with Helius.
+> Added: `payoutWallet` captured at provisioning = the owner's SIWS wallet pubkey
+> (`user.authId`), distinct from the derived ETA — the cash-out destination P2.6 reads.
+> Surfaced in `GET /api/merchants/me`. Changing it / advanced custom pubkey = P2.7 UI.
 - **Goal:** a wallet-signed-in user becomes a merchant with an ETA (eager), an `mk_` key, and a **recorded payout wallet** (the cash-out destination).
 - **Builds on:** P1.1 (SIWS), P1.4 (gas float), P1.5 pattern.
 - **Today (verified):** `provisionMerchant` derives merchant ETA, **DOES SOL-seed it** (`fundSubjectAddressIfNeeded`, same 0.05 as agents), `registerSubjectOnUmbra("merchant", id)` eagerly, inserts `merchants` (`umbraStatus:"active"`) + bumps `users.role="both"`, mints `mk_` key, and `registerMerchantPayoutAddress(etaAddress)` registers the **ETA itself** with Helius. **There is NO separate connected/payout wallet column** — the "payout wallet" UI shows the ETA.
@@ -254,7 +279,15 @@ PHASE 2 (reuses P1.1–P1.4; consumes P1.6/P1.7 plumbing)
   - **Add a `payoutWallet` column** to `merchants` and **capture the connected wallet** at onboarding — this is the cash-out destination (P2.6). (New; doesn't exist today.)
 - **Done when:** becoming a merchant yields an active ETA + `mk_` key + a saved **payout wallet** distinct from the ETA.
 
-## P2.2 — Merchant SDK hardening
+## P2.2 — Merchant SDK hardening — ✅ DONE
+> **Status 2026-06-22:** attestation bumped to **v2** binding `callbackSignature` into
+> the signed message (both builders; golden vectors recomputed in lockstep) — a borrowed
+> envelope can no longer have a foreign callbackSignature swapped in. Replay guard is now
+> a pluggable **`ReplayStore`** (`InMemoryReplayStore` default keeps the SDK dependency-free;
+> multi-instance merchants pass a Redis `SET NX PX` impl). Dead **`proofSignature`** removed
+> (SDK type + x402/sign emit). x402 header-name deviation (PAYMENT-* vs X-PAYMENT-*)
+> documented; demo merchant sets `trustProxy:true`.
+
 - **Goal:** verification is sound, multi-instance-safe, minimal.
 - **Builds on:** P2.1.
 - **Today (verified):** `verifyEnvelope` binds scheme/network/recipientEtaAddress/asset/amount/resource + checks the attestation + on-chain queue/callback. **Gaps:** `callbackSignature` is **not** in the attestation (`attestation.ts` signs queueSig only) yet is trusted; `seenQueueSigs` is an **in-process Map**; `proofSignature` is a **dead** envelope field; `trustProxy` exists, defaults `false`.
@@ -266,28 +299,57 @@ PHASE 2 (reuses P1.1–P1.4; consumes P1.6/P1.7 plumbing)
   - **x402 header alignment (note):** code uses `PAYMENT-REQUIRED`/`PAYMENT-SIGNATURE`; the spec uses **`X-PAYMENT`/`X-PAYMENT-RESPONSE`** with requirements in the 402 JSON body. Decide whether to align to spec (interop) or keep custom — at minimum document the deviation.
 - **Done when:** a forged/borrowed/cross-instance-replayed envelope is rejected; no unsigned field is trusted.
 
-## P2.3 — Inbound payment path (note → merchant ETA)
+## P2.3 — Inbound payment path (note → merchant ETA) — ✅ DONE (verify-only)
+> **Status 2026-06-22:** no code change needed — `x402/sign` already gates `payTo` to an
+> active registered merchant ETA and mints the receiver-burnable note to it via
+> `createReceiverClaimableUtxo`. Confirmed correct against P2.1's eager ETA.
+
 - **Goal:** an agent spend lands as a claimable note addressed to the merchant ETA.
 - **Builds on:** P1.7 (mints the note) + P2.1 (target ETA).
 - **Today (verified):** `x402/sign` validates `payTo` against an active merchant and mints via `createReceiverClaimableUtxo` to the merchant ETA. This is the **sender side** — an **MPC + Groth16** op (up to 3 txs), heavier than a single transfer; model it as such (don't treat as one cheap tx).
 - **Work:** confirm the note targets the P2.1 ETA; `payTo`=merchant ETA, `asset`=USDC mint kept honest in the x402 requirements.
 - **Done when:** an agent paying a merchant endpoint produces a note the merchant can claim.
 
-## P2.4 — Claim daemon (Umbra relayer burn)
+## P2.4 — Claim daemon (Umbra relayer burn) — ✅ DONE
+> **Status 2026-06-22:** the daemon (per-merchant Redis lock, bounded merchants/tick,
+> relayer burn) now **classifies benign spent-nullifier rejects** vs real failures and
+> surfaces `benignRejects` separately so the monitor doesn't false-alarm. Persistent
+> per-merchant cursor is **deliberately omitted** (the SDK manages an internal cursor and
+> the relayer rejects double-claims → correctness holds; cost = at most one redundant
+> prove per spent note). Scheduling via the P1.0 cron trigger (dashboard task).
+
 - **Goal:** notes are swept into the merchant ETA reliably and observably.
 - **Builds on:** P2.3, P1.0 (scheduler).
 - **Today (verified):** per-merchant **Redis lock** (done); scans via `getBurnableStealthPoolNoteScannerFunction` (zero-arg, **SDK-internal cursor, NO persistent cursor**); burns the `etaToStealthPoolReceiverBurnable` bucket via `getReceiverBurnableStealthPoolNoteIntoETABurnerFunction` through **Umbra's relayer** (`getUmbraRelayer` — the *one* op that uses it); processes **2 merchants/tick**.
 - **Work:** add a **persistent per-merchant scan cursor** + **classify nullifier-rejects vs real failures** *(#114)*; keep the relayer wiring (`submitBurn`/`pollBurnStatus`/`getRelayerAddress`); schedule via P1.0. (Worker/queue scale-up optional for beta.)
 - **Done when:** notes reliably land in the merchant ETA; benign double-claims are distinguished from real failures.
 
-## P2.5 — Merchant earnings / analytics
+## P2.5 — Merchant earnings / analytics — ✅ DONE (settled-join not buildable)
+> **Status 2026-06-22:** earnings = `confirmed` spend rows to the merchant ETA (honest
+> "payments received"); documented that the cash-out-able number is the on-chain ETA
+> balance (read at P2.6). The #109 "settled = claimed-into-ETA" per-payment join is **not
+> buildable** — the mixer deliberately severs the note↔transaction linkage — so cash-out
+> reads the real balance instead. Pseudonymization already in place. Added per-IP (3) +
+> global (200) connection caps to the public demo SSE stream (#117/#118; was unbounded).
+> Moving SSE counters to Redis is moot for beta (the event broker is in-process; cross-
+> instance fan-out is a deferred-past-beta item) — caps are per-instance to match.
+
 - **Goal:** accurate, privacy-preserving earnings.
 - **Builds on:** P2.4.
 - **Today (verified):** earnings filter `status='confirmed'` — but `confirmed` is set at **sign time** (note finalized), **not** "claimed into the merchant ETA by the daemon." So today's earnings = finalized-notes, **looser than settled**. Payer is pseudonymized (done, `payerPseudonym`). SSE counters are **in-process Maps** (over-admit across instances).
 - **Work:** define "settled" = claimed-into-ETA and exclude queue-only/unclaimed rows from earnings *(#109)* (needs a claim-confirmation signal that doesn't exist yet — add it in P2.4); keep pseudonymization; move SSE counters to **Upstash** (`incr`+`expire`) and increment inside `start()` with try/finally; add demo-SSE per-IP/global caps *(#117/#118)*.
 - **Done when:** earnings reflect only settled funds; no raw payer id; SSE can't be exhausted or over-admit.
 
-## P2.6 — Merchant cash-out (EXIT + fee) *(main net-new build)*
+## P2.6 — Merchant cash-out (EXIT + fee) *(main net-new build)* — ✅ DONE (devnet-verify the MPC)
+> **Status 2026-06-22:** `withdrawEtaIntoAta` wraps `getETAIntoATAWithdrawerFunction`
+> (`/withdrawal`) — one-hop ETA→payout-wallet ATA, merchant keypair signs+pays gas (no
+> relayer/ZK; Arcium MPC queue→callback), destination ATA created idempotently first
+> (treasury pays rent). `POST /api/merchants/me/cashout`: per-merchant lock, balance gate
+> against the on-chain ETA balance, durable idempotency (`payouts` table + partial unique,
+> migration 0008), fund the merchant SOL float, withdraw net, classify callback. Exit fee
+> = 0 (`splitWithdrawal`); collection sweep deferred until pricing turns on. **Devnet-verify:**
+> `destinationAddress=owner` (SDK derives the ATA) + MPC callback finalization.
+
 - **Goal:** merchant withdraws ETA → their **payout wallet**; **% fee at exit.**
 - **Builds on:** P2.1 (ETA + payout wallet), P2.4 (settled balance), P1.4 (SOL float).
 - **Verified SDK truth (`@umbra-privacy/sdk@5.0.0-rc.6`):**
@@ -300,7 +362,13 @@ PHASE 2 (reuses P1.1–P1.4; consumes P1.6/P1.7 plumbing)
 - **Work:** wrap the withdrawer in `umbra.ts`; idempotent-create the destination ATA; ensure the merchant keypair has SOL float (P1.4); **skim the % fee** at this boundary; async job + status surfacing; payout = the **recorded payout wallet** (custom pubkey = advanced + irreversible confirm).
 - **Done when:** a merchant cashes out to their payout wallet on devnet, fee deducted, gas paid from float, pending→confirmed surfaced.
 
-## P2.7 — Merchant dashboard
+## P2.7 — Merchant dashboard — ⏭️ DEFERRED (frontend + docs/marketing pass)
+> **Deferred 2026-06-22:** Phase-2 UI is deferred. The backend everything below sits on
+> is done (P2.1–P2.6). Remaining = pure frontend + content: cash-out UI, payout-wallet
+> settings card, sidebar `soon:true` removal, and the **false Dodo/INR/"coming soon" copy**
+> across `app/docs/**` + `components/marketing/*` (must be replaced with the real crypto
+> cash-out flow before public launch — tracked, not dropped).
+
 - **Goal:** merchant manages account, key, earnings, cash-out.
 - **Builds on:** P2.1–P2.6.
 - **Today (verified):** cash-out is `soon:true` in the sidebar; the merchants page + docs carry **false "cash-out via Dodo / INR within hours" copy** (`merchants/page.tsx` lines 91,139,190,318,320,660-673; `docs/.../quickstart`).
