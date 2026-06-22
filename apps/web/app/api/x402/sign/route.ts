@@ -10,7 +10,7 @@ import { quoteInrToUsdg } from "@/lib/fx";
 import { debitCap } from "@/lib/budget-ops";
 import { classifyCallback } from "@/lib/settlement";
 import { acquireInFlight, releaseInFlight } from "@/lib/inflight";
-import { getInFlightStore, tryAcquireLock } from "@/lib/ratelimit";
+import { getInFlightStore, tryAcquireLock, releaseLock } from "@/lib/ratelimit";
 import { PublicKey } from "@obscura-app/solana";
 import type { PaymentRequired, PaymentRequirements } from "x402-solana";
 import {
@@ -22,7 +22,9 @@ const SignBody = z.object({
   paymentRequiredHeader: z.string().min(1),
   resourceUrl: z.string().url(),
   // Durable, client-generated, reused across retries of one logical payment.
-  idempotencyKey: z.string().min(1).max(200).optional(),
+  // Required — only the Obscura agent SDK calls this route, and it always sends
+  // one; making it required closes the no-key durable-dedup bypass.
+  idempotencyKey: z.string().min(1).max(200),
 });
 
 // A used idempotency key is remembered long enough that no realistic retry
@@ -102,22 +104,7 @@ async function performSign(input: {
 }): Promise<Response> {
   const { agent, budget, body, requirements, amount } = input;
   const t0 = Date.now(); // hot-path timing (Phase 3 measure-first)
-
-  // Durable idempotency: a used key blocks any later retry/out-of-band replay
-  // from double-debiting. Reserved (never released) with a long TTL; a new
-  // logical payment uses a fresh key. No-op in dev without Redis (prod requires it).
-  if (body.idempotencyKey) {
-    const fresh = await tryAcquireLock(
-      `idem:${agent.id}:${body.idempotencyKey}`,
-      IDEM_TTL_MS,
-    );
-    if (!fresh) {
-      return apiError(
-        "conflict",
-        "duplicate request: this idempotency key was already processed",
-      );
-    }
-  }
+  const idemLockKey = `idem:${agent.id}:${body.idempotencyKey}`;
 
   // Recipient must be an active registered merchant, else funds leave into an
   // unclaimable note. Check before any cap debit / note mint.
@@ -173,23 +160,29 @@ async function performSign(input: {
     );
   }
 
-  // Atomic, SQL-level cap debit (over-cap affects no rows). Integration-tested in
-  // budget-ops; if the INSERT below fails, safeRevertCap undoes it via GREATEST.
   const merchantHost = safeHost(body.resourceUrl);
-  const debited = await debitCap(db, { agentId: agent.id, amount });
-  if (!debited) {
-    return apiError("over_cap", `amount ${amount} would exceed monthly cap`);
+
+  // Durable idempotency: reserve the key right before the first state-changing
+  // step (after the merchant/balance/over-cap gates) so a rejection in those
+  // gates never poisons the key for a legitimate re-attempt. Held un-released
+  // for 24h on any charging outcome; released below on paths that didn't charge.
+  // No-op in dev without Redis (prod boot guard requires Redis).
+  const fresh = await tryAcquireLock(idemLockKey, IDEM_TTL_MS);
+  if (!fresh) {
+    return apiError(
+      "conflict",
+      "duplicate request: this idempotency key was already processed",
+    );
   }
 
-  // Tag the spend with the budget period it was charged against (read after any
-  // lazy reset above), so a later revert can match the exact period instead of
-  // inferring from created_at. Used by reconcile in P1.8.
-  const [chargedBudget] = await db
-    .select({ periodStart: budgets.periodStart })
-    .from(budgets)
-    .where(eq(budgets.agentId, agent.id))
-    .limit(1);
-  const chargePeriodStart = chargedBudget?.periodStart ?? null;
+  // Atomic, SQL-level cap debit (over-cap affects no rows). Returns the exact
+  // period charged (tagged on the tx for an exact-period revert) in one
+  // statement — no TOCTOU against a concurrent lazy reset.
+  const chargePeriodStart = await debitCap(db, { agentId: agent.id, amount });
+  if (!chargePeriodStart) {
+    await releaseLock(idemLockKey); // nothing charged → free the key for a real retry
+    return apiError("over_cap", `amount ${amount} would exceed monthly cap`);
+  }
 
   let pendingTxId: string;
   try {
@@ -214,6 +207,7 @@ async function performSign(input: {
       err,
     );
     await safeRevertCap(budget.id, amount);
+    await releaseLock(idemLockKey); // didn't charge → allow a retry
     return apiError("server_error");
   }
 
@@ -244,6 +238,7 @@ async function performSign(input: {
       // pruned: the MPC computation was dropped before the callback, so the
       // credit definitely did NOT land. Refund the cap — the agent wasn't charged.
       await safeRevertCap(budget.id, amount);
+      await releaseLock(idemLockKey); // credit didn't land → allow a retry
       console.warn(
         `[x402/sign] tx=${pendingTxId} agent=${agent.id} callbackStatus=pruned ` +
           `— credit did not land; cap reverted`,
@@ -310,6 +305,7 @@ async function performSign(input: {
     );
     await safeRevertCap(budget.id, amount);
     await safeMarkTxFailed(pendingTxId, err);
+    await releaseLock(idemLockKey); // exception before settlement → allow a retry
     return apiError("signing_failed");
   }
 }

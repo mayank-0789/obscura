@@ -43,14 +43,16 @@ describe("budget cap ops (integration · pglite)", () => {
     return b!.spentUsdg;
   };
 
-  it("debits within the cap", async () => {
-    expect(await debitCap(tdb.db, { agentId, amount: 4_000n })).toBe(true);
+  it("debits within the cap and returns the charged period", async () => {
+    const charged = await debitCap(tdb.db, { agentId, amount: 4_000n });
+    expect(charged).toBeInstanceOf(Date);
+    expect(charged).toEqual(await periodStart());
     expect(await spent()).toBe(4_000n);
   });
 
   it("rejects an over-cap debit atomically (no partial debit)", async () => {
-    await debitCap(tdb.db, { agentId, amount: 8_000n });
-    expect(await debitCap(tdb.db, { agentId, amount: 3_000n })).toBe(false);
+    expect(await debitCap(tdb.db, { agentId, amount: 8_000n })).toBeInstanceOf(Date);
+    expect(await debitCap(tdb.db, { agentId, amount: 3_000n })).toBeNull();
     expect(await spent()).toBe(8_000n); // unchanged
   });
 

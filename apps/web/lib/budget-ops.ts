@@ -4,19 +4,23 @@ import { budgets, type DB } from "@obscura-app/db";
 // Cap ops on an injectable DB so they're integration-tested against real Postgres.
 // Import tables from @obscura-app/db, not @/lib/db (avoids the env-bound singleton).
 
-// Atomically debit the monthly cap; over-cap affects no rows. True if debited.
+// Atomically debit the monthly cap; over-cap affects no rows. Returns the budget
+// period the debit was charged against (period_start) so the caller can tag the
+// spend with the exact period in the SAME statement — no TOCTOU against a lazy
+// reset that could otherwise land between the debit and a separate period read.
+// Returns null when over-cap (nothing debited).
 export async function debitCap(
   db: DB,
   opts: { agentId: string; amount: bigint },
-): Promise<boolean> {
+): Promise<Date | null> {
   const [row] = await db
     .update(budgets)
     .set({ spentUsdg: sql`${budgets.spentUsdg} + ${opts.amount}` })
     .where(
       sql`${budgets.agentId} = ${opts.agentId} AND ${budgets.spentUsdg} + ${opts.amount} <= ${budgets.capUsdg}`,
     )
-    .returning({ id: budgets.id });
-  return Boolean(row);
+    .returning({ periodStart: budgets.periodStart });
+  return row?.periodStart ?? null;
 }
 
 // Revert a failed spend's cap, but only against the period it was charged in
