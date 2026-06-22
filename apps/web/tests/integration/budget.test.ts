@@ -25,7 +25,6 @@ describe("budget cap ops (integration · pglite)", () => {
     await tdb.db.insert(budgets).values({
       agentId,
       period: "monthly",
-      capInr: 1_000_000n,
       capUsdg: 10_000n,
       spentUsdg: 0n,
     });

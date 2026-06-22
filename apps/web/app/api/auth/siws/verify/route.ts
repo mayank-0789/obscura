@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { PublicKey } from "@obscura-app/solana";
 import { verifySignIn } from "@solana/wallet-standard-util";
 import type {
   SolanaSignInInput,
@@ -72,11 +73,24 @@ export async function POST(req: Request) {
   ) {
     return NextResponse.json({ error: "stale_request" }, { status: 401 });
   }
+  if (input.expirationTime) {
+    const expMs = Date.parse(input.expirationTime);
+    if (Number.isFinite(expMs) && Date.now() > expMs) {
+      return NextResponse.json({ error: "expired" }, { status: 401 });
+    }
+  }
   if (!input.nonce || !(await consumeNonce(input.nonce))) {
     return NextResponse.json({ error: "nonce_invalid" }, { status: 401 });
   }
 
-  const pubkey = output.account.address;
+  // CRITICAL: the session subject MUST be the signature-verified publicKey, NOT
+  // the client-supplied `address` field (which verifySignIn does not check).
+  // Otherwise an attacker could sign with their own key but claim a victim's
+  // address and have a session minted for the victim.
+  const pubkey = new PublicKey(rehydrated.account.publicKey).toBase58();
+  if (output.account.address !== pubkey) {
+    return NextResponse.json({ error: "address_mismatch" }, { status: 401 });
+  }
   const res = NextResponse.json({ ok: true, pubkey });
   res.cookies.set(SESSION_COOKIE, createSessionToken(pubkey), {
     httpOnly: true,
