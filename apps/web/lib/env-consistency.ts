@@ -13,6 +13,10 @@ export type EnvConsistencyInput = {
   solanaCluster: "mainnet-beta" | "devnet";
   stablecoinMint: string;
   dodoEnvironment: "test_mode" | "live_mode";
+  // Optional so unit tests can omit them; the Redis guard only fires when
+  // nodeEnv is explicitly "production" (i.e. a deployed Railway env).
+  nodeEnv?: string;
+  hasRedis?: boolean;
 };
 
 export function checkEnvConsistency(c: EnvConsistencyInput): {
@@ -21,6 +25,14 @@ export function checkEnvConsistency(c: EnvConsistencyInput): {
 } {
   const errors: string[] = [];
   const warnings: string[] = [];
+
+  // Deployed (Railway) envs run multiple instances; the in-flight/double-spend
+  // guard, claim lock, and replay protection all silently degrade to per-process
+  // without Redis. Refuse to boot a deployed env without it.
+  if (c.nodeEnv === "production" && !c.hasRedis)
+    errors.push(
+      "NODE_ENV=production but Upstash Redis (UPSTASH_REDIS_REST_URL/TOKEN) is not set — required for multi-instance locks, in-flight guard, and replay protection",
+    );
 
   if (c.umbraNetwork === "mainnet") {
     if (c.solanaCluster !== "mainnet-beta")

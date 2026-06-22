@@ -94,5 +94,7 @@ if (typeof window === "undefined" && !process.env.SKIP_ENV_VALIDATION) {
     solanaCluster: env.NEXT_PUBLIC_SOLANA_CLUSTER,
     stablecoinMint: env.STABLECOIN_MINT,
     dodoEnvironment: env.DODO_ENVIRONMENT,
+    nodeEnv: process.env.NODE_ENV,
+    hasRedis: !!(env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_TOKEN),
   });
 }

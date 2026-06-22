@@ -58,4 +58,19 @@ describe("checkEnvConsistency", () => {
     const r = checkEnvConsistency({ ...devnet, dodoEnvironment: "live_mode" });
     expect(r.warnings.length).toBeGreaterThan(0);
   });
+
+  it("errors when a deployed (production) env has no Redis", () => {
+    const r = checkEnvConsistency({ ...devnet, nodeEnv: "production", hasRedis: false });
+    expect(r.errors.some((e) => e.includes("Redis"))).toBe(true);
+  });
+
+  it("passes a production env that has Redis", () => {
+    const r = checkEnvConsistency({ ...devnet, nodeEnv: "production", hasRedis: true });
+    expect(r.errors).toEqual([]);
+  });
+
+  it("does not require Redis outside production (local dev / tests)", () => {
+    const r = checkEnvConsistency({ ...devnet, nodeEnv: "development", hasRedis: false });
+    expect(r.errors).toEqual([]);
+  });
 });
