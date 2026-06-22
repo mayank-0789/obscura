@@ -266,8 +266,27 @@ export async function depositTreasuryToEncryptedAccount(input: {
   ]);
   console.info(`[umbra/deposit] transfer sig=${transferSig}`);
 
-  // Step 2: subject self-deposits ATA → its own ETA. The subject is registered
-  // under the current scheme, so v5's key-consistency check passes.
+  // Step 2: subject self-deposits ATA → its own ETA. Extracted so the direct
+  // -deposit watcher can reuse just this leg (the dev funds the ATA directly,
+  // so there's no treasury transfer to do).
+  return selfDepositAtaIntoEta(input);
+}
+
+/**
+ * Self-deposit a subject's public stablecoin ATA balance into its own ETA
+ * (Arcium MPC; only `callbackStatus = 'finalized'` confirms the credit landed).
+ *
+ * This is step 2 of any deposit. The direct-deposit path calls this alone after
+ * a dev sends USDC straight to the subject's ATA; the legacy treasury path above
+ * calls it after its SPL transfer. The subject signs (and pays gas) itself.
+ */
+export async function selfDepositAtaIntoEta(input: {
+  subject: UmbraSubject;
+  subjectId: string;
+  amountMicros: bigint;
+}): Promise<MixerSettlement> {
+  const mintBase58 = getStablecoinMint().toBase58();
+  const subjectPubkey = deriveKeypair(input.subject, input.subjectId).publicKey;
   const startedAt = Date.now();
   const client = await buildSubjectUmbraClient(input.subject, input.subjectId);
   const deposit = getATAIntoETADirectDepositorFunction({ client });
@@ -278,7 +297,7 @@ export async function depositTreasuryToEncryptedAccount(input: {
   );
   const settlement = adaptSettlement(result);
   console.info(
-    `[umbra/deposit] ${input.subject}=${input.subjectId} took=${Date.now() - startedAt}ms ` +
+    `[umbra/self-deposit] ${input.subject}=${input.subjectId} took=${Date.now() - startedAt}ms ` +
       `queueSig=${settlement.queueSignature} ` +
       `callbackSig=${settlement.callbackSignature ?? "(none)"} ` +
       `callbackStatus=${settlement.callbackStatus ?? "(none)"}`,
