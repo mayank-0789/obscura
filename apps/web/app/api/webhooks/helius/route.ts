@@ -12,6 +12,9 @@ import { env } from "@/lib/env";
 import { eventBroker, merchantPaymentTopic } from "@/lib/event-broker";
 import { checkLimit } from "@/lib/ratelimit";
 import { getConnection } from "@/lib/solana";
+import { selfDepositAtaIntoEta } from "@/lib/umbra";
+import { splitDeposit } from "@/lib/deposit-fee";
+import { classifyCallback } from "@/lib/settlement";
 import { shortAddr } from "@/lib/log-redact";
 import { clientIp } from "@/lib/client-ip";
 
@@ -163,7 +166,10 @@ async function handleEvent(
 
   let matched = 0;
   for (const transfer of stablecoinTransfers) {
+    // A transfer is either an outbound spend settlement (from=agent → merchant,
+    // matches a pending spend) or an inbound direct deposit (→ agent address).
     if (await confirmPendingTx(event.signature, transfer)) matched += 1;
+    else if (await handleDeposit(event.signature, transfer)) matched += 1;
   }
 
   // Inside the race window with no match → decline idempotency so Helius retries
@@ -284,6 +290,97 @@ async function confirmPendingTx(
     createdAt: updated.createdAt.toISOString(),
     confirmedAt: (updated.confirmedAt ?? new Date()).toISOString(),
   });
+  return true;
+}
+
+/**
+ * Direct on-chain deposit: a dev sends USDC straight to an agent's deposit
+ * address (the agent ETA keypair's ATA). Sweep it ATA→ETA via the agent's own
+ * key. Idempotent by the deposit signature (unique index). Returns true if this
+ * transfer was a deposit we recorded (regardless of MPC settlement outcome).
+ */
+async function handleDeposit(
+  signature: string,
+  transfer: z.infer<typeof TokenTransferSchema>,
+): Promise<boolean> {
+  const to = transfer.toUserAccount;
+  const from = transfer.fromUserAccount;
+  if (!to || !from) return false;
+
+  // Legacy treasury→agent funding (the Dodo path) is handled end-to-end by
+  // depositTreasuryToEncryptedAccount — never double-process it as a deposit.
+  if (from === env.TREASURY_PUBLIC_KEY) return false;
+
+  // Direct deposit = inbound transfer to a known, active agent's address.
+  const [agent] = await db
+    .select({ id: agents.id })
+    .from(agents)
+    .where(and(eq(agents.etaAddress, to), eq(agents.umbraStatus, "active")))
+    .limit(1);
+  if (!agent) return false;
+
+  const gross = extractAtomicAmount(transfer);
+  if (gross === null || gross <= 0n) return false;
+
+  const { netMicros, feeMicros } = splitDeposit(gross);
+
+  // Idempotency: one credit per on-chain deposit signature (unique index). A
+  // re-delivery hits onConflictDoNothing and returns no row → already handled.
+  const [pending] = await db
+    .insert(transactions)
+    .values({
+      agentId: agent.id,
+      kind: "deposit",
+      direction: "in",
+      amountUsdg: netMicros,
+      counterparty: from,
+      depositTxSignature: signature,
+      status: "pending",
+    })
+    .onConflictDoNothing({ target: transactions.depositTxSignature })
+    .returning({ id: transactions.id });
+  if (!pending) return false;
+
+  // Sweep the net into the agent's ETA (Arcium MPC; only 'finalized' confirms).
+  // With DEPOSIT_FEE_BPS=0, net===gross. When a fee is enabled, feeMicros stays
+  // in the agent ATA and must be swept to the fee wallet by the deposit-sweep
+  // reconcile (P1.8 / #108) before turning the fee on.
+  try {
+    const settlement = await selfDepositAtaIntoEta({
+      subject: "agent",
+      subjectId: agent.id,
+      amountMicros: netMicros,
+    });
+    const status = classifyCallback(settlement.callbackStatus);
+    await db
+      .update(transactions)
+      .set({
+        queueSignature: settlement.queueSignature,
+        callbackSignature: settlement.callbackSignature ?? null,
+        callbackStatus: settlement.callbackStatus ?? null,
+        solanaSig: settlement.callbackSignature ?? null,
+        status,
+        confirmedAt: status === "confirmed" ? new Date() : null,
+      })
+      .where(eq(transactions.id, pending.id));
+    console.info(
+      `[helius-webhook] deposit agent=${agent.id} sig=${signature.slice(0, 12)}… ` +
+        `fee=${feeMicros} status=${status}`,
+    );
+  } catch (err) {
+    await db
+      .update(transactions)
+      .set({
+        status: "failed",
+        memo: err instanceof Error ? err.message.slice(0, 500) : String(err),
+      })
+      .where(eq(transactions.id, pending.id));
+    console.error(
+      `[helius-webhook] deposit sweep failed agent=${agent.id} sig=${signature.slice(0, 12)}… ` +
+        "(funds remain in agent ATA; recoverable by sweep reconcile):",
+      err,
+    );
+  }
   return true;
 }
 

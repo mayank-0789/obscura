@@ -19,6 +19,7 @@ import {
   fundSubjectAddressIfNeeded,
   registerSubjectOnUmbra,
 } from "@/lib/umbra";
+import { registerAgentDepositAddress } from "@/lib/helius";
 
 const AGENTS_PER_USER_LIMIT = 50;
 
@@ -124,6 +125,9 @@ async function createAgentWallet(input: {
     await fundSubjectAddressIfNeeded(input.etaAddress);
     // Eager-register on Umbra so the recipient-pre-reg gotcha never bites later deposits/transfers.
     await registerSubjectOnUmbra("agent", input.agentId);
+    // Watch this agent's deposit address so direct USDC deposits trigger the
+    // ATA→ETA sweep (best-effort; the helius reconciler re-adds on drift).
+    await registerAgentDepositAddress(input.etaAddress);
     return { etaAddress: input.etaAddress, umbraRegisteredAt: new Date() };
   } catch (err) {
     console.error(
