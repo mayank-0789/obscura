@@ -29,6 +29,9 @@ export const env = createEnv({
     DEMO_AGENT_API_KEY: z.string().min(1).optional(),
     DEMO_MERCHANT_URL: z.string().url().optional(),
     CRON_SECRET: z.string().min(32).optional(),
+    // Slack-style incoming webhook ({text} payload) the monitor posts to when
+    // money is wedged. Optional — falls back to error-level logs.
+    ALERT_WEBHOOK_URL: z.string().url().optional(),
     // ed25519 secret (base64 of the 64-byte tweetnacl secretKey) for signing
     // payment attestations; validated at boot. Publish the matching pubkey.
     OBSCURA_ATTESTATION_SECRET: z
@@ -68,6 +71,7 @@ export const env = createEnv({
     UMBRA_INDEXER_URL: process.env.UMBRA_INDEXER_URL,
     UMBRA_RELAYER_URL: process.env.UMBRA_RELAYER_URL,
     CRON_SECRET: process.env.CRON_SECRET,
+    ALERT_WEBHOOK_URL: process.env.ALERT_WEBHOOK_URL,
     OBSCURA_ATTESTATION_SECRET: process.env.OBSCURA_ATTESTATION_SECRET,
     DEMO_AGENT_API_KEY: process.env.DEMO_AGENT_API_KEY,
     DEMO_MERCHANT_URL: process.env.DEMO_MERCHANT_URL,
