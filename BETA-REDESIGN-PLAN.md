@@ -49,7 +49,31 @@ PHASE 2 (reuses P1.1–P1.4; consumes P1.6/P1.7 plumbing)
 
 # PHASE 1 — AGENT (PAYER) SIDE
 
-## P1.0 — Foundations & cross-cutting
+> ## ✅ PHASE 1 STATUS — AGENT SIDE BUILT END TO END (2026-06-22)
+> Every agent-side section below is implemented, audited, and green
+> (`check-types` 7/7 · `lint` 0 warnings · 79 tests). Branch `redesign/phase-1`.
+>
+> **Two things are intentionally NOT done — by design, not omission:**
+> 1. **P1.3 payment-graph encryption — DEFERRED.** It's cross-cutting (the
+>    `transactions` table is read by both agent and merchant code) so it lands once,
+>    after the merchant read-path moves off the plaintext `counterparty` index (post
+>    P2.5). It must ship before real mainnet data — tracked, not dropped.
+> 2. **Devnet integration testing — YOURS to run.** The three paths that touch the
+>    live network are static-verified only and need a real devnet run before the
+>    mainnet flip: the **deposit MPC sweep** (P1.6), the **spend note-create MPC**
+>    (P1.7), and the **wallet connect→sign-in UX** (P1.1).
+>
+> Also out-of-code (infra): the Railway **cron-trigger service** must be provisioned
+> in the dashboard (P1.0) — the routes are built and `CRON_SECRET`-guarded; only the
+> scheduler that pings them is a dashboard task. Fee/gas tuning (P1.4) is moot while
+> fees = 0; turn on + rename when pricing is locked.
+
+## P1.0 — Foundations & cross-cutting — ✅ DONE (code) · cron-trigger = dashboard task
+> **Status 2026-06-22:** CI (`/.github/workflows/ci.yml`, vitest+typecheck+lint on
+> dev/staging/main + PRs), Upstash Redis required-in-prod + boot guard, and per-env
+> secret generation are all in. The cron **routes** (`reconcile`/`monitor`) are built
+> and `CRON_SECRET`-guarded; provisioning the Railway cron-trigger service that calls
+> them is a dashboard step (infra, not code).
 - **Goal:** the rails everything assumes.
 - **Builds on:** nothing.
 - **Work:**
@@ -77,7 +101,15 @@ PHASE 2 (reuses P1.1–P1.4; consumes P1.6/P1.7 plumbing)
   - Keep `requireAuth`/`requireUser`/`authGuard` *names/shapes* so routes don't churn — but **drop the mandatory `email`** (a wallet has none); return the wallet pubkey as the identity.
 - **Done when:** wallet sign-in resolves to a `users` row keyed by pubkey; every existing `authGuard` route works; no email required.
 
-## P1.2 — Data-model migration
+## P1.2 — Data-model migration — ✅ DONE
+> **Status 2026-06-22:** `users.authId` now holds the wallet pubkey; `deposit` txKind +
+> unique `depositTxSignature` + `chargePeriodStart` + `merchants.payoutWallet` added;
+> `x402_nonces` dropped (dead table, replaced by Redis durable idempotency); spend
+> idempotency backstop column + partial unique index added. Caps are USDC-native.
+> Migrations 0005 (additive), 0006 (drop x402_nonces), 0007 (idempotency backstop).
+> Vestigial INR/dodo columns (`cap_inr`, dodo cols, `daily` enum, `merchantAllowlist`)
+> are left as harmless no-reads — dropped in a later cleanup once nothing references them.
+
 - **Goal:** schema reflects wallet identity + USDC deposit; INR/Dodo removed.
 - **Builds on:** P1.1.
 - **Today (verified):** `users.email` already nullable; `transactions.{amountInr,rateSnapshot,dodoPaymentId}` already nullable; **`dodoAccountId` is on `merchants`, not transactions**; `txKind` enum = `topup|spend|refund|payout` (**no `deposit`**); `webhook_provider` enum = `["dodo","helius"]` (**no `"li"`**); `budget_period` = `["monthly","daily"]` but **nothing can create `daily`**; `budgets.merchantAllowlist` is dead (zero reads).
@@ -138,7 +170,15 @@ PHASE 2 (reuses P1.1–P1.4; consumes P1.6/P1.7 plumbing)
 - **Work:** keep HMAC-derived keypair + eager `registerSubjectOnUmbra`; **fund the optimized SOL float** (P1.4) instead of a flat 0.05 seed; caps set in **USDC** (P1.2). Registration: `anonymous:true` needs `getUserRegistrationProver()`; confidential-only needs no prover.
 - **Done when:** new agent has an active ETA + deposit address + a funded SOL float; cap stored in USDC.
 
-## P1.6 — Direct USDC deposit (ENTRY + fee) *(replaces Dodo)*
+## P1.6 — Direct USDC deposit (ENTRY + fee) *(replaces Dodo)* — ✅ DONE (devnet-verify the MPC sweep)
+> **Status 2026-06-22:** all Dodo code deleted. The Helius webhook is the deposit
+> watcher: auth-header + on-chain signature re-verify, claim-first idempotency
+> (`webhook_log` insert before processing), `depositTxSignature` unique guard, treasury
+> guard, min-deposit floor, and on-chain balance-delta verify at **`finalized`**. The
+> sweep is the ATA→ETA self-deposit leg only (`selfDepositAtaIntoEta`), credited on the
+> MPC callback. Deposit fee = 0 (`DEPOSIT_FEE_BPS`), so net = gross until pricing is set.
+> **Devnet-verify:** the Arcium MPC sweep actually finalizing on-chain.
+
 - **Goal:** dev sends USDC → agent's USDC ATA → swept into ETA; **% fee at the ETA boundary.**
 - **Builds on:** P1.5 (ETA + address), P1.4 (gas), P1.2 (`deposit` kind + `depositTxSignature`).
 - **Today (verified):** deposit is **Dodo-triggered**. `webhooks/dodo/route.ts` → `depositTreasuryToEncryptedAccount` (`umbra.ts:216`) does **two hops**: (1) treasury→subject ATA SPL transfer, (2) subject self-deposit ATA→ETA via `getATAIntoETADirectDepositorFunction`. The in-flight-memo idempotency lives **inside the Dodo route**. The **Helius route confirms spends** (matches `kind='spend'`, `fromUserAccount`=agent) — it has **no deposit logic**.
@@ -151,7 +191,15 @@ PHASE 2 (reuses P1.1–P1.4; consumes P1.6/P1.7 plumbing)
   - **Fee:** rewrite `pricing.ts` to a **% of USDC**, deducted at the ETA boundary (covers the SOL gas + margin).
 - **Done when:** sending USDC to an agent address credits spendable ETA balance (minus fee) exactly once per tx, after callback-finalization.
 
-## P1.7 — Spend path (x402/sign)
+## P1.7 — Spend path (x402/sign) — ✅ DONE (devnet-verify the note-create MPC)
+> **Status 2026-06-22:** durable idempotency = Redis in-flight lock + a DB partial-unique
+> backstop on `(agent_id, idempotency_key)` (survives a Redis flush, doesn't block retries
+> after a no-charge failure). Atomic `debitCap` returns the exact charged period, tagged on
+> the tx for an exact-period revert. Network decode/validate unified on the `x402-solana`
+> CAIP-2 constants (hand-rolled map deleted). payTo→active-merchant gate before any debit/
+> mint. Per-call fee = 0 (gas paid by the agent keypair's SOL float). **Devnet-verify:** the
+> zkProver + MPC note-create (`createReceiverClaimableUtxo`, up to 3 txs) settling on-chain.
+
 - **Goal:** agent pays per call privately, within caps, gas + fee handled.
 - **Builds on:** P1.6 (funded balance).
 - **Today (verified, keep):** `agentAuthGuard` (`pk_` key), in-flight guard (Redis if Upstash set), payTo→active-merchant check (`route.ts:98`), atomic `debitCap`, note via `createReceiverClaimableUtxo` (= `getETAIntoReceiverBurnableStealthPoolNoteCreatorFunction`, **zkProver-required, up to 3 txs, MPC callback**), `classifyCallback` (finalized→confirmed). **Gas = agent keypair's own SOL** (no relayer); **no per-call fee exists today.**
@@ -163,7 +211,15 @@ PHASE 2 (reuses P1.1–P1.4; consumes P1.6/P1.7 plumbing)
   - **Per-call gas + fee:** agent keypair pays gas from its float (P1.4); take a small per-call fee = gas cost-recovery (margin lives at the boundaries). *(Both gas-recovery and fee are net-new — none exists today.)*
 - **Done when:** sign→pay settles a note; concurrent **and** later-retried signs never double-debit; caps hold across resets.
 
-## P1.8 — Confirm / reconcile / monitor / dead-letter
+## P1.8 — Confirm / reconcile / monitor / dead-letter — ✅ DONE
+> **Status 2026-06-22:** Helius confirms spends; reconcile fails/dead-letters/leaves-
+> pending with an exact-period cap revert, and now also picks up **orphan pending rows**
+> (null `queue_signature` — a sign-route crash before the queue sig is recorded) and
+> dead-letters them once aged out. Monitor posts to a Slack-compatible `ALERT_WEBHOOK_URL`
+> (no more silent `console.error`). Admin route `admin/transactions/resolve` resolves
+> `uncertain` rows (confirm/writeoff). All cron routes are `CRON_SECRET`-guarded (the
+> dashboard trigger that pings them is the one infra task — see P1.0).
+
 - **Goal:** every spend reaches a correct terminal state; nothing strands silently.
 - **Builds on:** P1.7, P1.0 (scheduler).
 - **Today (verified):** the **Helius webhook** flips `pending` spends → `confirmed` on the real transfer; **reconcile never confirms** — it only `fail_and_revert` / `dead_letter`(→`uncertain`, cap held) / `leave_pending`; period-aware revert is correct; **monitor only `console.error`s**; cap on an `uncertain` row is reclaimed at the next monthly reset (not literally forever).
@@ -173,7 +229,13 @@ PHASE 2 (reuses P1.1–P1.4; consumes P1.6/P1.7 plumbing)
   - **Real alerting** (Sentry/Slack/webhook), replacing `console.error` *(#10)*.
 - **Done when:** a stuck/aged-out spend alerts and has a resolution action; no reliance on log-tailing.
 
-## P1.9 — Agent dashboard & API
+## P1.9 — Agent dashboard & API — ✅ DONE (deposit-UX polish optional)
+> **Status 2026-06-22:** `api/me`, `api/agents*`, balance, transactions, and USDC caps
+> all work; the agent's ETA address (= its deposit address) is surfaced and copyable in
+> the agent detail views. Transactions render in plaintext today — decrypt-on-read wires
+> in with P1.3 when encryption lands. A dedicated "send USDC" deposit card (instructions/
+> QR) is an optional frontend polish on top of the already-functional copyable address.
+
 - **Goal:** owner manages agents, sees balance/history, sets caps.
 - **Builds on:** P1.1–P1.8.
 - **Work:** `api/me`, `api/agents*`, balance (`getEncryptedBalanceQuerierFunction`), transactions (decrypt-on-read per P1.3), caps in **USDC**, a **deposit-address + "send USDC"** UI (replaces the Dodo checkout + `topup` components/hooks).
