@@ -5,10 +5,8 @@ import { assertEnvConsistency } from "./env-consistency";
 export const env = createEnv({
   server: {
     DATABASE_URL: z.string().url(),
+    // HMAC key for the SIWS session cookie (lib/siws-session).
     AUTH_SECRET: z.string().min(32),
-    AUTH_URL: z.string().url().optional(),
-    AUTH_GOOGLE_ID: z.string().min(1),
-    AUTH_GOOGLE_SECRET: z.string().min(1),
     UPSTASH_REDIS_REST_URL: z.string().url().optional(),
     UPSTASH_REDIS_REST_TOKEN: z.string().optional(),
     HELIUS_RPC_URL: z.string().url(),
@@ -56,9 +54,6 @@ export const env = createEnv({
   runtimeEnv: {
     DATABASE_URL: process.env.DATABASE_URL,
     AUTH_SECRET: process.env.AUTH_SECRET,
-    AUTH_URL: process.env.AUTH_URL,
-    AUTH_GOOGLE_ID: process.env.AUTH_GOOGLE_ID,
-    AUTH_GOOGLE_SECRET: process.env.AUTH_GOOGLE_SECRET,
     UPSTASH_REDIS_REST_URL: process.env.UPSTASH_REDIS_REST_URL,
     UPSTASH_REDIS_REST_TOKEN: process.env.UPSTASH_REDIS_REST_TOKEN,
     HELIUS_RPC_URL: process.env.HELIUS_RPC_URL,

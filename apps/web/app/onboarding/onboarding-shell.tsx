@@ -3,7 +3,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useSession } from "next-auth/react";
+import { useSession } from "@/lib/session";
 import { toast } from "sonner";
 import { useSignout } from "@/hooks/use-signout";
 import { useSyncUser } from "@/hooks/use-sync-user";

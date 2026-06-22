@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useSession } from "next-auth/react";
+import { useSession } from "@/lib/session";
 import { useAuthedFetch } from "@/hooks/use-authed-fetch";
 import type { AgentTransactionsResponse } from "@/hooks/use-agent-transactions";
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useSession } from "next-auth/react";
+import { useSession } from "@/lib/session";
 import { useAuthedFetch } from "@/hooks/use-authed-fetch";
 import { parseApiError } from "@/lib/parse-api-error";
 

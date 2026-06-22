@@ -3,13 +3,12 @@ import { requireAuth, AuthError } from "@/lib/auth";
 import { apiError, apiOk } from "@/lib/api";
 import { checkLimit } from "@/lib/ratelimit";
 
-// Recovery for the Auth.js v5 token.sub random-UUID trap: upsert keyed by Google sub.
-// Atomic INSERT...ON CONFLICT so concurrent rapid-remount syncs don't race on unique_violation.
+// Upsert the user row keyed by wallet pubkey (authId) on sign-in. Atomic
+// INSERT...ON CONFLICT so concurrent rapid-remount syncs don't race.
 export async function POST(req: Request) {
   let sub: string;
-  let email: string;
   try {
-    ({ sub, email } = await requireAuth(req));
+    ({ sub } = await requireAuth(req));
   } catch (err) {
     if (err instanceof AuthError) return apiError(err.code);
     throw err;
@@ -24,10 +23,10 @@ export async function POST(req: Request) {
   try {
     const [user] = await db
       .insert(users)
-      .values({ authId: sub, email, phone: null })
+      .values({ authId: sub, phone: null })
       .onConflictDoUpdate({
         target: users.authId,
-        set: { email, updatedAt: new Date() },
+        set: { updatedAt: new Date() },
       })
       .returning();
 

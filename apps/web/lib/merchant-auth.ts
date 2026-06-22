@@ -7,9 +7,8 @@ import {
   type Merchant,
   type User,
 } from "@/lib/db";
-import { auth } from "@/lib/auth-config";
 import { apiError } from "@/lib/api";
-import { AuthError, loadUserByAuthId } from "@/lib/auth";
+import { AuthError, loadUserByAuthId, requireAuth } from "@/lib/auth";
 import {
   hashMerchantApiKey,
   MERCHANT_KEY_PREFIX,
@@ -81,14 +80,17 @@ async function resolveByApiKey(token: string): Promise<MerchantContext> {
 }
 
 async function resolveBySession(): Promise<MerchantContext> {
-  const session = await auth();
-  if (!session?.user?.id) {
-    throw new MerchantAuthError("missing_token");
+  let sub: string;
+  try {
+    sub = (await requireAuth()).sub;
+  } catch (err) {
+    if (err instanceof AuthError) throw new MerchantAuthError("missing_token");
+    throw err;
   }
 
   let user: User;
   try {
-    user = await loadUserByAuthId(session.user.id);
+    user = await loadUserByAuthId(sub);
   } catch (err) {
     if (err instanceof AuthError && err.code === "user_not_synced") {
       throw new MerchantAuthError("user_not_synced");

@@ -2,7 +2,10 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { useSession, signIn } from "next-auth/react";
+import { useWallet } from "@solana/wallet-adapter-react";
+import { useWalletModal } from "@solana/wallet-adapter-react-ui";
+import { toast } from "sonner";
+import { useSession, useSiwsLogin } from "@/lib/session";
 import { useUser } from "@/hooks/use-user";
 import { LAST_ROLE_KEY, type Role } from "@/lib/onboarding";
 
@@ -23,18 +26,34 @@ export function CtaLink({
 }: Props) {
   const router = useRouter();
   const { status } = useSession();
+  const { connected } = useWallet();
+  const { setVisible } = useWalletModal();
+  const login = useSiwsLogin();
   const { data: me, isFetched: meFetched } = useUser();
   const role = me?.user.role as Role | undefined;
   const [pending, setPending] = useState(false);
 
-  const handleClick = () => {
+  const handleClick = async () => {
     if (pending) return;
     if (status === "loading") return;
 
     if (status !== "authenticated") {
+      // Connect a wallet first; once connected, sign in with SIWS → onboarding.
+      if (!connected) {
+        setVisible(true);
+        return;
+      }
       setPending(true);
-      setTimeout(() => setPending(false), 3000);
-      void signIn("google", { callbackUrl: "/onboarding" });
+      try {
+        await login();
+        router.push("/onboarding");
+      } catch (err) {
+        toast.error("Sign-in failed", {
+          description: err instanceof Error ? err.message : undefined,
+        });
+      } finally {
+        setPending(false);
+      }
       return;
     }
 
