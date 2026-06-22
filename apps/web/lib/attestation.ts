@@ -13,6 +13,8 @@ export type AttestationFields = {
   recipient: string;
   resource: string;
   queueSignature: string;
+  /** "" when the MPC callback hasn't landed yet (bound so it can't be swapped). */
+  callbackSignature: string;
   /** Stringified unix-ms timestamp (freshness). */
   attestedAt: string;
 };
@@ -20,16 +22,18 @@ export type AttestationFields = {
 /**
  * Canonical signed message. MUST stay byte-identical to the merchant SDK's
  * `buildAttestationMessage` — the shared golden test vector guards against drift.
+ * v2 binds callbackSignature.
  */
 export function buildAttestationMessage(f: AttestationFields): string {
   return (
-    "obscura-attestation-v1\n" +
+    "obscura-attestation-v2\n" +
     `network:${f.network}\n` +
     `asset:${f.asset}\n` +
     `amount:${f.amount}\n` +
     `recipient:${f.recipient}\n` +
     `resource:${f.resource}\n` +
     `queueSignature:${f.queueSignature}\n` +
+    `callbackSignature:${f.callbackSignature}\n` +
     `attestedAt:${f.attestedAt}`
   );
 }

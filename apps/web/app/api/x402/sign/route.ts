@@ -278,6 +278,7 @@ async function performSign(input: {
         recipient: requirements.payTo,
         resource: body.resourceUrl,
         queueSignature: result.queueSignature,
+        callbackSignature: result.callbackSignature ?? "",
         attestedAt,
       },
       env.OBSCURA_ATTESTATION_SECRET,
@@ -290,7 +291,6 @@ async function performSign(input: {
       amount: requirements.amount,
       recipientEtaAddress: requirements.payTo,
       resource: body.resourceUrl,
-      proofSignature: result.createProofAccountSignature,
       queueSignature: result.queueSignature,
       callbackSignature: result.callbackSignature ?? undefined,
       attestation,
@@ -375,7 +375,6 @@ type UmbraPaymentEnvelope = {
   amount: string;
   recipientEtaAddress: string;
   resource: string;
-  proofSignature: string;
   queueSignature: string;
   callbackSignature?: string;
   // Obscura's ed25519 signature over the payment (base64); the merchant verifies it.

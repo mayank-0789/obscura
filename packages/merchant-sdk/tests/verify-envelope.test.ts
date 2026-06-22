@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import type { Connection } from "@solana/web3.js";
 import nacl from "tweetnacl";
-import { verifyEnvelope } from "../src/express.js";
+import { verifyEnvelope, InMemoryReplayStore } from "../src/express.js";
 import { buildAttestationMessage } from "../src/attestation.js";
 
 // End-to-end verifyEnvelope coverage: a real Obscura-signed envelope is accepted,
@@ -35,8 +35,8 @@ function makeHeader(over: Record<string, unknown> = {}): string {
     amount: AMOUNT,
     recipientEtaAddress: MERCHANT_ETA,
     resource: RESOURCE,
-    proofSignature: "unused",
     queueSignature: QUEUE_SIG,
+    callbackSignature: "",
     attestedAt,
     ...over,
   } as Record<string, unknown>;
@@ -50,6 +50,7 @@ function makeHeader(over: Record<string, unknown> = {}): string {
       recipient: env.recipientEtaAddress as string,
       resource: env.resource as string,
       queueSignature: env.queueSignature as string,
+      callbackSignature: (env.callbackSignature as string) ?? "",
       attestedAt: env.attestedAt as string,
     });
   }
@@ -68,7 +69,7 @@ function ctx(over: Partial<Parameters<typeof verifyEnvelope>[0]> = {}) {
     expectedAmount: AMOUNT,
     expectedNetwork: "solana-devnet" as const,
     resourceUrl: RESOURCE,
-    seenQueueSigs: new Map<string, number>(),
+    replayStore: new InMemoryReplayStore(),
     replayWindowMs: 5 * 60 * 1000,
     connection: okConnection,
     obscuraAttestationPublicKey: GOLDEN_PUBKEY,
@@ -104,9 +105,33 @@ describe("verifyEnvelope", () => {
     expect(r).toMatchObject({ ok: false });
   });
 
+  it("rejects a callbackSignature not covered by the attestation", async () => {
+    // attestation signed with callbackSignature "" but the envelope carries a
+    // foreign one — the v2 binding must reject the swap.
+    const attestedAt = String(Date.now());
+    const attestation = sign({
+      network: "solana-devnet",
+      asset: ASSET,
+      amount: AMOUNT,
+      recipient: MERCHANT_ETA,
+      resource: RESOURCE,
+      queueSignature: QUEUE_SIG,
+      callbackSignature: "",
+      attestedAt,
+    });
+    const header = makeHeader({
+      callbackSignature: "FOREIGNcallbackSig",
+      attestation,
+      attestedAt,
+    });
+    const r = await verifyEnvelope(ctx({ paymentHeader: header }));
+    expect(r).toMatchObject({ ok: false });
+  });
+
   it("rejects a replayed queueSignature", async () => {
-    const seen = new Map<string, number>([[QUEUE_SIG, Date.now()]]);
-    const r = await verifyEnvelope(ctx({ seenQueueSigs: seen }));
+    const store = new InMemoryReplayStore();
+    store.reserve(QUEUE_SIG, 10 * 60 * 1000);
+    const r = await verifyEnvelope(ctx({ replayStore: store }));
     expect(r).toMatchObject({ ok: false, reason: expect.stringContaining("replay") });
   });
 
@@ -116,19 +141,26 @@ describe("verifyEnvelope", () => {
     expect(r).toMatchObject({ ok: false });
   });
 
-  it("keeps a seen sig until the attestation window expires, not just the replay window", async () => {
-    // 6 min ago: past replayWindow (5m) but still within attestation freshness (10m)
-    const seen = new Map<string, number>([[QUEUE_SIG, Date.now() - 6 * 60 * 1000]]);
-    const r = await verifyEnvelope(
-      ctx({ seenQueueSigs: seen, replayWindowMs: 5 * 60 * 1000, attestationMaxAgeMs: 10 * 60 * 1000 }),
+  it("reserves with a TTL covering the attestation window, not just the replay window", async () => {
+    let capturedTtl = 0;
+    const store = {
+      reserve: (_sig: string, ttl: number) => {
+        capturedTtl = ttl;
+        return true;
+      },
+      release: () => {},
+    };
+    await verifyEnvelope(
+      ctx({ replayStore: store, replayWindowMs: 5 * 60 * 1000, attestationMaxAgeMs: 10 * 60 * 1000 }),
     );
-    expect(r).toMatchObject({ ok: false, reason: expect.stringContaining("replay") });
+    expect(capturedTtl).toBe(10 * 60 * 1000);
   });
 
   it("releases the reservation when verification fails (a legit retry can still succeed)", async () => {
-    const seen = new Map<string, number>();
+    const store = new InMemoryReplayStore();
     const notFound = { getTransaction: async () => null } as unknown as Connection;
-    await verifyEnvelope(ctx({ seenQueueSigs: seen, connection: notFound }));
-    expect(seen.has(QUEUE_SIG)).toBe(false);
+    await verifyEnvelope(ctx({ replayStore: store, connection: notFound }));
+    // released → the sig can be reserved again (so a real retry isn't wedged)
+    expect(store.reserve(QUEUE_SIG, 10 * 60 * 1000)).toBe(true);
   });
 });

@@ -9,23 +9,27 @@ export type AttestationFields = {
   recipient: string;
   resource: string;
   queueSignature: string;
+  // "" when the MPC callback hasn't landed yet. Bound into the signature so a
+  // borrowed envelope can't have a foreign callbackSignature swapped in.
+  callbackSignature: string;
   attestedAt: string; // unix-ms string, for freshness
 };
 
 /**
  * Canonical message that gets signed/verified. MUST be byte-identical to the
  * backend's builder — the golden test vector (pinned in both packages) guards
- * against drift. Versioned so the format can evolve.
+ * against drift. Versioned so the format can evolve (v2 binds callbackSignature).
  */
 export function buildAttestationMessage(f: AttestationFields): string {
   return (
-    "obscura-attestation-v1\n" +
+    "obscura-attestation-v2\n" +
     `network:${f.network}\n` +
     `asset:${f.asset}\n` +
     `amount:${f.amount}\n` +
     `recipient:${f.recipient}\n` +
     `resource:${f.resource}\n` +
     `queueSignature:${f.queueSignature}\n` +
+    `callbackSignature:${f.callbackSignature}\n` +
     `attestedAt:${f.attestedAt}`
   );
 }
@@ -41,6 +45,7 @@ export type AttestationEnvelope = {
   recipientEtaAddress: string;
   resource: string;
   queueSignature: string;
+  callbackSignature?: string;
   attestation?: string;
   attestedAt?: string;
 };
@@ -78,6 +83,7 @@ export function checkAttestation(
       recipient: envelope.recipientEtaAddress,
       resource: envelope.resource,
       queueSignature: envelope.queueSignature,
+      callbackSignature: envelope.callbackSignature ?? "",
       attestedAt: envelope.attestedAt,
     },
     envelope.attestation,

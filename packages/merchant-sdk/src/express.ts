@@ -1,5 +1,5 @@
 import { Connection, PublicKey } from "@solana/web3.js";
-import type { ChargeConfig, MerchantSdkConfig } from "./types.js";
+import type { ChargeConfig, MerchantSdkConfig, ReplayStore } from "./types.js";
 import { checkAttestation } from "./attestation.js";
 
 type ExpressLikeReq = {
@@ -34,6 +34,12 @@ const DEFAULT_REPLAY_WINDOW_MS = 5 * 60 * 1000;
 const DEFAULT_ATTESTATION_MAX_AGE_MS = 10 * 60 * 1000;
 const PAYMENT_SCHEME = "umbra-mixer-v1" as const;
 
+// Header-name deviation from the x402 spec (DELIBERATE): we use `PAYMENT-REQUIRED`
+// / `PAYMENT-SIGNATURE` (and `X-Payment-Response`) instead of the spec's
+// `X-PAYMENT` / `X-PAYMENT-RESPONSE`. Both Obscura SDKs (agent + merchant) are
+// first-party and matched, so interop is internal. Revisit if we open to generic
+// x402 clients.
+
 export type PaymentRequirements = {
   scheme: "exact";
   network: "solana" | "solana-devnet";
@@ -53,7 +59,6 @@ type UmbraMixerEnvelope = {
   amount: string;
   recipientEtaAddress: string;
   resource: string;
-  proofSignature: string;
   queueSignature: string;
   callbackSignature?: string;
   /** S2: Obscura's ed25519 signature over the payment (base64). */
@@ -61,6 +66,23 @@ type UmbraMixerEnvelope = {
   /** Stringified unix-ms timestamp the attestation was signed at. */
   attestedAt?: string;
 };
+
+/** In-memory single-process replay guard (the SDK default). See ReplayStore. */
+export class InMemoryReplayStore implements ReplayStore {
+  #seen = new Map<string, number>();
+  reserve(queueSignature: string, ttlMs: number): boolean {
+    const now = Date.now();
+    for (const [sig, when] of this.#seen) {
+      if (now - when > ttlMs) this.#seen.delete(sig);
+    }
+    if (this.#seen.has(queueSignature)) return false;
+    this.#seen.set(queueSignature, now);
+    return true;
+  }
+  release(queueSignature: string): void {
+    this.#seen.delete(queueSignature);
+  }
+}
 
 export type ObscuraMerchantClient = {
   charge: (config: ChargeConfig) => Middleware;
@@ -100,7 +122,7 @@ export function obscura(config: MerchantSdkConfig): ObscuraMerchantClient {
     config.attestationMaxAgeMs ?? DEFAULT_ATTESTATION_MAX_AGE_MS;
 
   const connection = new Connection(rpcUrl, "confirmed");
-  const seenQueueSigs = new Map<string, number>();
+  const replayStore = config.replayStore ?? new InMemoryReplayStore();
 
   const defaultAsset = { address: mint, decimals };
 
@@ -141,7 +163,7 @@ export function obscura(config: MerchantSdkConfig): ObscuraMerchantClient {
             expectedAmount: charge.amount,
             expectedNetwork: network,
             resourceUrl,
-            seenQueueSigs,
+            replayStore,
             replayWindowMs,
             connection,
             obscuraAttestationPublicKey: config.obscuraAttestationPublicKey,
@@ -187,7 +209,7 @@ interface VerifyContext {
   expectedAmount: string;
   expectedNetwork: PaymentRequirements["network"];
   resourceUrl: string;
-  seenQueueSigs: Map<string, number>;
+  replayStore: ReplayStore;
   replayWindowMs: number;
   connection: Connection;
   obscuraAttestationPublicKey: string;
@@ -249,18 +271,17 @@ export async function verifyEnvelope(ctx: VerifyContext): Promise<VerifyResult> 
     return { ok: false, reason: attestation.reason };
   }
 
-  const now = Date.now();
   // Keep a seen sig at least as long as an envelope stays acceptable, else it
-  // could be replayed in the gap between the two windows.
+  // could be replayed in the gap between the replay and freshness windows.
+  // Reserve up front so a concurrent duplicate sees it in-flight; release on failure.
   const replayTtl = Math.max(ctx.replayWindowMs, ctx.attestationMaxAgeMs);
-  for (const [sig, when] of ctx.seenQueueSigs) {
-    if (now - when > replayTtl) ctx.seenQueueSigs.delete(sig);
-  }
-  if (ctx.seenQueueSigs.has(envelope.queueSignature)) {
+  const reserved = await ctx.replayStore.reserve(
+    envelope.queueSignature,
+    replayTtl,
+  );
+  if (!reserved) {
     return { ok: false, reason: "queueSignature already used (replay)" };
   }
-  // Reserve up front so a concurrent duplicate sees it in-flight; release on failure.
-  ctx.seenQueueSigs.set(envelope.queueSignature, now);
 
   let verified = false;
   try {
@@ -318,7 +339,7 @@ export async function verifyEnvelope(ctx: VerifyContext): Promise<VerifyResult> 
         : {}),
     };
   } finally {
-    if (!verified) ctx.seenQueueSigs.delete(envelope.queueSignature);
+    if (!verified) await ctx.replayStore.release(envelope.queueSignature);
   }
 }
 
