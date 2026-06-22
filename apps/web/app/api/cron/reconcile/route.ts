@@ -1,5 +1,5 @@
 import { Connection } from "@solana/web3.js";
-import { and, asc, eq, isNotNull, lt, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
 import { db, transactions } from "@/lib/db";
 import { apiOk } from "@/lib/api";
 import { env } from "@/lib/env";
@@ -16,6 +16,7 @@ const BATCH_LIMIT = 50;
 interface PendingRow {
   id: string;
   agentId: string;
+  kind: string;
   amountUsdg: bigint;
   queueSignature: string | null;
   chargePeriodStart: Date | null;
@@ -33,6 +34,7 @@ export async function GET(req: Request): Promise<Response> {
     .select({
       id: transactions.id,
       agentId: transactions.agentId,
+      kind: transactions.kind,
       amountUsdg: transactions.amountUsdg,
       queueSignature: transactions.queueSignature,
       chargePeriodStart: transactions.chargePeriodStart,
@@ -44,7 +46,7 @@ export async function GET(req: Request): Promise<Response> {
       // dead-lettered, not abandoned pending forever. Oldest first.
       and(
         eq(transactions.status, "pending"),
-        eq(transactions.kind, "spend"),
+        inArray(transactions.kind, ["spend", "deposit"]),
         isNotNull(transactions.queueSignature),
         lt(transactions.createdAt, sql`now() - interval '${sql.raw(`${MIN_AGE_SECONDS} seconds`)}'`),
       ),
@@ -142,16 +144,23 @@ export async function GET(req: Request): Promise<Response> {
       continue;
     }
 
-    // Period-aware cap revert (integration-tested in budget-ops): only reverts
-    // when the spend belongs to the current period, never across a reset boundary.
-    await revertCapForPeriod(db, {
-      agentId: row.agentId,
-      amount: row.amountUsdg,
-      chargePeriodStart: row.chargePeriodStart,
-      chargedAt: row.createdAt,
-    });
+    // Only spends touch the cap. Period-aware revert (integration-tested in
+    // budget-ops): reverts only against the period the spend was charged in.
+    // A failed deposit never debited a cap; its funds remain in the agent ATA
+    // (recoverable — logged for the sweep follow-up), so there's nothing to revert.
+    if (row.kind === "spend") {
+      await revertCapForPeriod(db, {
+        agentId: row.agentId,
+        amount: row.amountUsdg,
+        chargePeriodStart: row.chargePeriodStart,
+        chargedAt: row.createdAt,
+      });
+    }
     console.log(
-      `[cron/reconcile] tx=${row.id} sig=${row.queueSignature.slice(0, 8)}… failed → marked failed + cap reverted`,
+      `[cron/reconcile] tx=${row.id} kind=${row.kind} sig=${row.queueSignature.slice(0, 8)}… failed → marked failed` +
+        (row.kind === "spend"
+          ? " + cap reverted"
+          : " (deposit; funds in agent ATA, recoverable)"),
     );
     failed += 1;
   }
