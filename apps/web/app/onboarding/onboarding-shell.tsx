@@ -3,7 +3,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useSession } from "next-auth/react";
+import { useSession } from "@/lib/session";
 import { toast } from "sonner";
 import { useSignout } from "@/hooks/use-signout";
 import { useSyncUser } from "@/hooks/use-sync-user";
@@ -142,7 +142,7 @@ export function OnboardingShell() {
                 features={[
                   "One SDK key per agent",
                   "Monthly spend caps",
-                  "Fund with UPI or card",
+                  "Fund with USDC on Solana",
                 ]}
                 onClick={() => choose("user")}
                 isLoading={pending === "user"}

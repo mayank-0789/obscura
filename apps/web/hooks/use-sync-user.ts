@@ -1,13 +1,13 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { useSession } from "next-auth/react";
+import { useSession } from "@/lib/session";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useAuthedFetch, UnauthorizedError } from "@/hooks/use-authed-fetch";
 
-// Idempotent /api/auth/sync; syncedRef collapses strict-mode double-invokes.
-// Recovers any consumer that 404'd during the Auth.js v5 token.sub sync race.
+// Idempotent /api/auth/sync (upserts the user row by wallet pubkey on sign-in);
+// syncedRef collapses strict-mode double-invokes.
 export function useSyncUser() {
   const { status } = useSession();
   const authedFetch = useAuthedFetch();

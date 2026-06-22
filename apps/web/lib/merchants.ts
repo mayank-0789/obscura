@@ -95,6 +95,9 @@ export async function provisionMerchant(
             id: wallet.merchantId,
             ownerUserId: user.id,
             etaAddress: wallet.etaAddress,
+            // Cash-out destination = the owner's SIWS wallet (distinct from the
+            // derived ETA). Changeable later; advanced custom pubkey is P2.7.
+            payoutWallet: user.authId,
             umbraStatus: "active",
             umbraRegisteredAt: wallet.umbraRegisteredAt,
           })
@@ -114,6 +117,7 @@ export async function provisionMerchant(
           id: wallet.merchantId,
           ownerUserId: user.id,
           etaAddress: wallet.etaAddress,
+          payoutWallet: user.authId,
           umbraStatus: "active",
           umbraRegisteredAt: wallet.umbraRegisteredAt,
         })

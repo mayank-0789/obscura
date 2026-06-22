@@ -1,8 +1,9 @@
 import "server-only";
 import { eq } from "drizzle-orm";
-import { auth } from "@/lib/auth-config";
+import { cookies } from "next/headers";
 import { db, users, type User } from "@/lib/db";
 import { apiError } from "@/lib/api";
+import { verifySessionToken, SESSION_COOKIE } from "@/lib/siws-session";
 
 export type AuthErrorCode =
   | "missing_token"
@@ -22,17 +23,17 @@ export class AuthError extends Error {
   }
 }
 
-/** Session-only auth. Distinct from `requireAgentApiKey` (pk_/mk_ Bearer). */
-export async function requireAuth(_req?: Request): Promise<{ sub: string; email: string }> {
+/** SIWS session (HMAC cookie) → wallet pubkey. Distinct from the pk_/mk_ Bearer
+ *  API-key guards. No email — wallets don't have one. */
+export async function requireAuth(_req?: Request): Promise<{ sub: string }> {
   void _req;
-  const session = await auth();
-  if (!session?.user?.id || !session.user.email) {
-    throw new AuthError("missing_token");
-  }
-  return { sub: session.user.id, email: session.user.email };
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  const session = verifySessionToken(token);
+  if (!session) throw new AuthError("missing_token");
+  return { sub: session.sub };
 }
 
-/** Google sub → DB row. Split from `requireUser` for dual-auth reuse. */
+/** Wallet pubkey (authId) → DB row. Split from `requireUser` for dual-auth reuse. */
 export async function loadUserByAuthId(authId: string): Promise<User> {
   const [user] = await db
     .select()

@@ -1,4 +1,6 @@
-// USDG base units: $1 = 1_000_000 (6 decimals). INR paise: ₹1 = 100.
+// Stablecoin base units (USDC/dUSDC, 6 decimals): $1 = 1_000_000. The `*_usdg`
+// column names are legacy unit labels, NOT the USDG token — the asset is USDC.
+// INR paise (₹1 = 100) columns are legacy (Dodo) and removed once Dodo is gone.
 // Soft deletes via status / revoked_at — avoid hard DELETEs.
 
 import {
@@ -8,7 +10,6 @@ import {
   timestamp,
   bigint,
   jsonb,
-  boolean,
   numeric,
   pgEnum,
   uniqueIndex,
@@ -27,7 +28,8 @@ export const agentStatus = pgEnum("agent_status", [
 export const budgetPeriod = pgEnum("budget_period", ["monthly", "daily"]);
 
 export const txKind = pgEnum("tx_kind", [
-  "topup",
+  "topup", // legacy (Dodo fiat); removed with Dodo
+  "deposit", // direct on-chain USDC deposit (agent entry)
   "spend",
   "refund",
   "payout",
@@ -178,6 +180,15 @@ export const transactions = pgTable(
     // 'finalized' = success; 'pruned' / 'timed_out' = uncertain (verify on-chain before retry).
     callbackStatus: text("callback_status"),
     dodoPaymentId: text("dodo_payment_id"),
+    // Direct-deposit idempotency key = the on-chain deposit tx signature.
+    // Unique (multiple NULLs allowed) — one credit per deposit tx.
+    depositTxSignature: text("deposit_tx_signature"),
+    // Spend idempotency key (client-supplied, x402/sign). DB backstop for the
+    // Redis in-flight lock: one live charge per (agent, key). Null for deposits.
+    idempotencyKey: text("idempotency_key"),
+    // The budget period (its period_start) this spend was charged against, so a
+    // later revert can skip cross-period reverts without inferring from created_at.
+    chargePeriodStart: timestamp("charge_period_start", { withTimezone: true }),
     status: txStatus("status").notNull().default("pending"),
     memo: text("memo"),
     createdAt: timestamp("created_at", { withTimezone: true })
@@ -191,6 +202,15 @@ export const transactions = pgTable(
     uniqueIndex("transactions_solana_sig_idx").on(t.solanaSig),
     // Dodo double-credit guard: only one INSERT with a given payment_id can survive.
     uniqueIndex("transactions_dodo_payment_id_idx").on(t.dodoPaymentId),
+    // Direct-deposit double-credit guard (one tx per on-chain deposit signature).
+    uniqueIndex("transactions_deposit_tx_signature_idx").on(t.depositTxSignature),
+    // Spend double-charge backstop: one live charge per (agent, idempotency key).
+    // Partial — failed rows drop out so a no-charge failure stays retryable.
+    uniqueIndex("transactions_agent_idem_key_idx")
+      .on(t.agentId, t.idempotencyKey)
+      .where(
+        sql`${t.idempotencyKey} is not null and ${t.status} <> 'failed'`,
+      ),
     // Merchant-earnings query path.
     index("transactions_counterparty_confirmed_idx")
       .on(t.counterparty, t.status, t.createdAt.desc())
@@ -209,6 +229,8 @@ export const merchants = pgTable(
     // ETA→ETA mixer destination (derived server-side via HMAC).
     etaAddress: text("eta_address").notNull(),
     dodoAccountId: text("dodo_account_id"),
+    // Cash-out destination wallet (owner address) the merchant withdraws ETA→ATA to.
+    payoutWallet: text("payout_wallet"),
     umbraStatus: umbraAccountStatus("umbra_status"),
     umbraRegisteredAt: timestamp("umbra_registered_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
@@ -273,6 +295,48 @@ export const merchantApis = pgTable(
   ],
 );
 
+// Merchant cash-out (ETA→ATA withdrawal) audit + idempotency. Separate from the
+// agent-keyed `transactions` table — a payout has no agent.
+export const payouts = pgTable(
+  "payouts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    merchantId: uuid("merchant_id")
+      .notNull()
+      .references(() => merchants.id, { onDelete: "cascade" }),
+    // Owner address the funds were withdrawn to (the merchant's payout wallet).
+    destinationWallet: text("destination_wallet").notNull(),
+    grossUsdg: bigint("gross_usdg", { mode: "bigint" }).notNull(),
+    netUsdg: bigint("net_usdg", { mode: "bigint" }).notNull(),
+    feeUsdg: bigint("fee_usdg", { mode: "bigint" }).notNull(),
+    queueSignature: text("queue_signature"),
+    callbackSignature: text("callback_signature"),
+    callbackStatus: text("callback_status"),
+    status: txStatus("status").notNull().default("pending"),
+    idempotencyKey: text("idempotency_key"),
+    memo: text("memo"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("payouts_merchant_id_created_at_idx").on(t.merchantId, t.createdAt),
+    // One live payout per (merchant, idempotency key); failed rows drop out so a
+    // no-charge failure stays retryable (mirrors the spend backstop).
+    uniqueIndex("payouts_merchant_idem_key_idx")
+      .on(t.merchantId, t.idempotencyKey)
+      .where(sql`${t.idempotencyKey} is not null and ${t.status} <> 'failed'`),
+    // Hard DB invariant: at most ONE in-flight (pending/uncertain) payout per
+    // merchant. Converts the cash-out "one open payout" guard from a TOCTOU-prone
+    // SELECT into a constraint — closes the different-idempotency-key concurrent
+    // double-withdraw regardless of Redis/lock state.
+    uniqueIndex("payouts_merchant_open_idx")
+      .on(t.merchantId)
+      .where(sql`${t.status} in ('pending', 'uncertain')`),
+  ],
+);
+
 export const webhookLog = pgTable(
   "webhook_log",
   {
@@ -290,31 +354,6 @@ export const webhookLog = pgTable(
     // Idempotency: re-delivery of same event is a no-op.
     uniqueIndex("webhook_log_provider_event_idx").on(t.provider, t.eventId),
     index("webhook_log_unprocessed_idx").on(t.processedAt),
-  ],
-);
-
-// x402 replay protection; expired rows dropped by hourly TTL cron.
-export const x402Nonces = pgTable(
-  "x402_nonces",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    nonce: text("nonce").notNull(),
-    merchantApiId: uuid("merchant_api_id").references(
-      () => merchantApis.id,
-      { onDelete: "set null" },
-    ),
-    agentId: uuid("agent_id").references(() => agents.id, {
-      onDelete: "set null",
-    }),
-    consumed: boolean("consumed").notNull().default(false),
-    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-  },
-  (t) => [
-    uniqueIndex("x402_nonces_nonce_idx").on(t.nonce),
-    index("x402_nonces_expires_at_idx").on(t.expiresAt),
   ],
 );
 
@@ -345,5 +384,5 @@ export type NewMerchantApi = typeof merchantApis.$inferInsert;
 export type WebhookLog = typeof webhookLog.$inferSelect;
 export type NewWebhookLog = typeof webhookLog.$inferInsert;
 
-export type X402Nonce = typeof x402Nonces.$inferSelect;
-export type NewX402Nonce = typeof x402Nonces.$inferInsert;
+export type Payout = typeof payouts.$inferSelect;
+export type NewPayout = typeof payouts.$inferInsert;

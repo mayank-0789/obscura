@@ -24,11 +24,11 @@ const FOCUSABLE = [
   "[tabindex]:not([tabindex='-1'])",
 ].join(",");
 
-const PRESETS = [500, 1000, 2500, 5000];
+const PRESETS = [10, 50, 100, 500];
 
 export function CreateAgentModal({ open, onClose, onCreated }: Props) {
   const [name, setName] = useState("");
-  const [capInr, setCapInr] = useState<number | "">("");
+  const [capUsdc, setCapUsdc] = useState<number | "">("");
   const formRef = useRef<HTMLFormElement>(null);
   const firstInputRef = useRef<HTMLInputElement>(null);
   const titleId = useId();
@@ -37,7 +37,7 @@ export function CreateAgentModal({ open, onClose, onCreated }: Props) {
   useEffect(() => {
     if (!open) return;
     setName("");
-    setCapInr("");
+    setCapUsdc("");
     const previouslyFocused = document.activeElement as HTMLElement | null;
     firstInputRef.current?.focus();
     return () => {
@@ -76,8 +76,8 @@ export function CreateAgentModal({ open, onClose, onCreated }: Props) {
 
   const canSubmit =
     name.trim().length > 0 &&
-    typeof capInr === "number" &&
-    capInr > 0 &&
+    typeof capUsdc === "number" &&
+    capUsdc > 0 &&
     !createAgent.isPending;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -86,7 +86,7 @@ export function CreateAgentModal({ open, onClose, onCreated }: Props) {
     try {
       const result = await createAgent.mutateAsync({
         name: name.trim(),
-        monthlyCapInr: capInr as number,
+        monthlyCapUsdc: capUsdc as number,
       });
       onCreated(result);
     } catch (err) {
@@ -163,42 +163,42 @@ export function CreateAgentModal({ open, onClose, onCreated }: Props) {
           <div className="mt-6">
             <Field
               label="Monthly spend cap"
-              hint={`Hard cap · ${STABLECOIN_TICKER} equivalent locked at creation.`}
+              hint={`Hard monthly cap in ${STABLECOIN_TICKER}.`}
             >
               <div className="flex items-stretch gap-2">
                 <div className="relative flex-1">
                   <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono text-[13px] text-[#5a5a5a]">
-                    ₹
+                    $
                   </span>
                   <input
                     type="number"
                     min={1}
                     max={1_000_000}
-                    value={capInr}
+                    value={capUsdc}
                     onChange={(e) =>
-                      setCapInr(
+                      setCapUsdc(
                         e.target.value === "" ? "" : Number(e.target.value),
                       )
                     }
-                    placeholder="500"
+                    placeholder="100"
                     disabled={createAgent.isPending}
                     className="w-full border border-[#1f1f1f] bg-transparent py-2 pl-7 pr-3 text-[13.5px] tabular-nums text-[#f5f5f5] placeholder:text-[#5a5a5a] focus:border-[#e63946] focus:outline-none disabled:opacity-50"
                   />
                 </div>
                 <span className="inline-flex items-center border border-[#1f1f1f] px-3 font-mono text-[10px] uppercase tracking-[0.22em] text-[#888]">
-                  inr
+                  {STABLECOIN_TICKER.toLowerCase()}
                 </span>
               </div>
             </Field>
 
             <div className="mt-3 flex flex-wrap gap-1.5">
               {PRESETS.map((p) => {
-                const active = capInr === p;
+                const active = capUsdc === p;
                 return (
                   <button
                     key={p}
                     type="button"
-                    onClick={() => setCapInr(p)}
+                    onClick={() => setCapUsdc(p)}
                     disabled={createAgent.isPending}
                     className={`border px-2.5 py-1 font-mono text-[11px] uppercase tracking-[0.12em] tabular-nums disabled:opacity-50 ${
                       active
@@ -206,7 +206,7 @@ export function CreateAgentModal({ open, onClose, onCreated }: Props) {
                         : "border-[#1f1f1f] text-[#888] hover:text-[#f5f5f5]"
                     }`}
                   >
-                    ₹{p.toLocaleString("en-IN")}
+                    ${p.toLocaleString("en-US")}
                   </button>
                 );
               })}

@@ -15,7 +15,6 @@ export type AgentDTO = {
   createdAt: string;
   budget: {
     period: BudgetPeriod;
-    capInr: string;
     capUsdg: string;
     spentUsdg: string;
   } | null;

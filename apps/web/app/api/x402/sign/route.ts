@@ -6,11 +6,10 @@ import { agentAuthGuard } from "@/lib/agent-auth";
 import { env } from "@/lib/env";
 import { createReceiverClaimableUtxo, getEncryptedBalance } from "@/lib/umbra";
 import { signAttestation } from "@/lib/attestation";
-import { quoteInrToUsdg } from "@/lib/fx";
 import { debitCap } from "@/lib/budget-ops";
 import { classifyCallback } from "@/lib/settlement";
 import { acquireInFlight, releaseInFlight } from "@/lib/inflight";
-import { getInFlightStore } from "@/lib/ratelimit";
+import { getInFlightStore, tryAcquireLock, releaseLock } from "@/lib/ratelimit";
 import { PublicKey } from "@obscura-app/solana";
 import type { PaymentRequired, PaymentRequirements } from "x402-solana";
 import {
@@ -21,12 +20,24 @@ import {
 const SignBody = z.object({
   paymentRequiredHeader: z.string().min(1),
   resourceUrl: z.string().url(),
+  // Durable, client-generated, reused across retries of one logical payment.
+  // Required — only the Obscura agent SDK calls this route, and it always sends
+  // one; making it required closes the no-key durable-dedup bypass.
+  idempotencyKey: z.string().min(1).max(200),
 });
 
-const CLUSTER_CAIP2: Record<string, string> = {
-  devnet: "solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
-  "mainnet-beta": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
-};
+// A used idempotency key is remembered long enough that no realistic retry
+// (or out-of-band replay from another instance) can slip past and double-debit.
+const IDEM_TTL_MS = 24 * 60 * 60 * 1000;
+
+// Networks this server accepts in an x402 challenge: the simple alias + the
+// canonical CAIP-2, both sourced from x402-solana so decode and validate can't
+// drift (the old hand-rolled CAIP-2 map had truncated/invalid genesis hashes).
+function acceptedNetworks(): readonly string[] {
+  return env.NEXT_PUBLIC_SOLANA_CLUSTER === "mainnet-beta"
+    ? ["solana", SOLANA_MAINNET_CAIP2]
+    : ["solana-devnet", SOLANA_DEVNET_CAIP2];
+}
 
 // In-flight guard (Redis-backed → multi-instance safe; in-memory fallback in dev):
 // idempotency on client retry (collapses duplicate spend intent) + per-agent cap.
@@ -92,6 +103,7 @@ async function performSign(input: {
 }): Promise<Response> {
   const { agent, budget, body, requirements, amount } = input;
   const t0 = Date.now(); // hot-path timing (Phase 3 measure-first)
+  const idemLockKey = `idem:${agent.id}:${body.idempotencyKey}`;
 
   // Recipient must be an active registered merchant, else funds leave into an
   // unclaimable note. Check before any cap debit / note mint.
@@ -109,26 +121,17 @@ async function performSign(input: {
     return apiError("bad_request", "payTo is not an active registered merchant");
   }
 
-  // Lazy monthly reset: re-derive capUsdg from capInr at the current FX rate so a
-  // fixed-INR cap doesn't drift. FX fetch runs only when a reset is due.
+  // Lazy monthly reset: cap is a fixed USDC amount now, so just zero the spend
+  // and roll the period forward (atomic UPDATE … WHERE due — no read needed).
   const dueReset = sql`${budgets.agentId} = ${agent.id} AND ${budgets.period} = 'monthly' AND now() - ${budgets.periodStart} >= interval '1 month'`;
-  const [due] = await db
-    .select({ capInr: budgets.capInr })
-    .from(budgets)
-    .where(dueReset)
-    .limit(1);
-  if (due) {
-    const { usdg: newCapUsdg } = await quoteInrToUsdg(due.capInr);
-    await db
-      .update(budgets)
-      .set({
-        spentUsdg: sql`0`,
-        capUsdg: newCapUsdg,
-        periodStart: sql`now()`,
-        updatedAt: sql`now()`,
-      })
-      .where(dueReset);
-  }
+  await db
+    .update(budgets)
+    .set({
+      spentUsdg: sql`0`,
+      periodStart: sql`now()`,
+      updatedAt: sql`now()`,
+    })
+    .where(dueReset);
 
   // Balance pre-check is racy under concurrent spends — acceptable; worst case is a wasted prove.
   try {
@@ -147,11 +150,24 @@ async function performSign(input: {
     );
   }
 
-  // Atomic, SQL-level cap debit (over-cap affects no rows). Integration-tested in
-  // budget-ops; if the INSERT below fails, safeRevertCap undoes it via GREATEST.
   const merchantHost = safeHost(body.resourceUrl);
-  const debited = await debitCap(db, { agentId: agent.id, amount });
-  if (!debited) {
+
+  // Durable idempotency: reserve after the gates (a rejected request mustn't burn
+  // the key); released below on no-charge paths. 24h TTL.
+  const idemToken = await tryAcquireLock(idemLockKey, IDEM_TTL_MS);
+  if (!idemToken) {
+    return apiError(
+      "conflict",
+      "duplicate request: this idempotency key was already processed",
+    );
+  }
+
+  // Atomic, SQL-level cap debit (over-cap affects no rows). Returns the exact
+  // period charged (tagged on the tx for an exact-period revert) in one
+  // statement — no TOCTOU against a concurrent lazy reset.
+  const chargePeriodStart = await debitCap(db, { agentId: agent.id, amount });
+  if (!chargePeriodStart) {
+    await releaseLock(idemLockKey, idemToken); // nothing charged → free the key for a real retry
     return apiError("over_cap", `amount ${amount} would exceed monthly cap`);
   }
 
@@ -166,10 +182,27 @@ async function performSign(input: {
         amountUsdg: amount,
         counterparty: requirements.payTo,
         merchantHost,
+        chargePeriodStart,
+        idempotencyKey: body.idempotencyKey,
         status: "pending",
       })
+      // DB backstop for the Redis in-flight lock: if a live charge already holds
+      // this (agent, key) — Redis lock lost/flushed — the partial unique index
+      // makes this a no-op so we never double-charge.
+      .onConflictDoNothing({
+        target: [transactions.agentId, transactions.idempotencyKey],
+        where: sql`${transactions.idempotencyKey} is not null and ${transactions.status} <> 'failed'`,
+      })
       .returning({ id: transactions.id });
-    if (!row) throw new Error("transactions insert returned no rows");
+    if (!row) {
+      // Conflict: the original charge stands. Revert the cap debit we just made
+      // and reject as a duplicate (don't release the lock — it's a real dupe).
+      await safeRevertCap(budget.id, amount);
+      return apiError(
+        "conflict",
+        "duplicate request: this idempotency key was already processed",
+      );
+    }
     pendingTxId = row.id;
   } catch (err) {
     console.error(
@@ -177,6 +210,7 @@ async function performSign(input: {
       err,
     );
     await safeRevertCap(budget.id, amount);
+    await releaseLock(idemLockKey, idemToken); // didn't charge → allow a retry
     return apiError("server_error");
   }
 
@@ -207,6 +241,7 @@ async function performSign(input: {
       // pruned: the MPC computation was dropped before the callback, so the
       // credit definitely did NOT land. Refund the cap — the agent wasn't charged.
       await safeRevertCap(budget.id, amount);
+      await releaseLock(idemLockKey, idemToken); // credit didn't land → allow a retry
       console.warn(
         `[x402/sign] tx=${pendingTxId} agent=${agent.id} callbackStatus=pruned ` +
           `— credit did not land; cap reverted`,
@@ -243,6 +278,7 @@ async function performSign(input: {
         recipient: requirements.payTo,
         resource: body.resourceUrl,
         queueSignature: result.queueSignature,
+        callbackSignature: result.callbackSignature ?? "",
         attestedAt,
       },
       env.OBSCURA_ATTESTATION_SECRET,
@@ -255,7 +291,6 @@ async function performSign(input: {
       amount: requirements.amount,
       recipientEtaAddress: requirements.payTo,
       resource: body.resourceUrl,
-      proofSignature: result.createProofAccountSignature,
       queueSignature: result.queueSignature,
       callbackSignature: result.callbackSignature ?? undefined,
       attestation,
@@ -273,6 +308,7 @@ async function performSign(input: {
     );
     await safeRevertCap(budget.id, amount);
     await safeMarkTxFailed(pendingTxId, err);
+    await releaseLock(idemLockKey, idemToken); // exception before settlement → allow a retry
     return apiError("signing_failed");
   }
 }
@@ -287,12 +323,10 @@ function decodePaymentRequirements(
       return null;
     }
 
-    const expected = CLUSTER_CAIP2[env.NEXT_PUBLIC_SOLANA_CLUSTER];
-    const match = parsed.accepts.find((r) => {
-      if (r.scheme !== "exact") return false;
-      const net = r.network as string;
-      return net === expected || net === "solana" || net === "solana-devnet";
-    });
+    const allowed = acceptedNetworks();
+    const match = parsed.accepts.find(
+      (r) => r.scheme === "exact" && allowed.includes(r.network as string),
+    );
     return match ?? null;
   } catch {
     return null;
@@ -307,19 +341,9 @@ function validateRequirements(r: PaymentRequirements): string | null {
   if (!r.payTo) return "payTo missing";
   if (!isValidPubkey(r.payTo)) return "payTo is not a valid Solana pubkey";
 
-  const expectedSimple =
-    env.NEXT_PUBLIC_SOLANA_CLUSTER === "mainnet-beta" ? "solana" : "solana-devnet";
-  const expectedCaip2 =
-    env.NEXT_PUBLIC_SOLANA_CLUSTER === "mainnet-beta"
-      ? SOLANA_MAINNET_CAIP2
-      : SOLANA_DEVNET_CAIP2;
   const networkStr = r.network as unknown as string | undefined;
-  if (
-    networkStr &&
-    networkStr !== expectedSimple &&
-    networkStr !== expectedCaip2
-  ) {
-    return `network mismatch: requirements ask for ${networkStr}, this server is on ${expectedSimple}`;
+  if (networkStr && !acceptedNetworks().includes(networkStr)) {
+    return `network mismatch: requirements ask for ${networkStr}, this server is on ${env.NEXT_PUBLIC_SOLANA_CLUSTER}`;
   }
 
   // Canonical decimal only — BigInt() tolerates "0x10"/leading whitespace, which
@@ -351,7 +375,6 @@ type UmbraPaymentEnvelope = {
   amount: string;
   recipientEtaAddress: string;
   resource: string;
-  proofSignature: string;
   queueSignature: string;
   callbackSignature?: string;
   // Obscura's ed25519 signature over the payment (base64); the merchant verifies it.

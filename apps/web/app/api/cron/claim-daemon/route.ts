@@ -22,8 +22,27 @@ interface MerchantClaimSummary {
   scanned: number;
   claimedBatches: number;
   failedBatches: number;
+  // Benign spent-nullifier rejects (a note we already claimed, re-seen because
+  // we keep no persistent cursor). Tracked separately so they don't false-alarm.
+  benignRejects: number;
   elapsedMs: number;
   error?: string;
+}
+
+// Best-effort: a burn that fails because its nullifier is already spent is a
+// benign double-claim — without a persistent cursor, a re-scan re-sees notes we
+// already burned. Unknown reasons fail safe (counted as real failures, never
+// hidden) so genuine relayer problems still surface to the monitor.
+function isSpentNullifierReject(reason: string | null | undefined): boolean {
+  if (!reason) return false;
+  const r = reason.toLowerCase();
+  return (
+    r.includes("nullifier") ||
+    r.includes("already") ||
+    r.includes("spent") ||
+    r.includes("double") ||
+    r.includes("duplicate")
+  );
 }
 
 export async function GET(req: Request): Promise<Response> {
@@ -61,14 +80,15 @@ export async function GET(req: Request): Promise<Response> {
     // Per-merchant lock: never let two overlapping runs (cron overlap / multiple
     // instances) claim the same merchant's notes concurrently.
     const lockKey = `claim:merchant:${m.id}`;
-    if (!(await tryAcquireLock(lockKey, CLAIM_LOCK_TTL_MS))) {
+    const lockToken = await tryAcquireLock(lockKey, CLAIM_LOCK_TTL_MS);
+    if (!lockToken) {
       skippedLocked += 1;
       continue;
     }
     try {
       summaries.push(await claimForMerchant(m.id));
     } finally {
-      await releaseLock(lockKey);
+      await releaseLock(lockKey, lockToken);
     }
   }
 
@@ -88,9 +108,12 @@ async function claimForMerchant(
   try {
     const client = await buildSubjectUmbraClient("merchant", merchantId);
     const scan = getBurnableStealthPoolNoteScannerFunction({ client });
-    // Zero-arg scanner; the SDK manages the cursor internally. We keep no
-    // persistent cursor: the relayer rejects spent-nullifier double-claims, so
-    // correctness holds; cost is at most one redundant prove per spent note.
+    // The SDK scanner IS idempotent and tracks scan progress — but only via a
+    // store adapter passed in `deps`, which we don't wire. Without it the progress
+    // lives in this per-invocation client instance, so each cron run effectively
+    // re-scans from scratch. That's intentional: the relayer rejects spent-
+    // nullifier double-claims (classified as benign below), so correctness holds;
+    // the only cost is at most one redundant prove per already-claimed note.
     const scanResult = await scan();
     // Notes addressed to this merchant as receiver, created from a sender's ETA.
     // Our pay flow only ever creates ETA-sourced receiver notes, so the other
@@ -117,6 +140,7 @@ async function claimForMerchant(
         scanned: 0,
         claimedBatches: 0,
         failedBatches: 0,
+        benignRejects: 0,
         elapsedMs: Date.now() - startedAt,
       };
     }
@@ -143,15 +167,26 @@ async function claimForMerchant(
 
     let claimedBatches = 0;
     let failedBatches = 0;
+    let benignRejects = 0;
     for (const batch of result.batches.values()) {
-      if (batch.status === "completed") claimedBatches += 1;
-      else failedBatches += 1;
+      if (batch.status === "completed") {
+        claimedBatches += 1;
+      } else if (isSpentNullifierReject(batch.failureReason)) {
+        benignRejects += 1;
+      } else {
+        failedBatches += 1;
+        console.warn(
+          `[claim-daemon] merchant=${merchantId} batch=${batch.requestId} ` +
+            `status=${batch.status} reason=${batch.failureReason ?? "(none)"}`,
+        );
+      }
     }
     return {
       merchantId,
       scanned: notes.length,
       claimedBatches,
       failedBatches,
+      benignRejects,
       elapsedMs: Date.now() - startedAt,
     };
   } catch (err) {
@@ -160,6 +195,7 @@ async function claimForMerchant(
       scanned: 0,
       claimedBatches: 0,
       failedBatches: 0,
+      benignRejects: 0,
       elapsedMs: Date.now() - startedAt,
       error: err instanceof Error ? err.message : String(err),
     };

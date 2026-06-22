@@ -2,19 +2,27 @@ import { createEnv } from "@t3-oss/env-nextjs";
 import { z } from "zod";
 import { assertEnvConsistency } from "./env-consistency";
 
+// SKIP_ENV_VALIDATION is a dev/CI escape hatch — it disables BOTH the zod schema
+// validation and the cross-field consistency guard (incl. the Redis-in-prod
+// check). It must never be set in a deployed prod env, or all of those fail-closed
+// guards silently vanish. Hard-fail at boot rather than let that happen.
+if (
+  typeof window === "undefined" &&
+  process.env.NODE_ENV === "production" &&
+  process.env.SKIP_ENV_VALIDATION
+) {
+  throw new Error(
+    "[env] SKIP_ENV_VALIDATION must not be set in production — it disables env validation and the boot guards",
+  );
+}
+
 export const env = createEnv({
   server: {
     DATABASE_URL: z.string().url(),
+    // HMAC key for the SIWS session cookie (lib/siws-session).
     AUTH_SECRET: z.string().min(32),
-    AUTH_URL: z.string().url().optional(),
-    AUTH_GOOGLE_ID: z.string().min(1),
-    AUTH_GOOGLE_SECRET: z.string().min(1),
     UPSTASH_REDIS_REST_URL: z.string().url().optional(),
     UPSTASH_REDIS_REST_TOKEN: z.string().optional(),
-    DODO_PAYMENTS_API_KEY: z.string().min(1),
-    DODO_WEBHOOK_KEY: z.string().min(1),
-    DODO_TOPUP_PRODUCT_ID: z.string().min(1),
-    DODO_ENVIRONMENT: z.enum(["test_mode", "live_mode"]).default("test_mode"),
     HELIUS_RPC_URL: z.string().url(),
     HELIUS_API_KEY: z.string().optional(),
     HELIUS_WEBHOOK_ID: z.string().optional(),
@@ -33,6 +41,14 @@ export const env = createEnv({
     DEMO_AGENT_API_KEY: z.string().min(1).optional(),
     DEMO_MERCHANT_URL: z.string().url().optional(),
     CRON_SECRET: z.string().min(32).optional(),
+    // Slack-style incoming webhook ({text} payload) the monitor posts to when
+    // money is wedged. Optional — falls back to error-level logs. https only, to
+    // avoid a typo'd internal/link-local URL being fetched server-side.
+    ALERT_WEBHOOK_URL: z
+      .string()
+      .url()
+      .refine((u) => u.startsWith("https://"), "must be https")
+      .optional(),
     // ed25519 secret (base64 of the 64-byte tweetnacl secretKey) for signing
     // payment attestations; validated at boot. Publish the matching pubkey.
     OBSCURA_ATTESTATION_SECRET: z
@@ -52,15 +68,8 @@ export const env = createEnv({
   runtimeEnv: {
     DATABASE_URL: process.env.DATABASE_URL,
     AUTH_SECRET: process.env.AUTH_SECRET,
-    AUTH_URL: process.env.AUTH_URL,
-    AUTH_GOOGLE_ID: process.env.AUTH_GOOGLE_ID,
-    AUTH_GOOGLE_SECRET: process.env.AUTH_GOOGLE_SECRET,
     UPSTASH_REDIS_REST_URL: process.env.UPSTASH_REDIS_REST_URL,
     UPSTASH_REDIS_REST_TOKEN: process.env.UPSTASH_REDIS_REST_TOKEN,
-    DODO_PAYMENTS_API_KEY: process.env.DODO_PAYMENTS_API_KEY,
-    DODO_WEBHOOK_KEY: process.env.DODO_WEBHOOK_KEY,
-    DODO_TOPUP_PRODUCT_ID: process.env.DODO_TOPUP_PRODUCT_ID,
-    DODO_ENVIRONMENT: process.env.DODO_ENVIRONMENT,
     HELIUS_RPC_URL: process.env.HELIUS_RPC_URL,
     HELIUS_API_KEY: process.env.HELIUS_API_KEY,
     HELIUS_WEBHOOK_ID: process.env.HELIUS_WEBHOOK_ID,
@@ -76,6 +85,7 @@ export const env = createEnv({
     UMBRA_INDEXER_URL: process.env.UMBRA_INDEXER_URL,
     UMBRA_RELAYER_URL: process.env.UMBRA_RELAYER_URL,
     CRON_SECRET: process.env.CRON_SECRET,
+    ALERT_WEBHOOK_URL: process.env.ALERT_WEBHOOK_URL,
     OBSCURA_ATTESTATION_SECRET: process.env.OBSCURA_ATTESTATION_SECRET,
     DEMO_AGENT_API_KEY: process.env.DEMO_AGENT_API_KEY,
     DEMO_MERCHANT_URL: process.env.DEMO_MERCHANT_URL,
@@ -93,6 +103,7 @@ if (typeof window === "undefined" && !process.env.SKIP_ENV_VALIDATION) {
     umbraNetwork: env.UMBRA_NETWORK,
     solanaCluster: env.NEXT_PUBLIC_SOLANA_CLUSTER,
     stablecoinMint: env.STABLECOIN_MINT,
-    dodoEnvironment: env.DODO_ENVIRONMENT,
+    nodeEnv: process.env.NODE_ENV,
+    hasRedis: !!(env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_TOKEN),
   });
 }

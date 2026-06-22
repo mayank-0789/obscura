@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useSession } from "next-auth/react";
+import { useSession } from "@/lib/session";
 import type { User } from "@obscura-app/db";
 import { useAuthedFetch } from "@/hooks/use-authed-fetch";
 

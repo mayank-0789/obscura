@@ -4,13 +4,8 @@ import Link from "next/link";
 import { useAgentBalance } from "@/hooks/use-agent-balance";
 import { useAgentTransactions } from "@/hooks/use-agent-transactions";
 import { solscanAccountUrl } from "@/lib/solscan";
-import {
-  formatInr,
-  formatUsdg,
-  STABLECOIN_TICKER,
-} from "@/lib/money-format";
+import { formatUsdg, STABLECOIN_TICKER } from "@/lib/money-format";
 import type { AgentDTO } from "@/types/agent";
-import { Kbd } from "./kbd";
 import { RecentSpendsList } from "./recent-spends-list";
 import { SectionMarker } from "@/components/ui/section-marker";
 
@@ -18,7 +13,6 @@ export function AgentDetailPanel({ agent }: { agent: AgentDTO }) {
   const { data: balance } = useAgentBalance(agent.id);
   const spends = useAgentTransactions(agent.id, { limit: 10 });
   const solscanUrl = solscanAccountUrl(agent.etaAddress);
-  const isActive = agent.status === "active";
 
   const budget = agent.budget;
   const percent =
@@ -64,16 +58,8 @@ export function AgentDetailPanel({ agent }: { agent: AgentDTO }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3 font-mono text-[11px] uppercase tracking-[0.18em]">
-          {isActive && (
-            <Link
-              href={`/topup?agent_id=${agent.id}`}
-              className="inline-flex items-center gap-2 border-b pb-1 transition"
-              style={{ borderColor: "#e63946", color: "#e63946" }}
-            >
-              fund
-              <Kbd>⌘F</Kbd>
-            </Link>
-          )}
+          {/* Fund action removed with Dodo — the direct-USDC deposit UI
+              (show deposit address) lands in the frontend pass. */}
           <Link
             href={`/agents/${agent.id}`}
             className="inline-flex items-center gap-2 border-b pb-1 transition"
@@ -117,12 +103,8 @@ export function AgentDetailPanel({ agent }: { agent: AgentDTO }) {
           <Metric
             index="fig. 1.3"
             label={budget ? `${budget.period} cap` : "Cap"}
-            value={budget ? `₹${formatInr(budget.capInr)}` : "—"}
-            sub={
-              budget
-                ? `≈ $${formatUsdg(budget.capUsdg)} ${STABLECOIN_TICKER}`
-                : ""
-            }
+            value={budget ? `$${formatUsdg(budget.capUsdg)}` : "—"}
+            sub={budget ? STABLECOIN_TICKER : ""}
           />
         </div>
       </section>

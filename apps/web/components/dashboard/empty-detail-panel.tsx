@@ -27,7 +27,7 @@ export function EmptyDetailPanel({ hasAgents }: { hasAgents: boolean }) {
           </h2>
           <p className="mx-auto mt-5 max-w-sm text-[14px] leading-[1.6] text-[#888]">
             We&apos;ll provision a dedicated Solana wallet, an API key, and a
-            monthly spend cap. You fund it in rupees — your agent spends it
+            monthly spend cap. You fund it with USDC — your agent spends it
             on-chain.
           </p>
           <button

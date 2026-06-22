@@ -32,19 +32,13 @@ This is **atomic** at the DB level — no read-then-write race. Two
 concurrent sign requests that would collectively exceed the cap are
 handled correctly: one succeeds, one returns `over_cap`.
 
-## INR vs USDC
+## Caps are denominated in USDC
 
-Caps are authored in **rupees** in the dashboard because that's what
-users think in. Internally we store two values:
-
-- `cap_inr` — the rupee amount the user set (source of truth).
-- `cap_usdg` — a snapshot of the INR→USDC exchange rate at the time the
-  cap was created, used for the atomic check above.
-
-We DON'T re-compute the rate on every spend. That's deliberate: a
-merchant asking for $0.01 shouldn't see a different "allowed" outcome
-depending on the hour the rupee rate was pulled. If you change the cap
-via the dashboard, a fresh snapshot is taken.
+Caps are authored in **USDC** in the dashboard — whole dollars — which
+is the same asset the agent actually spends. There's no currency
+conversion: the cap you set is the cap that gets enforced against each
+merchant's `amount`. A merchant asking for $0.01 deducts exactly that
+from the remaining cap, no exchange rate in the loop.
 
 ## Reset cadence
 
@@ -76,7 +70,7 @@ to subtract the amount back. Two cases:
 
 ### Fleet-of-agents
 
-Give each agent a small per-month cap (say ₹500). Spin up many agents
+Give each agent a small per-month cap (say $5). Spin up many agents
 in parallel — your total exposure is still bounded per-agent, even if
 one key leaks.
 

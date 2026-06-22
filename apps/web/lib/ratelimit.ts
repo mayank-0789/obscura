@@ -18,6 +18,13 @@ function getRedis(): Redis | null {
   return redis;
 }
 
+/** True when a real Redis is configured. Money-out paths (cash-out) fail closed
+ *  without it — `tryAcquireLock` degrades to a no-op when Redis is absent, which
+ *  would silently disable the per-merchant cash-out lock. */
+export function hasRedis(): boolean {
+  return getRedis() !== null;
+}
+
 function getLimiter(
   name: string,
   max: number,
@@ -93,19 +100,46 @@ export function getInFlightStore(): InFlightStore {
 
 // --- Cross-instance mutex (e.g. prevent overlapping claim-daemon runs) ---
 
-/** Try to acquire a lock. Returns true if acquired. Without Redis (dev/single
- * process) always returns true — there's no cross-instance overlap to guard. */
+// Compare-and-delete so a holder only ever releases ITS OWN lock — if the TTL
+// expired mid-task and another acquirer took over, the late releaser is a no-op
+// (an unconditional DEL would otherwise free someone else's lock).
+const RELEASE_LOCK_LUA =
+  "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end";
+
+/** Try to acquire a lock. Returns a fencing token if acquired, else null. Without
+ * Redis (dev/single process) returns a token — there's no cross-instance overlap
+ * to guard (money-out paths fail closed separately via `hasRedis`). */
 export async function tryAcquireLock(
   key: string,
   ttlMs: number,
-): Promise<boolean> {
+): Promise<string | null> {
+  const token = crypto.randomUUID();
   const client = getRedis();
-  if (!client) return true;
-  const res = await client.set(`lock:${key}`, "1", { nx: true, px: ttlMs });
-  return res === "OK";
+  if (!client) return token;
+  const res = await client.set(`lock:${key}`, token, { nx: true, px: ttlMs });
+  return res === "OK" ? token : null;
 }
 
-export async function releaseLock(key: string): Promise<void> {
+/** Release a lock only if `token` still owns it (pass the token from acquire). */
+export async function releaseLock(key: string, token: string): Promise<void> {
   const client = getRedis();
-  if (client) await client.del(`lock:${key}`);
+  if (client) {
+    await client.eval(RELEASE_LOCK_LUA, [`lock:${key}`], [token]);
+  }
+}
+
+// --- SIWS single-use nonce ---
+
+/** Store a server-issued sign-in nonce with a TTL. No-op without Redis (dev). */
+export async function issueNonce(nonce: string, ttlMs: number): Promise<void> {
+  const client = getRedis();
+  if (client) await client.set(`siws:nonce:${nonce}`, "1", { px: ttlMs });
+}
+
+/** Consume a nonce once (get+del). True if it was issued and unused. Without
+ *  Redis (dev) returns true — prod requires Redis via the boot guard. */
+export async function consumeNonce(nonce: string): Promise<boolean> {
+  const client = getRedis();
+  if (!client) return true;
+  return (await client.getdel(`siws:nonce:${nonce}`)) !== null;
 }

@@ -8,13 +8,11 @@ const mainnet = {
   umbraNetwork: "mainnet" as const,
   solanaCluster: "mainnet-beta" as const,
   stablecoinMint: USDC,
-  dodoEnvironment: "live_mode" as const,
 };
 const devnet = {
   umbraNetwork: "devnet" as const,
   solanaCluster: "devnet" as const,
   stablecoinMint: DUSDC,
-  dodoEnvironment: "test_mode" as const,
 };
 
 describe("checkEnvConsistency", () => {
@@ -48,14 +46,18 @@ describe("checkEnvConsistency", () => {
     expect(r.errors.length).toBeGreaterThan(0);
   });
 
-  it("warns when mainnet uses Dodo test_mode", () => {
-    const r = checkEnvConsistency({ ...mainnet, dodoEnvironment: "test_mode" });
-    expect(r.errors).toEqual([]);
-    expect(r.warnings.length).toBeGreaterThan(0);
+  it("errors when a deployed (production) env has no Redis", () => {
+    const r = checkEnvConsistency({ ...devnet, nodeEnv: "production", hasRedis: false });
+    expect(r.errors.some((e) => e.includes("Redis"))).toBe(true);
   });
 
-  it("warns when devnet uses Dodo live_mode (real charges on a test env)", () => {
-    const r = checkEnvConsistency({ ...devnet, dodoEnvironment: "live_mode" });
-    expect(r.warnings.length).toBeGreaterThan(0);
+  it("passes a production env that has Redis", () => {
+    const r = checkEnvConsistency({ ...devnet, nodeEnv: "production", hasRedis: true });
+    expect(r.errors).toEqual([]);
+  });
+
+  it("does not require Redis outside production (local dev / tests)", () => {
+    const r = checkEnvConsistency({ ...devnet, nodeEnv: "development", hasRedis: false });
+    expect(r.errors).toEqual([]);
   });
 });

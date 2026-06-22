@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useSession } from "next-auth/react";
+import { useSession } from "@/lib/session";
 import { Logo } from "./logo";
 import { SignInButton } from "../auth/sign-in-button";
 import { useUser } from "@/hooks/use-user";

@@ -2,6 +2,14 @@ import "server-only";
 import { and, countDistinct, desc, eq, sql } from "drizzle-orm";
 import { db, transactions, type Transaction } from "@/lib/db";
 
+// Earnings = `confirmed` spend rows addressed to this merchant ETA, i.e. payments
+// whose mixer note finalized (the agent definitely paid; the funds are in the
+// stealth pool addressed to the merchant). This is the honest "payments received"
+// metric. It is NOT the spendable balance: the claim daemon sweeps notes into the
+// ETA asynchronously, and the true cash-out-able number is the on-chain ETA balance
+// (read at cash-out, P2.6). A per-payment "claimed" flag isn't tracked — the mixer
+// deliberately severs the note↔transaction linkage, so there's nothing to join on.
+
 /** Sums as bigint-safe strings — JS `number` overflows beyond ~$9B. */
 export type MerchantStats = {
   callsCount: number;

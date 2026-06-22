@@ -10,7 +10,6 @@ import {
 } from "@/lib/db";
 import { authGuard } from "@/lib/auth";
 import { apiError, apiOk } from "@/lib/api";
-import { quoteInrToUsdg } from "@/lib/fx";
 import { generateAgentApiKey } from "@/lib/agent-keys";
 import { serializeAgent } from "@/lib/agent-serialize";
 import { checkLimit } from "@/lib/ratelimit";
@@ -19,12 +18,14 @@ import {
   fundSubjectAddressIfNeeded,
   registerSubjectOnUmbra,
 } from "@/lib/umbra";
+import { registerAgentDepositAddress } from "@/lib/helius";
 
 const AGENTS_PER_USER_LIMIT = 50;
 
 const CreateAgentBody = z.object({
   name: z.string().trim().min(1).max(60),
-  monthlyCapInr: z.number().int().positive().max(1_000_000),
+  // Monthly spend cap in whole USDC dollars (stored as 6-dec micros).
+  monthlyCapUsdc: z.number().int().positive().max(1_000_000),
 });
 
 export async function GET(req: Request) {
@@ -70,8 +71,7 @@ export async function POST(req: Request) {
   const wallet = await createAgentWallet({ agentId, etaAddress });
   if (wallet instanceof Response) return wallet;
 
-  const capInrPaise = BigInt(body.monthlyCapInr) * 100n;
-  const { usdg: capUsdg, rate } = await quoteInrToUsdg(capInrPaise);
+  const capUsdg = BigInt(body.monthlyCapUsdc) * 1_000_000n; // dollars → 6-dec micros
   const apiKey = generateAgentApiKey();
 
   try {
@@ -81,7 +81,6 @@ export async function POST(req: Request) {
       name: body.name,
       etaAddress: wallet.etaAddress,
       umbraRegisteredAt: wallet.umbraRegisteredAt,
-      capInrPaise,
       capUsdg,
       apiKeyHash: apiKey.hash,
     });
@@ -93,11 +92,9 @@ export async function POST(req: Request) {
       {
         agent: serializeAgent(agent, {
           period: "monthly",
-          capInr: capInrPaise,
           capUsdg,
           spentUsdg: 0n,
         }),
-        rateSnapshot: rate,
         apiKey: apiKey.plaintext,
       },
       { status: 201 },
@@ -124,6 +121,9 @@ async function createAgentWallet(input: {
     await fundSubjectAddressIfNeeded(input.etaAddress);
     // Eager-register on Umbra so the recipient-pre-reg gotcha never bites later deposits/transfers.
     await registerSubjectOnUmbra("agent", input.agentId);
+    // Watch this agent's deposit address so direct USDC deposits trigger the
+    // ATA→ETA sweep (best-effort; the helius reconciler re-adds on drift).
+    await registerAgentDepositAddress(input.etaAddress);
     return { etaAddress: input.etaAddress, umbraRegisteredAt: new Date() };
   } catch (err) {
     console.error(
@@ -140,7 +140,6 @@ async function insertAgentRows(input: {
   name: string;
   etaAddress: string;
   umbraRegisteredAt: Date;
-  capInrPaise: bigint;
   capUsdg: bigint;
   apiKeyHash: string;
 }): Promise<Agent> {
@@ -158,7 +157,6 @@ async function insertAgentRows(input: {
       .returning();
     await tx.insert(budgets).values({
       agentId: input.agentId,
-      capInr: input.capInrPaise,
       capUsdg: input.capUsdg,
     });
     await tx.insert(agentApiKeys).values({

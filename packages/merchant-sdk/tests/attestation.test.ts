@@ -12,7 +12,7 @@ import {
 // two canonical message builders can never drift.
 const GOLDEN_PUBKEY = "GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB";
 const GOLDEN_SIG =
-  "Q2OX6G3Z15PrBw462kadtDt6rlkPBuRcGr+9bUiYht9FS9O8iksUCw7Tj64fpSuBXqtkdZL9Dn3WRpsiSi2MAg==";
+  "E74aQHIfnJCxJhQy+ACr+cV3aOfl/xrhMHUMFaApZtWzwYbTmvo5/0Ii/VUA+QSVOvGgwNpBttVfs7S+2XjqBg==";
 const GOLDEN_FIELDS: AttestationFields = {
   network: "solana-devnet",
   asset: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
@@ -20,6 +20,7 @@ const GOLDEN_FIELDS: AttestationFields = {
   recipient: "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin",
   resource: "https://merchant.example.com/article/1",
   queueSignature: "5h2kQ1exampleSigDoesNotNeedToBeRealForGoldenVector1111111111",
+  callbackSignature: "",
   attestedAt: "1750000000000",
 };
 
@@ -118,6 +119,14 @@ describe("checkAttestation (freshness + skew)", () => {
     expect(checkAttestation(env(GOLDEN_SIG, "abc"), GOLDEN_PUBKEY, MAX_AGE, AT).ok).toBe(
       false,
     );
+  });
+
+  it("rejects a non-integer attestedAt that Number() would coerce (1e20, hex, whitespace)", () => {
+    for (const bad of ["1e20", "0x10", " 123 ", "12.5"]) {
+      expect(checkAttestation(env(GOLDEN_SIG, bad), GOLDEN_PUBKEY, MAX_AGE, AT).ok).toBe(
+        false,
+      );
+    }
   });
 
   it("rejects a tampered payload (invalid signature)", () => {

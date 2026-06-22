@@ -11,12 +11,6 @@ import {
   Transaction,
   sendAndConfirmTransaction,
 } from "@solana/web3.js";
-import {
-  TOKEN_PROGRAM_ID,
-  createAssociatedTokenAccountIdempotentInstruction,
-  createTransferInstruction,
-  getAssociatedTokenAddress,
-} from "@solana/spl-token";
 import { address } from "@solana/kit";
 import {
   createSignerFromPrivateKeyBytes,
@@ -33,6 +27,8 @@ import {
   getETAIntoReceiverBurnableStealthPoolNoteCreatorFunction,
 } from "@umbra-privacy/sdk/deposit";
 import { getEncryptedBalanceQuerierFunction } from "@umbra-privacy/sdk/query";
+import { getETAIntoATAWithdrawerFunction } from "@umbra-privacy/sdk/withdrawal";
+import { createAssociatedTokenAccountIdempotent } from "@solana/spl-token";
 import type { U64 } from "@umbra-privacy/sdk/types";
 import {
   getETAIntoStealthPoolNoteCreatorProver,
@@ -80,6 +76,12 @@ async function getSubjectSigner(
   subject: UmbraSubject,
   subjectId: string,
 ): Promise<IUmbraSigner> {
+  // INVARIANT (do not break): Umbra derives its master seed (which derives all
+  // viewing/decryption keys) by hashing this signer's `signMessage` SIGNATURE,
+  // not the keypair bytes. It works across restarts ONLY because ed25519 signing
+  // is deterministic (RFC 8032) → same derived key ⇒ same signature ⇒ same seed.
+  // Never wrap this signer with non-deterministic signing, or every subject's
+  // derived keys silently change and their encrypted balances become unreadable.
   return createSignerFromPrivateKeyBytes(
     deriveKeypair(subject, subjectId).secretKey,
   );
@@ -201,73 +203,20 @@ function adaptSettlement(result: {
 }
 
 /**
- * Fund a subject's encrypted balance from the treasury.
+ * Self-deposit a subject's public stablecoin ATA balance into its own ETA
+ * (Arcium MPC; only `callbackStatus = 'finalized'` confirms the credit landed).
  *
- * The treasury is registered on Umbra under the legacy (v4) key pipeline, so it
- * fails v5's `assertUserAccountKeyConsistency` and can no longer act as an Umbra
- * depositor directly. Instead we (1) move the stablecoin to the subject's own
- * token account with a plain SPL transfer — an ordinary token move with no Umbra
- * key check — then (2) have the subject self-deposit ATA → its own ETA. The
- * subject is registered under the current (v5) scheme, so its key check passes.
- *
- * Only `callbackStatus = 'finalized'` is a confirmed success; other states are
- * uncertain.
+ * This is step 2 of any deposit. The direct-deposit path calls this alone after
+ * a dev sends USDC straight to the subject's ATA; the legacy treasury path above
+ * calls it after its SPL transfer. The subject signs (and pays gas) itself.
  */
-export async function depositTreasuryToEncryptedAccount(input: {
+export async function selfDepositAtaIntoEta(input: {
   subject: UmbraSubject;
   subjectId: string;
   amountMicros: bigint;
 }): Promise<MixerSettlement> {
-  const mint = getStablecoinMint();
-  const mintBase58 = mint.toBase58();
-  const treasury = getTreasury();
+  const mintBase58 = getStablecoinMint().toBase58();
   const subjectPubkey = deriveKeypair(input.subject, input.subjectId).publicKey;
-
-  // Step 1: plain SPL transfer treasury → subject's stablecoin ATA. An ordinary
-  // token transfer (no Umbra account / key-consistency check), so the treasury's
-  // legacy registration is irrelevant here.
-  const connection = getConnection();
-  const treasuryAta = await getAssociatedTokenAddress(
-    mint,
-    treasury.publicKey,
-    false,
-    TOKEN_PROGRAM_ID,
-  );
-  const subjectAta = await getAssociatedTokenAddress(
-    mint,
-    subjectPubkey,
-    false,
-    TOKEN_PROGRAM_ID,
-  );
-  // Privacy: never log the exact deposit amount (it's the user's top-up size).
-  console.info(
-    `[umbra/deposit] SPL transfer treasury → ${input.subject}=${input.subjectId} ` +
-      `mint=${mintBase58}`,
-  );
-  const transferTx = new Transaction().add(
-    createAssociatedTokenAccountIdempotentInstruction(
-      treasury.publicKey,
-      subjectAta,
-      subjectPubkey,
-      mint,
-      TOKEN_PROGRAM_ID,
-    ),
-    createTransferInstruction(
-      treasuryAta,
-      subjectAta,
-      treasury.publicKey,
-      input.amountMicros,
-      [],
-      TOKEN_PROGRAM_ID,
-    ),
-  );
-  const transferSig = await sendAndConfirmTransaction(connection, transferTx, [
-    treasury,
-  ]);
-  console.info(`[umbra/deposit] transfer sig=${transferSig}`);
-
-  // Step 2: subject self-deposits ATA → its own ETA. The subject is registered
-  // under the current scheme, so v5's key-consistency check passes.
   const startedAt = Date.now();
   const client = await buildSubjectUmbraClient(input.subject, input.subjectId);
   const deposit = getATAIntoETADirectDepositorFunction({ client });
@@ -278,7 +227,7 @@ export async function depositTreasuryToEncryptedAccount(input: {
   );
   const settlement = adaptSettlement(result);
   console.info(
-    `[umbra/deposit] ${input.subject}=${input.subjectId} took=${Date.now() - startedAt}ms ` +
+    `[umbra/self-deposit] ${input.subject}=${input.subjectId} took=${Date.now() - startedAt}ms ` +
       `queueSig=${settlement.queueSignature} ` +
       `callbackSig=${settlement.callbackSignature ?? "(none)"} ` +
       `callbackStatus=${settlement.callbackStatus ?? "(none)"}`,
@@ -286,7 +235,15 @@ export async function depositTreasuryToEncryptedAccount(input: {
   return settlement;
 }
 
-/** Subject's encrypted balance, or null when not registered/funded. */
+/**
+ * Subject's encrypted (shared-mode) balance, or null when not registered/funded.
+ * CAVEAT: a freshly-credited balance can briefly be in `mxe` mode (decryptable
+ * only after conversion to shared mode), which we return as null here. So `null`
+ * means "no readable shared balance right now", NOT "definitely zero funds" —
+ * callers (e.g. the cash-out balance gate) treat it as 0, which is fail-safe
+ * (rejects rather than over-withdraws) but can briefly under-report just-claimed
+ * funds until they convert to shared mode.
+ */
 export async function getEncryptedBalance(
   subject: UmbraSubject,
   subjectId: string,
@@ -348,4 +305,57 @@ export async function createReceiverClaimableUtxo(input: {
       `callbackStatus=${settlement.callbackStatus ?? "(none)"}`,
   );
   return { ...settlement, createProofAccountSignature };
+}
+
+/**
+ * Idempotently create the payout wallet's USDC ATA (the withdrawer does NOT
+ * auto-create it). Treasury/gas wallet pays the rent. MUST run BEFORE the withdraw
+ * — and crucially, a failure here means NO debit has occurred, so the caller can
+ * treat it as a retryable failure rather than an uncertain (possibly-debited) one.
+ * USDC/dUSDC are legacy SPL Token-program mints, so the default ATA derivation is
+ * correct; if a Token-2022 mint is ever configured this must pass its program id.
+ */
+export async function ensureDestinationAta(destinationOwner: string): Promise<void> {
+  await createAssociatedTokenAccountIdempotent(
+    getConnection(),
+    getTreasury(),
+    getStablecoinMint(),
+    new PublicKey(destinationOwner),
+  );
+}
+
+/**
+ * Merchant cash-out (EXIT): withdraw `amountMicros` from the merchant's ETA to
+ * the payout wallet's USDC ATA. One-hop, arbitrary recipient (Arcium MPC
+ * queue→callback; only `callbackStatus = 'finalized'` confirms the funds landed).
+ * The merchant ETA keypair signs and pays gas — no relayer, no ZK. The destination
+ * ATA must already exist (call `ensureDestinationAta` first).
+ */
+export async function withdrawEtaIntoAta(input: {
+  subject: UmbraSubject;
+  subjectId: string;
+  // base58 owner (the payout wallet); the SDK derives + targets its ATA.
+  destinationOwner: string;
+  amountMicros: bigint;
+}): Promise<MixerSettlement> {
+  const mint = getStablecoinMint();
+  const ownerPubkey = new PublicKey(input.destinationOwner);
+  const startedAt = Date.now();
+
+  const client = await buildSubjectUmbraClient(input.subject, input.subjectId);
+  const withdraw = getETAIntoATAWithdrawerFunction({ client });
+  const result = await withdraw(
+    address(ownerPubkey.toBase58()),
+    address(mint.toBase58()),
+    input.amountMicros as U64,
+  );
+  const settlement = adaptSettlement(result);
+  console.info(
+    `[umbra/withdraw] ${input.subject}=${input.subjectId} → ${shortAddr(input.destinationOwner)} ` +
+      `took=${Date.now() - startedAt}ms ` +
+      `queueSig=${settlement.queueSignature} ` +
+      `callbackSig=${settlement.callbackSignature ?? "(none)"} ` +
+      `callbackStatus=${settlement.callbackStatus ?? "(none)"}`,
+  );
+  return settlement;
 }

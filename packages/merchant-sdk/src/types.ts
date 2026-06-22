@@ -1,3 +1,16 @@
+/**
+ * Cross-instance replay guard. The default is in-memory (single process). For a
+ * multi-instance deploy, pass a Redis-backed implementation (e.g. SET NX PX) so a
+ * paid envelope can't be replayed once per instance inside the freshness window.
+ */
+export interface ReplayStore {
+  /** Reserve `queueSignature` for `ttlMs`. Returns true if newly reserved
+   *  (proceed), false if already present (replay). Must be atomic. */
+  reserve(queueSignature: string, ttlMs: number): boolean | Promise<boolean>;
+  /** Release a reservation when downstream verification fails. */
+  release(queueSignature: string): void | Promise<void>;
+}
+
 export type MerchantSdkConfig = {
   /** Merchant's Umbra-side ETA address (Solana pubkey, base58). NOT a regular SPL wallet. */
   merchantEtaAddress: string;
@@ -14,9 +27,11 @@ export type MerchantSdkConfig = {
   decimals?: number;
   /** Solana RPC URL. Defaults to the public endpoint — bring your own for prod load. */
   rpcUrl?: string;
-  // How long a queueSig is remembered to block replay (in-memory per process).
-  // Default 5 min. Single-instance only; a durable shared store is planned.
+  // How long a queueSig is remembered to block replay. Default 5 min.
   replayWindowMs?: number;
+  // Replay guard store. Default in-memory (single process). Pass a Redis-backed
+  // ReplayStore for multi-instance deploys.
+  replayStore?: ReplayStore;
   // Honor X-Forwarded-Proto — set only behind a trusted TLS proxy (Railway etc.),
   // else it's spoofable. Default false.
   trustProxy?: boolean;

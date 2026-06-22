@@ -16,35 +16,45 @@ type HeliusWebhookConfig = {
 };
 
 /**
- * Append pubkey to webhook's `accountAddresses`. Idempotent. GET-modify-PUT
- * isn't atomic — concurrent signups can clobber; reconciler is the safety net.
+ * Append pubkey to the webhook's `accountAddresses` so Helius pushes us transfers
+ * touching it. Idempotent. GET-modify-PUT isn't atomic — concurrent signups can
+ * clobber; the reconciler is the safety net. Best-effort: failures don't throw
+ * (the address is still in the DB; the reconciler re-adds it).
  */
-export async function registerMerchantPayoutAddress(
-  pubkey: string,
-): Promise<void> {
+async function appendWatchedAddress(pubkey: string, label: string): Promise<void> {
   if (!env.HELIUS_API_KEY || !env.HELIUS_WEBHOOK_ID) {
     console.warn(
-      "[helius] HELIUS_API_KEY or HELIUS_WEBHOOK_ID missing — merchant push updates disabled. Dashboards will still poll.",
+      `[helius] HELIUS_API_KEY or HELIUS_WEBHOOK_ID missing — ${label} push updates disabled. Dashboards will still poll.`,
     );
     return;
   }
-
   try {
     const current = await fetchWebhookConfig();
-    if (current.accountAddresses.includes(pubkey)) {
-      return;
-    }
-    const next: HeliusWebhookConfig = {
+    if (current.accountAddresses.includes(pubkey)) return;
+    await putWebhookConfig({
       ...current,
       accountAddresses: [...current.accountAddresses, pubkey],
-    };
-    await putWebhookConfig(next);
+    });
   } catch (err) {
     console.error(
-      `[helius] registerMerchantPayoutAddress failed for ${pubkey}; continuing without push updates:`,
+      `[helius] register ${label} address failed for ${pubkey}; continuing without push updates:`,
       err,
     );
   }
+}
+
+/** Watch a merchant's ETA so inbound settlements push realtime updates. */
+export async function registerMerchantPayoutAddress(
+  pubkey: string,
+): Promise<void> {
+  await appendWatchedAddress(pubkey, "merchant payout");
+}
+
+/** Watch an agent's deposit address so direct USDC deposits trigger the sweep. */
+export async function registerAgentDepositAddress(
+  pubkey: string,
+): Promise<void> {
+  await appendWatchedAddress(pubkey, "agent deposit");
 }
 
 /**

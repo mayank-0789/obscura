@@ -36,6 +36,41 @@
       "when": 1782039032364,
       "tag": "0004_add_uncertain_tx_status",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1782123636693,
+      "tag": "0005_loud_wendigo",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1782127523373,
+      "tag": "0006_lucky_otto_octavius",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1782130337298,
+      "tag": "0007_petite_mac_gargan",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1782138412229,
+      "tag": "0008_robust_brood",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1782139467416,
+      "tag": "0009_dizzy_molten_man",
+      "breakpoints": true
     }
   ]
 }
