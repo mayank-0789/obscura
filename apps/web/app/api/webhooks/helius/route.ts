@@ -25,6 +25,9 @@ export const dynamic = "force-dynamic";
 
 const CONFIRM_WINDOW_MINUTES = 60; // don't auto-confirm orphan pending rows older than this
 
+// Ignore dust deposits — each one triggers a full MPC sweep. Tunable ($0.01).
+const MIN_DEPOSIT_MICROS = 10_000n;
+
 // Pre-filter malformed signatures before any RPC/DB write — leaked-token defense.
 const SOLANA_SIG_RE = /^[1-9A-HJ-NP-Za-km-z]{87,88}$/;
 
@@ -222,6 +225,45 @@ async function verifySignatureOnChain(signature: string): Promise<boolean> {
   }
 }
 
+/**
+ * Verify a claimed deposit against the actual transaction: the recipient owner
+ * must have received at least `claimedAmount` of the stablecoin mint on-chain in
+ * this tx. Defends against a leaked webhook token forging the payload's transfer
+ * fields — we trust the chain's balance deltas, not the JSON.
+ */
+async function verifyDepositOnChain(
+  signature: string,
+  toOwner: string,
+  claimedAmount: bigint,
+): Promise<boolean> {
+  try {
+    const tx = await getConnection().getTransaction(signature, {
+      maxSupportedTransactionVersion: 0,
+      commitment: "confirmed",
+    });
+    if (!tx || tx.meta?.err) return false;
+    const mint = env.STABLECOIN_MINT;
+    const pre = tx.meta?.preTokenBalances ?? [];
+    const post = tx.meta?.postTokenBalances ?? [];
+    // Sum the stablecoin balance increase across accounts owned by toOwner.
+    let delta = 0n;
+    for (const p of post) {
+      if (p.mint !== mint || p.owner !== toOwner) continue;
+      const postAmt = BigInt(p.uiTokenAmount.amount);
+      const preEntry = pre.find((x) => x.accountIndex === p.accountIndex);
+      const preAmt = preEntry ? BigInt(preEntry.uiTokenAmount.amount) : 0n;
+      delta += postAmt - preAmt;
+    }
+    return delta >= claimedAmount;
+  } catch (err) {
+    console.error(
+      `[helius-webhook] deposit on-chain verify failed for ${signature.slice(0, 12)}…:`,
+      err,
+    );
+    return false;
+  }
+}
+
 async function confirmPendingTx(
   signature: string,
   transfer: z.infer<typeof TokenTransferSchema>,
@@ -321,6 +363,23 @@ async function handleDeposit(
 
   const gross = extractAtomicAmount(transfer);
   if (gross === null || gross <= 0n) return false;
+  if (gross < MIN_DEPOSIT_MICROS) {
+    console.info(
+      `[helius-webhook] deposit below minimum ignored: ${gross} < ${MIN_DEPOSIT_MICROS}`,
+    );
+    return false;
+  }
+
+  // The webhook payload's transfer fields are an UNTRUSTED hint (forgeable if the
+  // auth token leaks). Confirm the claimed credit (mint + recipient owner +
+  // amount) actually landed on-chain before crediting anything.
+  if (!(await verifyDepositOnChain(signature, to, gross))) {
+    console.warn(
+      `[helius-webhook] deposit NOT verified on-chain, ignored: sig=${signature.slice(0, 12)}… ` +
+        `to=${shortAddr(to)}`,
+    );
+    return false;
+  }
 
   const { netMicros, feeMicros } = splitDeposit(gross);
 
@@ -358,7 +417,8 @@ async function handleDeposit(
         queueSignature: settlement.queueSignature,
         callbackSignature: settlement.callbackSignature ?? null,
         callbackStatus: settlement.callbackStatus ?? null,
-        solanaSig: settlement.callbackSignature ?? null,
+        // No solanaSig: it carries a UNIQUE index and an MPC callback sig could
+        // collide and throw mid-deposit. deposit_tx_signature is the dedup key.
         status,
         confirmedAt: status === "confirmed" ? new Date() : null,
       })

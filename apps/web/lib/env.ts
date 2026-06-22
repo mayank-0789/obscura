@@ -30,8 +30,13 @@ export const env = createEnv({
     DEMO_MERCHANT_URL: z.string().url().optional(),
     CRON_SECRET: z.string().min(32).optional(),
     // Slack-style incoming webhook ({text} payload) the monitor posts to when
-    // money is wedged. Optional — falls back to error-level logs.
-    ALERT_WEBHOOK_URL: z.string().url().optional(),
+    // money is wedged. Optional — falls back to error-level logs. https only, to
+    // avoid a typo'd internal/link-local URL being fetched server-side.
+    ALERT_WEBHOOK_URL: z
+      .string()
+      .url()
+      .refine((u) => u.startsWith("https://"), "must be https")
+      .optional(),
     // ed25519 secret (base64 of the 64-byte tweetnacl secretKey) for signing
     // payment attestations; validated at boot. Publish the matching pubkey.
     OBSCURA_ATTESTATION_SECRET: z
