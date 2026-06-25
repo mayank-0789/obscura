@@ -1,7 +1,12 @@
 import "server-only";
 import { and, countDistinct, desc, eq, ne, sql } from "drizzle-orm";
 import { db, transactions, payouts, type Transaction } from "@/lib/db";
-import { computeAvailableMicros } from "@/lib/withdrawal-fee";
+import {
+  computeAvailableMicros,
+  netOfProtocolFee,
+  maxWithdrawableMicros,
+  UMBRA_PROTOCOL_FEE_BPS_16384,
+} from "@/lib/withdrawal-fee";
 
 // Earnings = confirmed spends addressed to this merchant ("payments received").
 // NOT the spendable balance — the claim daemon sweeps notes async, so the real
@@ -73,9 +78,20 @@ export async function getMerchantWithdrawable(input: {
 
   const earned = BigInt(earnedRow?.earned ?? "0");
   const committed = BigInt(committedRow?.committed ?? "0");
+  // `earned` is GROSS (what agents paid). The create-UTXO fee already reduced the
+  // merchant's real ETA (fee borne by the receiver, devnet-measured), so net it out;
+  // subtract committed payouts; then reserve the withdraw-fee headroom so the figure
+  // equals what the cash-out route will actually let them request.
+  const etaApprox = computeAvailableMicros(
+    netOfProtocolFee(earned, UMBRA_PROTOCOL_FEE_BPS_16384),
+    committed,
+  );
   return {
-    earnedUsdg: earned.toString(),
-    availableUsdg: computeAvailableMicros(earned, committed).toString(),
+    earnedUsdg: earned.toString(), // gross revenue
+    availableUsdg: maxWithdrawableMicros(
+      etaApprox,
+      UMBRA_PROTOCOL_FEE_BPS_16384,
+    ).toString(),
   };
 }
 

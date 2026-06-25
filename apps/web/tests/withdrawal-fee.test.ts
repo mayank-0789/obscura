@@ -5,7 +5,25 @@ import {
   maxWithdrawableMicros,
   UMBRA_PROTOCOL_FEE_BPS_16384,
   computeAvailableMicros,
+  netOfProtocolFee,
 } from "../lib/withdrawal-fee";
+
+describe("netOfProtocolFee", () => {
+  const RATE = UMBRA_PROTOCOL_FEE_BPS_16384;
+  it("subtracts the protocol fee (rate/16384), never over-reporting", () => {
+    const net = netOfProtocolFee(50_000_000n, RATE);
+    expect(net).toBeLessThan(50_000_000n);
+    const fee = (50_000_000n * RATE + 16383n) / 16384n; // ceil
+    expect(net).toBe(50_000_000n - fee);
+  });
+  it("returns the gross when the fee rate is 0", () => {
+    expect(netOfProtocolFee(50_000_000n, 0n)).toBe(50_000_000n);
+  });
+  it("returns 0 for non-positive input", () => {
+    expect(netOfProtocolFee(0n, RATE)).toBe(0n);
+    expect(netOfProtocolFee(-3n, RATE)).toBe(0n);
+  });
+});
 
 describe("computeAvailableMicros", () => {
   it("is earned minus committed payouts", () => {

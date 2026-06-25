@@ -50,3 +50,18 @@ export function maxWithdrawableMicros(
   const max = balanceMicros - reserve;
   return max > 0n ? max : 0n;
 }
+
+// Net of Umbra's protocol fee (rate/16384), fee rounded UP so we never over-report.
+// Reduces gross earnings to what actually lands in the ETA — the create-UTXO (spend)
+// fee is borne by the receiving merchant (devnet-measured: 50 paid → 49.826 net).
+export function netOfProtocolFee(
+  grossMicros: bigint,
+  protocolFeeBps16384: bigint,
+): bigint {
+  if (grossMicros <= 0n) return 0n;
+  if (protocolFeeBps16384 <= 0n) return grossMicros;
+  const fee =
+    (grossMicros * protocolFeeBps16384 + (UMBRA_FEE_DENOM - 1n)) / UMBRA_FEE_DENOM;
+  const net = grossMicros - fee;
+  return net > 0n ? net : 0n;
+}
