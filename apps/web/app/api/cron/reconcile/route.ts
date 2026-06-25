@@ -7,14 +7,17 @@ import { cronAuthGuard } from "@/lib/cron-auth";
 import {
   decideReconcileAction,
   decideDepositRecovery,
+  decidePayoutRecovery,
   type ReconcileKind,
 } from "@/lib/reconcile";
 import { revertCapForPeriod } from "@/lib/budget-ops";
 import { eventBroker, merchantPaymentTopic } from "@/lib/event-broker";
 import {
   getDepositAtaBalanceMicros,
+  getOwnAtaBalanceMicros,
   fundSubjectAddressIfNeeded,
   selfDepositAtaIntoEta,
+  sweepOwnAtaToPayout,
 } from "@/lib/umbra";
 import { classifyCallback } from "@/lib/settlement";
 import { tryAcquireLock, releaseLock } from "@/lib/ratelimit";
@@ -398,7 +401,10 @@ async function reconcilePayouts(connection: Connection): Promise<{
   const rows = await db
     .select({
       id: payouts.id,
+      merchantId: payouts.merchantId,
+      destinationWallet: payouts.destinationWallet,
       queueSignature: payouts.queueSignature,
+      payoutTransferSignature: payouts.payoutTransferSignature,
       createdAt: payouts.createdAt,
     })
     .from(payouts)
@@ -424,6 +430,7 @@ async function reconcilePayouts(connection: Connection): Promise<{
     id: string,
     status: "confirmed" | "failed" | "uncertain",
     note: string,
+    extra: Record<string, unknown> = {},
   ) =>
     db
       .update(payouts)
@@ -431,6 +438,7 @@ async function reconcilePayouts(connection: Connection): Promise<{
         status,
         memo: sql`COALESCE(${payouts.memo}, ${note})`,
         ...(status === "confirmed" ? { confirmedAt: new Date() } : {}),
+        ...extra,
       })
       .where(and(eq(payouts.id, id), eq(payouts.status, "pending")))
       .returning({ id: payouts.id });
@@ -440,67 +448,114 @@ async function reconcilePayouts(connection: Connection): Promise<{
       row.createdAt.getTime() <
       Date.now() - DEAD_LETTER_AFTER_HOURS * 60 * 60 * 1000;
 
-    // Orphan: crashed before recording a queue signature — no on-chain handle.
-    if (!row.queueSignature) {
-      if (!agedOut) {
+    // Hold the same per-merchant lock the cash-out route uses, so reconcile can't
+    // race an in-progress cash-out for this merchant.
+    const lockKey = `cashout:merchant:${row.merchantId}`;
+    const lockToken = await tryAcquireLock(lockKey, RESWEEP_LOCK_TTL_MS);
+    if (!lockToken) {
+      payoutsSkipped += 1;
+      continue;
+    }
+    try {
+      // Step A landed iff the merchant's own ATA holds funds (drives the decision).
+      let selfAtaMicros = 0n;
+      try {
+        selfAtaMicros = await getOwnAtaBalanceMicros({
+          subject: "merchant",
+          subjectId: row.merchantId,
+        });
+      } catch {
         payoutsSkipped += 1;
         continue;
       }
-      const flipped = await flip(
-        row.id,
-        "uncertain",
-        `reconciler: orphan pending payout (no queue signature) after ${DEAD_LETTER_AFTER_HOURS}h — manual review`,
-      );
-      if (flipped.length === 0) payoutsSkipped += 1;
-      else payoutsDeadLettered += 1;
-      continue;
-    }
 
-    let txInfo: Awaited<ReturnType<typeof connection.getTransaction>> = null;
-    try {
-      txInfo = await connection.getTransaction(row.queueSignature, {
-        maxSupportedTransactionVersion: 0,
+      // Was step A's withdraw queue tx errored on-chain? (Only checkable if submitted.)
+      let withdrawErrored = false;
+      if (row.queueSignature) {
+        try {
+          const tx = await connection.getTransaction(row.queueSignature, {
+            maxSupportedTransactionVersion: 0,
+          });
+          withdrawErrored = tx?.meta?.err != null;
+        } catch {
+          payoutsSkipped += 1;
+          continue;
+        }
+      }
+
+      const action = decidePayoutRecovery({
+        selfAtaMicros,
+        transferDone: row.payoutTransferSignature != null,
+        withdrawErrored,
+        agedOut,
       });
-    } catch {
-      payoutsSkipped += 1;
-      continue;
-    }
 
-    // T0-6: a withdrawal is observable, so queue-tx-ok confirms it — auto-clearing a
-    // stuck 'pending' that would otherwise lock the merchant out (one-open-payout).
-    const action = decideReconcileAction("payout", txInfo, { agedOut });
-    if (action === "leave_pending") {
+      if (action === "leave_pending") {
+        payoutsSkipped += 1;
+        continue;
+      }
+      if (action === "sweep_to_payout") {
+        // Step B (retry/resume): deliver the own-ATA funds to the payout wallet.
+        const swept = await sweepOwnAtaToPayout({
+          subject: "merchant",
+          subjectId: row.merchantId,
+          payoutOwner: row.destinationWallet,
+        });
+        if (!swept) {
+          payoutsSkipped += 1;
+          continue;
+        }
+        const flipped = await flip(
+          row.id,
+          "confirmed",
+          "reconciler: step-B sweep delivered to payout wallet",
+          {
+            payoutTransferSignature: swept.signature,
+            netUsdg: swept.amountMicros,
+          },
+        );
+        if (flipped.length === 0) payoutsSkipped += 1;
+        else payoutsConfirmed += 1;
+        continue;
+      }
+      if (action === "confirm") {
+        // own-ATA empty + transfer already recorded → cash-out delivered.
+        const flipped = await flip(
+          row.id,
+          "confirmed",
+          "reconciler: payout transfer already on-chain → confirmed",
+        );
+        if (flipped.length === 0) payoutsSkipped += 1;
+        else payoutsConfirmed += 1;
+        continue;
+      }
+      if (action === "dead_letter") {
+        const flipped = await flip(
+          row.id,
+          "uncertain",
+          `reconciler: payout unsettled after ${DEAD_LETTER_AFTER_HOURS}h — manual review`,
+        );
+        if (flipped.length === 0) payoutsSkipped += 1;
+        else payoutsDeadLettered += 1;
+        continue;
+      }
+      // fail — step A's withdraw errored and nothing landed; ETA intact, retryable.
+      const flipped = await flip(
+        row.id,
+        "failed",
+        "reconciler: withdraw errored, nothing debited — safe to retry",
+      );
+      if (flipped.length === 0) payoutsSkipped += 1;
+      else payoutsFailed += 1;
+    } catch (err) {
+      console.error(
+        `[cron/reconcile] payout=${row.id} recovery threw — left pending:`,
+        err instanceof Error ? err.message : err,
+      );
       payoutsSkipped += 1;
-      continue;
+    } finally {
+      await releaseLock(lockKey, lockToken);
     }
-    if (action === "confirm") {
-      const flipped = await flip(
-        row.id,
-        "confirmed",
-        "reconciler: withdraw queue tx on-chain → confirmed",
-      );
-      if (flipped.length === 0) payoutsSkipped += 1;
-      else payoutsConfirmed += 1;
-      continue;
-    }
-    if (action === "dead_letter") {
-      const flipped = await flip(
-        row.id,
-        "uncertain",
-        `reconciler: payout settlement unverified after ${DEAD_LETTER_AFTER_HOURS}h — manual review`,
-      );
-      if (flipped.length === 0) payoutsSkipped += 1;
-      else payoutsDeadLettered += 1;
-      continue;
-    }
-    // fail — withdraw queue tx errored; no cap to revert, merchant can retry.
-    const flipped = await flip(
-      row.id,
-      "failed",
-      "reconciler: withdraw queue tx failed on chain",
-    );
-    if (flipped.length === 0) payoutsSkipped += 1;
-    else payoutsFailed += 1;
   }
 
   return {

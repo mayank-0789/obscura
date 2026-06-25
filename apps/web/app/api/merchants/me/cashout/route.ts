@@ -5,7 +5,8 @@ import { apiError, apiOk } from "@/lib/api";
 import { merchantAuthGuard } from "@/lib/merchant-auth";
 import {
   getEncryptedBalance,
-  withdrawEtaIntoAta,
+  withdrawEtaIntoOwnAta,
+  sweepOwnAtaToPayout,
   ensureDestinationAta,
   fundSubjectAddressIfNeeded,
   deriveMerchantEtaAddress,
@@ -172,13 +173,13 @@ export async function POST(req: Request) {
       return apiError("server_error", "cash-out could not be started; safe to retry");
     }
 
-    // The withdraw itself. From here a thrown error is uncertain (ETA may already
-    // be debited) → 'uncertain' (manual review, never a blind retry).
+    // STEP A: Umbra withdraw ETA → the merchant's OWN ATA. The row stays 'pending'
+    // through step A — 'confirmed' means step B (delivery to the payout wallet)
+    // landed. A thrown error is 'uncertain' (ETA may already be debited).
     try {
-      const settlement = await withdrawEtaIntoAta({
+      const settlement = await withdrawEtaIntoOwnAta({
         subject: "merchant",
         subjectId: merchant.id,
-        destinationOwner: merchant.payoutWallet,
         amountMicros: netMicros,
       });
       const status = classifyCallback(settlement.callbackStatus);
@@ -188,41 +189,77 @@ export async function POST(req: Request) {
           queueSignature: settlement.queueSignature,
           callbackSignature: settlement.callbackSignature ?? null,
           callbackStatus: settlement.callbackStatus ?? null,
-          status,
-          // Only stamp on confirm; never null it back out.
-          ...(status === "confirmed" ? { confirmedAt: new Date() } : {}),
+          // pruned ⇒ ETA NOT debited ⇒ 'failed' (retryable); else stay 'pending'.
+          status: status === "failed" ? "failed" : "pending",
         })
         .where(eq(payouts.id, payoutId));
 
-      if (status === "confirmed") {
-        return apiOk({
-          payoutId,
-          status,
-          netUsdg: netMicros.toString(),
-          feeUsdg: feeMicros.toString(),
-          queueSignature: settlement.queueSignature,
-        });
-      }
       if (status === "failed") {
-        // pruned: MPC dropped before the callback, so the ETA debit did NOT
-        // land — safe to retry.
         return apiError(
           "signing_failed",
           "cash-out did not go through; your balance was not debited — safe to retry",
         );
       }
-      // pending/unknown: the debit may still land. Leave pending; reconcile resolves.
-      return apiError(
-        "signing_failed",
-        "cash-out is in flight; check payout status before retrying",
-      );
+      if (status !== "confirmed") {
+        // timed-out: the ETA debit may still land later (devnet showed ~5min lag).
+        // Leave pending; reconcile does step B once the own-ATA shows the funds.
+        return apiError(
+          "signing_failed",
+          "cash-out is in flight; check payout status before retrying",
+        );
+      }
     } catch (err) {
       await markPayout(payoutId, "uncertain", err);
       console.error(
-        `[cashout] merchant=${merchant.id} payout=${payoutId} withdraw failed (uncertain):`,
+        `[cashout] merchant=${merchant.id} payout=${payoutId} step-A withdraw failed (uncertain):`,
         err,
       );
       return apiError("server_error", "cash-out could not be confirmed; under review");
+    }
+
+    // STEP B: sweep the merchant's own ATA → the payout wallet. Step A debited the
+    // ETA, so funds are SAFE in the own-ATA from here — a step-B failure leaves the
+    // payout 'pending' (NOT failed/uncertain) and reconcile retries the sweep.
+    try {
+      const swept = await sweepOwnAtaToPayout({
+        subject: "merchant",
+        subjectId: merchant.id,
+        payoutOwner: merchant.payoutWallet,
+      });
+      if (!swept) {
+        // own-ATA empty right after a finalized withdraw — anomaly; let reconcile resolve.
+        return apiError(
+          "signing_failed",
+          "cash-out is in flight; check payout status before retrying",
+        );
+      }
+      await db
+        .update(payouts)
+        .set({
+          status: "confirmed",
+          payoutTransferSignature: swept.signature,
+          netUsdg: swept.amountMicros, // actual delivered (gross − Umbra fee)
+          feeUsdg: grossMicros - swept.amountMicros,
+          confirmedAt: new Date(),
+        })
+        .where(eq(payouts.id, payoutId));
+      return apiOk({
+        payoutId,
+        status: "confirmed",
+        netUsdg: swept.amountMicros.toString(),
+        feeUsdg: (grossMicros - swept.amountMicros).toString(),
+        transferSignature: swept.signature,
+      });
+    } catch (err) {
+      console.error(
+        `[cashout] merchant=${merchant.id} payout=${payoutId} step-B sweep failed ` +
+          "(funds safe in own-ATA; reconcile will retry):",
+        err,
+      );
+      return apiError(
+        "server_error",
+        "cash-out is settling; your funds are secured and delivery will complete shortly",
+      );
     }
   } finally {
     await releaseLock(lockKey, lockToken);

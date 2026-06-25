@@ -1,5 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { decideReconcileAction, decideDepositRecovery } from "../lib/reconcile";
+import {
+  decideReconcileAction,
+  decideDepositRecovery,
+  decidePayoutRecovery,
+} from "../lib/reconcile";
 
 // T0-1 (supersedes S1): a mixer spend has no public transfer, so reconcile confirms
 // off the queue tx (the signal the merchant SDK trusts). Error → per-kind action.
@@ -71,5 +75,48 @@ describe("decideDepositRecovery", () => {
 
   it("flags for review on a partial balance (ambiguous — never guess)", () => {
     expect(decideDepositRecovery(1_000_000n, 400_000n)).toBe("needs_review");
+  });
+});
+
+// Cash-out is two steps: A) Umbra withdraw ETA → the merchant's OWN ATA (the SDK
+// can't pay an arbitrary wallet), B) SPL-transfer that ATA → the payout wallet. The
+// merchant ATA is a transient holding spot (one-open-payout invariant keeps it
+// single-tenant). Recovery is driven by on-chain truth: funds in the own-ATA ⇒
+// step A landed, do step B; empty + transfer recorded ⇒ done; empty + none ⇒ step A
+// hasn't landed.
+describe("decidePayoutRecovery", () => {
+  const base = {
+    selfAtaMicros: 0n,
+    transferDone: false,
+    withdrawErrored: false,
+    agedOut: false,
+  };
+
+  it("sweeps to payout when the merchant's own ATA holds funds (step A landed)", () => {
+    expect(decidePayoutRecovery({ ...base, selfAtaMicros: 39_860_000n })).toBe(
+      "sweep_to_payout",
+    );
+  });
+
+  it("sweeps even if a transfer was recorded but funds remain (resume/residual)", () => {
+    expect(
+      decidePayoutRecovery({ ...base, selfAtaMicros: 5n, transferDone: true }),
+    ).toBe("sweep_to_payout");
+  });
+
+  it("confirms when the ATA is empty and the transfer was recorded (step B done)", () => {
+    expect(decidePayoutRecovery({ ...base, transferDone: true })).toBe("confirm");
+  });
+
+  it("fails when step A's queue tx errored and nothing landed (retryable)", () => {
+    expect(decidePayoutRecovery({ ...base, withdrawErrored: true })).toBe("fail");
+  });
+
+  it("leaves pending when step A is still in flight (empty ATA, not errored)", () => {
+    expect(decidePayoutRecovery(base)).toBe("leave_pending");
+  });
+
+  it("dead-letters an aged-out, unlanded withdraw for manual review", () => {
+    expect(decidePayoutRecovery({ ...base, agedOut: true })).toBe("dead_letter");
   });
 });

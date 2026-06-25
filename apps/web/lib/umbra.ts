@@ -30,6 +30,8 @@ import { getETAIntoATAWithdrawerFunction } from "@umbra-privacy/sdk/withdrawal";
 import {
   createAssociatedTokenAccountIdempotent,
   getAssociatedTokenAddressSync,
+  createTransferInstruction,
+  TOKEN_PROGRAM_ID,
 } from "@solana/spl-token";
 import type { U64 } from "@umbra-privacy/sdk/types";
 import {
@@ -321,35 +323,92 @@ export async function ensureDestinationAta(destinationOwner: string): Promise<vo
 }
 
 /**
- * Merchant cash-out: withdraw from the merchant's ETA to the payout wallet's USDC
- * ATA (must already exist — call `ensureDestinationAta` first). Merchant signs and
- * pays gas. Only `callbackStatus = 'finalized'` confirms the funds landed.
+ * Cash-out STEP A: Umbra withdraw ETA → the subject's OWN ATA. The SDK's withdrawer
+ * can only pay the signer's own ATA (the `destinationAddress` param is non-functional
+ * in rc.6 and removed in rc.9 — devnet-verified). Step B (`sweepOwnAtaToPayout`)
+ * delivers to the external payout wallet. Signer pays gas; only `finalized` confirms.
  */
-export async function withdrawEtaIntoAta(input: {
+export async function withdrawEtaIntoOwnAta(input: {
   subject: UmbraSubject;
   subjectId: string;
-  // base58 payout-wallet owner; SDK derives its ATA.
-  destinationOwner: string;
   amountMicros: bigint;
 }): Promise<MixerSettlement> {
   const mint = getStablecoinMint();
-  const ownerPubkey = new PublicKey(input.destinationOwner);
+  const ownPubkey = deriveKeypair(input.subject, input.subjectId).publicKey;
   const startedAt = Date.now();
 
   const client = await buildSubjectUmbraClient(input.subject, input.subjectId);
   const withdraw = getETAIntoATAWithdrawerFunction({ client });
+  // rc.6 ignores the first arg (funds always go to the signer's ATA); pass the
+  // subject's own address so it's a valid, honest value.
   const result = await withdraw(
-    address(ownerPubkey.toBase58()),
+    address(ownPubkey.toBase58()),
     address(mint.toBase58()),
     input.amountMicros as U64,
   );
   const settlement = adaptSettlement(result);
   console.info(
-    `[umbra/withdraw] ${input.subject}=${input.subjectId} → ${shortAddr(input.destinationOwner)} ` +
-      `took=${Date.now() - startedAt}ms ` +
-      `queueSig=${settlement.queueSignature} ` +
-      `callbackSig=${settlement.callbackSignature ?? "(none)"} ` +
+    `[umbra/withdraw-A] ${input.subject}=${input.subjectId} → own ATA ` +
+      `took=${Date.now() - startedAt}ms queueSig=${settlement.queueSignature} ` +
       `callbackStatus=${settlement.callbackStatus ?? "(none)"}`,
   );
   return settlement;
+}
+
+/**
+ * Cash-out STEP B: sweep the subject's OWN ATA → the external payout wallet's ATA,
+ * signed by the subject's derived keypair (gas from its SOL float). Transfers the
+ * FULL current ATA balance (resumable/idempotent — the one-open-payout invariant
+ * keeps the ATA single-tenant). Returns null if the ATA is empty (nothing to sweep).
+ * Ensures the payout ATA exists first (idempotent, treasury pays rent).
+ */
+export async function sweepOwnAtaToPayout(input: {
+  subject: UmbraSubject;
+  subjectId: string;
+  payoutOwner: string;
+}): Promise<{ signature: string; amountMicros: bigint } | null> {
+  const connection = getConnection();
+  const mint = getStablecoinMint();
+  const subjectKp = deriveKeypair(input.subject, input.subjectId);
+  const ownAta = getAssociatedTokenAddressSync(mint, subjectKp.publicKey, true);
+
+  let amountMicros: bigint;
+  try {
+    amountMicros = BigInt((await connection.getTokenAccountBalance(ownAta)).value.amount);
+  } catch {
+    amountMicros = 0n;
+  }
+  if (amountMicros <= 0n) return null;
+
+  // Signer pays gas — top up first so this works standalone (e.g. from reconcile).
+  await fundSubjectAddressIfNeeded(subjectKp.publicKey.toBase58());
+  await ensureDestinationAta(input.payoutOwner);
+  const payoutAta = getAssociatedTokenAddressSync(mint, new PublicKey(input.payoutOwner), true);
+
+  const tx = new Transaction().add(
+    createTransferInstruction(
+      ownAta,
+      payoutAta,
+      subjectKp.publicKey,
+      amountMicros,
+      [],
+      TOKEN_PROGRAM_ID,
+    ),
+  );
+  const signature = await sendAndConfirmTransaction(connection, tx, [subjectKp]);
+  console.info(
+    `[umbra/withdraw-B] ${input.subject}=${input.subjectId} swept ${amountMicros} ` +
+      `→ ${shortAddr(input.payoutOwner)} sig=${signature}`,
+  );
+  return { signature, amountMicros };
+}
+
+/** Subject's own-ATA balance in micros (the transient cash-out holding spot). */
+export async function getOwnAtaBalanceMicros(input: {
+  subject: UmbraSubject;
+  subjectId: string;
+}): Promise<bigint> {
+  return getDepositAtaBalanceMicros(
+    deriveSubjectEtaAddress(input.subject, input.subjectId),
+  );
 }

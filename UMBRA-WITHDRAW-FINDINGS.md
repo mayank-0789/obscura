@@ -1,5 +1,18 @@
 # Umbra SDK — Withdrawal Capability: Verified Findings
 
+> **RESOLVED on devnet 2026-06-26 (dUSDC, rc.6).** Question #1 below is answered:
+> `destinationAddress` is **IGNORED** — the direct withdrawer always pays the
+> **signer's own ATA**. Traced in the compiled SDK (`buildWithdrawalData` never reads
+> it; the only recipient account is `userSplAta`), and confirmed by the official
+> **rc.9 deleting the param from the signature entirely**. So a one-hop withdraw to an
+> arbitrary payout wallet is impossible on this path.
+> **FIX (implemented + devnet-verified): two-step cash-out** — (A) `withdrawEtaIntoOwnAta`
+> (ETA → merchant's own ATA), (B) `sweepOwnAtaToPayout` (merchant-signed SPL transfer
+> own-ATA → payout wallet). Reconcile resumes either step from on-chain truth.
+> Measured fees (corrects "fee = 0" below): **withdrawal protocol fee = 57/16384 ≈
+> 0.35%** (`getHardcodedWithdrawalProtocolFeeProvider` = 57, NOT 0); deposit 0;
+> create-UTXO/spend 57 (borne by the merchant — receives net); claim 0; relayer 0.
+
 > For the merchant cash-out feature. Verified against `@umbra-privacy/sdk@5.0.0-rc.6`
 > type definitions (`.d.ts` — source of truth) + `API.md` + README, with exact
 > citations. **No money-out code should be written until the "Must verify on
