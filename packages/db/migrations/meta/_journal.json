@@ -71,6 +71,27 @@
       "when": 1782139467416,
       "tag": "0009_dizzy_molten_man",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1782410584210,
+      "tag": "0010_right_the_executioner",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1782411703041,
+      "tag": "0011_eminent_may_parker",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1782411703042,
+      "tag": "0012_umbra_status_not_null",
+      "breakpoints": true
     }
   ]
 }

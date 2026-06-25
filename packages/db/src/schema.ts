@@ -55,6 +55,9 @@ export const webhookProvider = pgEnum("webhook_provider", [
 
 // 'deregistered' is forward-compat for Umbra; not exposed today.
 export const umbraAccountStatus = pgEnum("umbra_account_status", [
+  // T1-3: in-progress state — row exists before funding/registration completes,
+  // so a crash can't strand SOL at an unsaved address. Only 'active' may transact.
+  "registering",
   "active",
   "deregistered",
 ]);
@@ -94,7 +97,9 @@ export const agents = pgTable(
     // Solana pubkey of the agent's Umbra-side keypair (derived server-side via HMAC).
     etaAddress: text("eta_address").notNull(),
     status: agentStatus("status").notNull().default("active"),
-    umbraStatus: umbraAccountStatus("umbra_status"),
+    umbraStatus: umbraAccountStatus("umbra_status")
+      .notNull()
+      .default("registering"),
     umbraRegisteredAt: timestamp("umbra_registered_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -231,8 +236,13 @@ export const merchants = pgTable(
     dodoAccountId: text("dodo_account_id"),
     // Cash-out destination wallet (owner address) the merchant withdraws ETA→ATA to.
     payoutWallet: text("payout_wallet"),
-    umbraStatus: umbraAccountStatus("umbra_status"),
+    umbraStatus: umbraAccountStatus("umbra_status")
+      .notNull()
+      .default("registering"),
     umbraRegisteredAt: timestamp("umbra_registered_at", { withTimezone: true }),
+    // T0-4: claim-daemon fairness cursor. NULL = never swept → sorts first
+    // (ORDER BY ... ASC NULLS FIRST) so no merchant is starved past the batch limit.
+    lastClaimSweptAt: timestamp("last_claim_swept_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
