@@ -48,11 +48,15 @@
 > (monitor alerts on stale claim-daemon heartbeat), T1-12 (Helius 503 retries whole
 > batch if ANY event needs it), T1-13 (umbraStatus NOT NULL default 'registering';
 > migrations 0011+0012, split for the PG enum-in-txn rule).
-> - **T1-6 DELIBERATELY DEFERRED** — pre-batch nullifier filtering needs the SDK's
->   burnable-note identifier confirmed on devnet; a speculative filter could strand
->   merchant funds. Current behavior is NOT data-loss (benign spent-nullifier rejects
->   are handled; claimed notes drop out of the scan once finalized) — only transient
->   throughput loss during indexer lag. Fix after the devnet probe.
+> - **T1-6 DONE** — claim-daemon now claims ONE note per burn call instead of the
+>   SDK's ≤4-note batches, so a spent-nullifier note (re-seen during indexer lag) only
+>   rejects itself and never poisons fresh notes. Chose this over a leafIndex filter:
+>   the scanned note exposes `leafIndex` but NOT `treeIndex`, so matching the batch's
+>   `treeIndex:leafIndex` id is impossible and leafIndex-alone risks cross-tree
+>   collisions → skipping a legit note → stranded funds. Bounded `NOTES_PER_MERCHANT_PER_TICK`.
+> - **"Spend-fee cap accounting" was a PHANTOM item** — devnet measured the agent
+>   debited EXACTLY the payment amount (cap debit == ETA debit, in sync); the 0.35%
+>   spend fee is borne by the MERCHANT (handled in the `/balance` net-of-fee fix). Removed.
 > - **CROSS-CONSISTENCY found:** merchant provisioning (`lib/merchants.ts`) has the
 >   SAME T1-3 orphan ordering (fund/register before insert) — apply the T1-3 fix there
 >   too for parity. Minor: a synchronously-confirmed spend in the sign route emits no
