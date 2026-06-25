@@ -1,6 +1,7 @@
 import "server-only";
-import { and, countDistinct, desc, eq, sql } from "drizzle-orm";
-import { db, transactions, type Transaction } from "@/lib/db";
+import { and, countDistinct, desc, eq, ne, sql } from "drizzle-orm";
+import { db, transactions, payouts, type Transaction } from "@/lib/db";
+import { computeAvailableMicros } from "@/lib/withdrawal-fee";
 
 // Earnings = confirmed spends addressed to this merchant ("payments received").
 // NOT the spendable balance — the claim daemon sweeps notes async, so the real
@@ -38,6 +39,47 @@ export async function getMerchantStats(
     uniquePayersCount: row?.uniquePayers ?? 0,
     totalEarnedUsdg: row?.totalEarned ?? "0",
     thisMonthEarnedUsdg: row?.thisMonthEarned ?? "0",
+  };
+}
+
+/** Ledger-derived earnings + available-to-withdraw (6-dec micros, as strings).
+ *  available = confirmed earnings − non-failed payouts. Computed from our own
+ *  records (instant, no RPC), NOT the on-chain ETA — the ETA reads ~0 until a
+ *  cash-out claims notes in, so it would under-report. The cash-out route still
+ *  gates against the real ETA as the money-out safety check. */
+export async function getMerchantWithdrawable(input: {
+  merchantId: string;
+  etaAddress: string;
+}): Promise<{ earnedUsdg: string; availableUsdg: string }> {
+  const [earnedRow] = await db
+    .select({
+      earned: sql<string>`coalesce(sum(${transactions.amountUsdg}), 0)::text`,
+    })
+    .from(transactions)
+    .where(
+      and(
+        eq(transactions.counterparty, input.etaAddress),
+        eq(transactions.kind, "spend"),
+        eq(transactions.status, "confirmed"),
+      ),
+    );
+
+  // Everything not 'failed' is money already taken or in-flight (a failed payout
+  // never debited the ETA, so it must NOT reduce available).
+  const [committedRow] = await db
+    .select({
+      committed: sql<string>`coalesce(sum(${payouts.grossUsdg}), 0)::text`,
+    })
+    .from(payouts)
+    .where(
+      and(eq(payouts.merchantId, input.merchantId), ne(payouts.status, "failed")),
+    );
+
+  const earned = BigInt(earnedRow?.earned ?? "0");
+  const committed = BigInt(committedRow?.committed ?? "0");
+  return {
+    earnedUsdg: earned.toString(),
+    availableUsdg: computeAvailableMicros(earned, committed).toString(),
   };
 }
 

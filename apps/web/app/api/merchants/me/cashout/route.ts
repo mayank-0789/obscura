@@ -15,6 +15,7 @@ import {
   EXIT_FEE_BPS,
   maxWithdrawableMicros,
   UMBRA_PROTOCOL_FEE_BPS_16384,
+  MIN_WITHDRAWAL_MICROS,
 } from "@/lib/withdrawal-fee";
 import { classifyCallback } from "@/lib/settlement";
 import { tryAcquireLock, releaseLock, hasRedis } from "@/lib/ratelimit";
@@ -69,6 +70,15 @@ export async function POST(req: Request) {
   }
 
   const grossMicros = BigInt(body.amountUsdc) * 1_000_000n;
+
+  // Enforce a minimum so the slow per-cashout claim is a rare event and the
+  // withdrawal always dwarfs its gas + Umbra protocol fee.
+  if (grossMicros < MIN_WITHDRAWAL_MICROS) {
+    return apiError(
+      "bad_request",
+      `minimum cash-out is ${MIN_WITHDRAWAL_MICROS / 1_000_000n} USDC`,
+    );
+  }
 
   // Per-merchant lock: never let two cash-outs for one merchant run concurrently.
   const lockKey = `cashout:merchant:${merchant.id}`;

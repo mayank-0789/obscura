@@ -1,6 +1,11 @@
 // Merchant cash-out (EXIT) fee math. Pure/dependency-free for easy unit tests.
 const BPS_DENOM = 10_000n;
 
+// Minimum cash-out (6-dec micros). Batches the slow per-cashout claim into a rare
+// event and ensures every withdrawal dwarfs its gas + ~0.35% Umbra protocol fee.
+// TODO: an admin escape-hatch to waive this for account closure / sub-min balances.
+export const MIN_WITHDRAWAL_MICROS = 100_000_000n; // $100.00
+
 // Exit fee (bps) at the ETA→ATA boundary; 0 = off. Before enabling, add a job
 // to sweep the retained feeMicros from the merchant ETA to Obscura's fee ETA.
 export const EXIT_FEE_BPS = 0n;
@@ -13,6 +18,18 @@ export function splitWithdrawal(grossMicros: bigint): {
   if (grossMicros <= 0n) throw new Error("withdrawal amount must be positive");
   const feeMicros = (grossMicros * EXIT_FEE_BPS) / BPS_DENOM;
   return { netMicros: grossMicros - feeMicros, feeMicros };
+}
+
+// Merchant "available to withdraw" = confirmed earnings minus everything already
+// committed to payouts (pending + uncertain + confirmed). Floored at 0 so a fee/
+// rounding edge can never show a negative. Derived from our ledger, NOT the ETA —
+// the ETA stays empty until a cash-out claims notes in, so it'd under-report.
+export function computeAvailableMicros(
+  earnedMicros: bigint,
+  committedMicros: bigint,
+): bigint {
+  const available = earnedMicros - committedMicros;
+  return available > 0n ? available : 0n;
 }
 
 // T1-5: Umbra's OWN protocol fee on a withdrawal, in basis points over a 16384

@@ -4,7 +4,23 @@ import {
   EXIT_FEE_BPS,
   maxWithdrawableMicros,
   UMBRA_PROTOCOL_FEE_BPS_16384,
+  computeAvailableMicros,
 } from "../lib/withdrawal-fee";
+
+describe("computeAvailableMicros", () => {
+  it("is earned minus committed payouts", () => {
+    expect(computeAvailableMicros(100_000_000n, 30_000_000n)).toBe(70_000_000n);
+  });
+  it("is 0 when everything is committed", () => {
+    expect(computeAvailableMicros(100_000_000n, 100_000_000n)).toBe(0n);
+  });
+  it("floors at 0 (never negative) if committed somehow exceeds earned", () => {
+    expect(computeAvailableMicros(100_000_000n, 120_000_000n)).toBe(0n);
+  });
+  it("equals earned when nothing has been withdrawn", () => {
+    expect(computeAvailableMicros(100_000_000n, 0n)).toBe(100_000_000n);
+  });
+});
 
 // T1-5: Umbra's MPC requires balance >= amount + protocolFee (rate / 16384). A
 // full-balance cash-out therefore fails. maxWithdrawableMicros reserves headroom

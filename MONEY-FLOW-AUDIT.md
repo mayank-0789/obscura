@@ -27,6 +27,17 @@
 >   the devnet probe — re-moving money is where a wrong assumption double-spends.)
 > - **STILL OPEN (Tier-0):** T0-3 (cron scheduler infra — Railway/QStash, mostly not code).
 >
+> **BETA-FACING CODE landed 2026-06-26 (code; web 65 tests):** min-withdrawal $100
+> (`MIN_WITHDRAWAL_MICROS`, cash-out rejects below it); `/balance` rewritten to return
+> ledger-derived `earnedUsdg` + `availableUsdg` (confirmed earnings − non-failed
+> payouts, via `getMerchantWithdrawable`/`computeAvailableMicros`) instead of the ETA
+> (no per-poll RPC; cash-out still gates on the real ETA); merchant T1-3 parity —
+> `provisionMerchant` inserts 'registering' first → setup → flip 'active', with a
+> resume path for a row left 'registering'. Agent gas: two-watermark refill band
+> (0.02/0.05) + best-effort top-up on the spend path. STILL OPEN: admin waive for the
+> min-withdrawal; reflecting the spend fee in cap accounting; frontend (earned vs
+> available display).
+>
 > **TIER-1 first pass landed 2026-06-26 (code; typecheck-clean; web 61 tests).** DONE:
 > T1-1 (treasury-SOL monitor + alert), T1-2 (agent SOL refill before deposit sweep),
 > T1-3 (agent provisioning inserts 'registering' row first, then flips 'active'),
