@@ -22,9 +22,8 @@ describe("computeAvailableMicros", () => {
   });
 });
 
-// T1-5: Umbra's MPC requires balance >= amount + protocolFee (rate / 16384). A
-// full-balance cash-out therefore fails. maxWithdrawableMicros reserves headroom
-// so the requested gross + Umbra's fee always fits inside the balance.
+// T1-5: the MPC needs balance >= amount + fee (rate/16384), so maxWithdrawableMicros
+// reserves headroom — gross + fee always fits the balance.
 describe("maxWithdrawableMicros", () => {
   const RATE = UMBRA_PROTOCOL_FEE_BPS_16384;
 

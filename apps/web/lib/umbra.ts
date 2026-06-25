@@ -128,11 +128,8 @@ export async function registerSubjectOnUmbra(
   return sigs;
 }
 
-// Two watermarks (hysteresis), so calling this before every gas op doesn't top off
-// pennies on every call: only refill once the tank drops BELOW the threshold, then
-// fill all the way UP to the target. The gap is one chunky refill's worth of runway.
-// THRESHOLD is ~100× a (pessimistic) per-op gas cost, so an op never runs dry between
-// checks. Tune once the devnet probe gives the real per-op lamports.
+// Hysteresis so calling this per-op doesn't top off pennies: refill only below the
+// threshold, fill to the target. THRESHOLD ≫ one op's gas. Tune after the devnet probe.
 const SUBJECT_SOL_REFILL_TARGET = 0.05 * LAMPORTS_PER_SOL; // fill up to here
 const SUBJECT_SOL_REFILL_THRESHOLD = 0.02 * LAMPORTS_PER_SOL; // only refill below here
 
@@ -229,10 +226,8 @@ export async function selfDepositAtaIntoEta(input: {
   return settlement;
 }
 
-/** On-chain USDC balance of a subject's deposit ATA, in micros. Missing/unfunded
- *  ATA → 0n. Used by the T0-5 re-sweep guard: only re-run an ATA→ETA sweep when the
- *  funds are still physically in the ATA, so a sweep that already landed can't be
- *  re-applied against a later deposit. */
+/** On-chain USDC balance of a subject's deposit ATA, in micros (missing ATA → 0n).
+ *  T0-5 re-sweep guard: only re-sweep while funds are still in the ATA. */
 export async function getDepositAtaBalanceMicros(
   etaAddress: string,
 ): Promise<bigint> {

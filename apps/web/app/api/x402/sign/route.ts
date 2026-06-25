@@ -163,11 +163,8 @@ async function performSign(input: {
     );
   }
 
-  // T1-4: debit the cap and INSERT the pending row in ONE transaction. A crash
-  // between them would otherwise leave the cap moved with no row → invisible to
-  // reconcile and never refunded. The mixer call stays OUTSIDE the tx (it's a slow
-  // network op). A duplicate (no row) throws to roll the debit back — so no manual
-  // revert, and no charge for a dupe.
+  // T1-4: debit cap + INSERT in ONE transaction, else a crash between them moves the
+  // cap with no row. Mixer call stays outside (slow). Duplicate throws to roll back.
   const DUPLICATE = Symbol("duplicate");
   let pendingTxId: string;
   try {
@@ -220,12 +217,8 @@ async function performSign(input: {
   }
 
   try {
-    // The note-create is agent-gas-paid, and spends (unlike deposits) don't
-    // otherwise refill the agent's SOL — so top up here too, or a high-frequency
-    // agent drains its tank between deposits and its spends start failing.
-    // Best-effort: a refill hiccup must never fail a call the agent could pay for;
-    // the band means this only touches treasury when genuinely low (~rare). The
-    // added latency is noise next to the multi-second MPC note-create.
+    // Spends are gas-paid but (unlike deposits) don't refill, so top up here too.
+    // Best-effort: a refill hiccup must never fail a call the agent could pay for.
     try {
       await fundSubjectAddressIfNeeded(agent.etaAddress);
     } catch (err) {
@@ -273,11 +266,8 @@ async function performSign(input: {
     }
 
     if (settlement === "pending") {
-      // T0-2: timed-out/unknown — the queue tx is on-chain, so the merchant SDK
-      // can already verify it (it grants on queue-tx-without-error), and the cap
-      // is held so issuing the header can't double-spend. DON'T bail: fall through
-      // and return the header so the agent can complete the call it paid for.
-      // Reconcile confirms the row async (T0-1). The row stays 'pending' here.
+      // T0-2: queue tx is on-chain (merchant SDK can verify it) and the cap is held,
+      // so don't bail — fall through and return the header; reconcile confirms async.
       console.warn(
         `[x402/sign] tx=${pendingTxId} agent=${agent.id} ` +
           `callbackStatus=${result.callbackStatus ?? "(none)"} ` +

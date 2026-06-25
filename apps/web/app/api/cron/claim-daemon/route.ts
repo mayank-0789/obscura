@@ -94,9 +94,8 @@ export async function GET(req: Request): Promise<Response> {
     }
     try {
       summaries.push(await claimForMerchant(m.id));
-      // Advance the fairness cursor whether or not notes were claimed, so the
-      // next tick moves on to other merchants (persistent failures surface via
-      // failedBatches in the summary / monitor, not by re-pinning this merchant).
+      // Advance the fairness cursor regardless, so the next tick rotates to other
+      // merchants (persistent failures surface via failedBatches, not by re-pinning).
       await db
         .update(merchants)
         .set({ lastClaimSweptAt: new Date() })
@@ -106,9 +105,8 @@ export async function GET(req: Request): Promise<Response> {
     }
   }
 
-  // T1-9: record a liveness heartbeat (the monitor alerts if this goes stale) and
-  // return non-200 when any merchant's batch failed, so the scheduler (QStash)
-  // sees the failure + retries/alerts instead of a silently-green 200.
+  // T1-9: stamp a liveness heartbeat (monitor alerts if stale) + return non-200 on
+  // any failed batch so the scheduler retries/alerts instead of a silently-green 200.
   await recordHeartbeat("claim-daemon");
   const failedBatches = summaries.reduce((n, s) => n + s.failedBatches, 0);
 

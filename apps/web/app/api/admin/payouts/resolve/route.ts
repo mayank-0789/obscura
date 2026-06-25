@@ -10,10 +10,8 @@ import { constantTimeEqual } from "@/lib/secure-compare";
 //   writeoff — it did not (balance intact) → safe for the merchant to retry.
 // Either way the row leaves the blocking state, unblocking the one-open-payout rule.
 //
-// T0-6: accepts 'pending' as well as 'uncertain'. Reconcile auto-confirms the
-// common pending case off the queue tx; this is the break-glass for a pending the
-// cron can't resolve (no queue sig, RPC dead) that would otherwise lock the
-// merchant out forever via the one-open-payout invariant.
+// T0-6: accepts 'pending' too, not just 'uncertain' — break-glass for a pending the
+// reconcile cron can't resolve, which would else lock the merchant out forever.
 //
 // SAFETY: only 'writeoff' after verifying on-chain the ETA was NOT debited,
 // else the merchant's retry double-withdraws.

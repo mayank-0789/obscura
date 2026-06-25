@@ -1,9 +1,8 @@
 // Merchant cash-out (EXIT) fee math. Pure/dependency-free for easy unit tests.
 const BPS_DENOM = 10_000n;
 
-// Minimum cash-out (6-dec micros). Batches the slow per-cashout claim into a rare
-// event and ensures every withdrawal dwarfs its gas + ~0.35% Umbra protocol fee.
-// TODO: an admin escape-hatch to waive this for account closure / sub-min balances.
+// Minimum cash-out (6-dec micros): makes the slow claim rare + dwarfs gas/fees.
+// TODO: admin waive for account closure / sub-min balances.
 export const MIN_WITHDRAWAL_MICROS = 100_000_000n; // $100.00
 
 // Exit fee (bps) at the ETA→ATA boundary; 0 = off. Before enabling, add a job
@@ -20,10 +19,8 @@ export function splitWithdrawal(grossMicros: bigint): {
   return { netMicros: grossMicros - feeMicros, feeMicros };
 }
 
-// Merchant "available to withdraw" = confirmed earnings minus everything already
-// committed to payouts (pending + uncertain + confirmed). Floored at 0 so a fee/
-// rounding edge can never show a negative. Derived from our ledger, NOT the ETA —
-// the ETA stays empty until a cash-out claims notes in, so it'd under-report.
+// "Available to withdraw" = confirmed earnings − non-failed payouts, floored at 0.
+// From our ledger, NOT the ETA (which reads ~0 until a cash-out claims notes in).
 export function computeAvailableMicros(
   earnedMicros: bigint,
   committedMicros: bigint,
@@ -32,27 +29,20 @@ export function computeAvailableMicros(
   return available > 0n ? available : 0n;
 }
 
-// T1-5: Umbra's OWN protocol fee on a withdrawal, in basis points over a 16384
-// denominator (Umbra's BPS_DIVISOR = 2^14, NOT 10000). VERIFIED against the SDK's
-// `getHardcodedWithdrawalProtocolFeeProvider` = 57 (≈0.35%). We reserve at 64 (>57)
-// so an upward on-chain FeeSchedule change can't make a full-balance cash-out fail —
-// erring high only leaves a little dust; erring low strands the fee tail.
-// (Deposit + claim protocol fees are 0 per the SDK providers, so only spend and
-// withdrawal are charged. Confirm the live on-chain FeeSchedule before mainnet.)
+// T1-5: Umbra withdrawal protocol fee over a 16384 denom (SDK default 57 ≈0.35%);
+// we reserve at 64 (>57) so an upward on-chain change can't fail a full-balance cash-out.
 const UMBRA_FEE_DENOM = 16384n;
 export const UMBRA_PROTOCOL_FEE_BPS_16384 = 64n;
 
-// Largest gross a merchant can cash out so that gross + Umbra's protocol fee still
-// fits inside their ETA balance. The MPC verifies balance >= amount + fee, so
-// withdrawing the full balance would fail and strand the fee-sized tail.
+// Largest gross cash-out where gross + Umbra fee still fits the ETA balance (the MPC
+// verifies balance >= amount + fee), so a full-balance withdraw can't strand the tail.
 export function maxWithdrawableMicros(
   balanceMicros: bigint,
   protocolFeeBps16384: bigint,
 ): bigint {
   if (balanceMicros <= 0n) return 0n;
   if (protocolFeeBps16384 <= 0n) return balanceMicros;
-  // Reserve fee-on-the-full-balance (strictly ≥ fee-on-net) + 1 micro for ceil
-  // rounding. Conservative on purpose: never let the MPC fail for lack of headroom.
+  // Reserve fee-on-full-balance (≥ fee-on-net) + 1 micro for ceil rounding.
   const reserve =
     (balanceMicros * protocolFeeBps16384 + (UMBRA_FEE_DENOM - 1n)) /
       UMBRA_FEE_DENOM +

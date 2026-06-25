@@ -70,10 +70,8 @@ export async function POST(req: Request) {
       `eta=${etaAddress.slice(0, 6)}… → inserting row (registering)`,
   );
 
-  // T1-3: insert the row FIRST (umbraStatus 'registering'), THEN fund+register on
-  // Umbra, THEN flip to 'active'. If the on-chain setup fails, the row stays
-  // 'registering' (can't transact — money model gates on 'active') instead of
-  // orphaning treasury SOL at an address whose agentId was never persisted.
+  // T1-3: insert ('registering') BEFORE fund/register, then flip 'active'. A failed
+  // setup leaves a non-transacting 'registering' row, not orphaned treasury SOL.
   let agent: Agent;
   try {
     agent = await insertAgentRows({

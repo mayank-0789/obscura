@@ -100,11 +100,8 @@ export async function POST(req: Request) {
     }
   }
 
-  // T1-12: if ANY event still needs retry, 503 the whole batch so Helius
-  // redelivers it. Re-processing is idempotent — already-claimed events return
-  // "skipped" on the webhook-log conflict, and the unmatched one released its
-  // claim so it re-attempts. (Old `&& processed === 0` silently dropped a
-  // pending-match in a partially-processed batch.)
+  // T1-12: if ANY event needs retry, 503 the whole batch — re-processing is
+  // idempotent via the webhook-log claim (was `&& processed === 0`, which dropped some).
   if (retryNeeded) {
     return new Response(
       JSON.stringify({ status: "retry", reason: "pending_match_race_window" }),
@@ -172,9 +169,8 @@ async function handleEvent(
   try {
     let matched = 0;
     for (const transfer of stablecoinTransfers) {
-      // Only inbound direct deposits (→ agent address) are observable here. A
-      // mixer spend emits no agent→merchant transfer, so it's confirmed by the
-      // reconcile cron off its queue tx (T0-1), not by this webhook.
+      // Only inbound deposits are observable; a mixer spend has no transfer, so
+      // reconcile confirms it off its queue tx (T0-1), not this webhook.
       if (await handleDeposit(event.signature, transfer)) matched += 1;
     }
 

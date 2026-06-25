@@ -210,11 +210,8 @@ export async function GET(req: Request): Promise<Response> {
       continue;
     }
 
-    // resweep — a deposit whose ATA→ETA sweep queue tx errored. The USDC is still
-    // in the agent ATA, so this is recoverable, NOT terminal. Mark uncertain so it's
-    // surfaced and resolvable (T1-10: never mark a deposit terminally `failed`).
-    // TODO(T0-5): auto re-run selfDepositAtaIntoEta here (with an on-chain ATA-balance
-    // check + agent SOL refill) once validated on devnet; until then admin-resolvable.
+    // resweep — errored deposit sweep: funds still in the ATA, so recoverable, not
+    // terminal. Mark uncertain (T1-10); recoverStrandedDeposits re-runs the sweep.
     if (action === "resweep") {
       const flipped = await db
         .update(transactions)
@@ -268,12 +265,11 @@ export async function GET(req: Request): Promise<Response> {
     failed += 1;
   }
 
-  // Payouts live in their own table — reconcile them too. A crash between the
-  // ETA debit and the row update strands the merchant in 'pending' and (via the
-  // one-open-payout invariant) blocks all their future cash-outs.
+  // Payouts: a crash between the ETA debit and the row update strands 'pending',
+  // which blocks the merchant's future cash-outs (one-open-payout invariant).
   const payoutSummary = await reconcilePayouts(connection);
 
-  // T0-5: actually recover stranded deposits (sweep ATA→ETA that never completed).
+  // T0-5: recover stranded deposits (sweep that never completed).
   const resweepSummary = await recoverStrandedDeposits();
 
   return apiOk({
@@ -290,10 +286,8 @@ export async function GET(req: Request): Promise<Response> {
   });
 }
 
-// T0-5: re-run the ATA→ETA sweep for deposits stranded in 'uncertain'. Guarded by
-// the on-chain ATA balance (decideDepositRecovery) so funds that already moved are
-// never re-swept — that would mis-credit a later deposit. Bounded per tick (MPC is
-// slow) and per-tx locked so two overlapping runs can't sweep the same ATA twice.
+// T0-5: re-run the sweep for deposits stranded in 'uncertain', guarded by the ATA
+// balance (decideDepositRecovery). Bounded per tick + per-tx locked (MPC is slow).
 async function recoverStrandedDeposits(): Promise<{
   reswept: number;
   resweepAttempted: number;
@@ -472,9 +466,8 @@ async function reconcilePayouts(connection: Connection): Promise<{
       continue;
     }
 
-    // T0-6: a withdrawal IS an observable transfer (ETA→wallet), so the queue tx
-    // on-chain without error confirms it — auto-clears a stuck 'pending' that
-    // would otherwise lock the merchant out via the one-open-payout invariant.
+    // T0-6: a withdrawal is observable, so queue-tx-ok confirms it — auto-clearing a
+    // stuck 'pending' that would otherwise lock the merchant out (one-open-payout).
     const action = decideReconcileAction("payout", txInfo, { agedOut });
     if (action === "leave_pending") {
       payoutsSkipped += 1;

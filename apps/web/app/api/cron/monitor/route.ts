@@ -124,9 +124,8 @@ export async function GET(req: Request): Promise<Response> {
     console.error("[monitor] treasury balance check failed:", err);
   }
 
-  // T1-11: a stale claim-daemon heartbeat = merchant earnings aren't being swept
-  // into spendable balance (the root cause of unswept earnings). null = no Redis
-  // (dev) → skip.
+  // T1-11: a stale daemon heartbeat = earnings aren't being swept to spendable.
+  // null = no Redis (dev) → skip.
   const claimDaemonAgeMs = await heartbeatAgeMs("claim-daemon");
   const claimDaemonStale =
     claimDaemonAgeMs !== null && claimDaemonAgeMs > CLAIM_DAEMON_STALE_MS;

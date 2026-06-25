@@ -142,17 +142,14 @@ export async function provisionMerchant(
     return { merchant: winner, created: false, apiKey: null };
   }
 
-  // We own the 'registering' row — now fund + register, then flip to 'active'.
-  // A failure here leaves the row 'registering' (resumable above), NOT orphaned SOL.
+  // Fund + register + flip 'active'. A failure leaves it 'registering' (resumable), not orphaned.
   const activeRow = await finishMerchantSetup(insertedRow);
   console.info(
     `[merchants/provision] ✓ merchant=${activeRow.id} eta=${activeRow.etaAddress} active`,
   );
 
-  // Mint the key AFTER setup so a setup failure can't lose the plaintext. (If a
-  // resume path activates a row that never got a key, the merchant mints one via
-  // POST /api/merchants/me/keys.) Outside any batch: a race-loser's row is dropped,
-  // which would FK-trip a same-batch key insert.
+  // Mint the key AFTER setup so a failure can't lose the plaintext (a keyless resume
+  // recovers via POST /api/merchants/me/keys). Outside any batch — a race-loser FK-trips.
   const apiKey = generateMerchantApiKey();
   let initialKeyMinted = false;
   try {

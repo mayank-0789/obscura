@@ -40,9 +40,8 @@ export function checkEnvConsistency(c: EnvConsistencyInput): {
       "NODE_ENV=production but ALERT_WEBHOOK_URL is not set — stuck-money alerts would degrade to console-only with nobody paged",
     );
 
-  // T1-8: the seed derives every keypair and decrypts every balance. It can't be
-  // rotated without losing funds, so we WARN (never hard-fail — that could reject a
-  // live seed and tempt a catastrophic rotation) when it looks low-entropy.
+  // T1-8: WARN (never hard-fail) on a low-entropy seed — it's the un-rotatable apex
+  // key, so rejecting a live one could tempt a fund-losing rotation.
   if (c.seedSecret !== undefined && looksLowEntropy(c.seedSecret))
     warnings.push(
       "UMBRA_AGENT_SEED_SECRET looks short/low-entropy — it is the apex key for all derivations. Generate with `openssl rand -base64 48`. (Cannot rotate without losing funds.)",

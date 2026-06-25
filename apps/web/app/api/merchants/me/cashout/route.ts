@@ -109,9 +109,8 @@ export async function POST(req: Request) {
 
     // Gate against the on-chain ETA balance — the true settled number. Never
     // over-withdraw. Don't echo the balance back (confidential product).
-    // T1-5: reserve headroom for Umbra's own protocol fee (the MPC requires
-    // balance >= amount + fee), else a full-balance cash-out fails and strands
-    // the fee-sized tail forever.
+    // T1-5: reserve headroom for Umbra's protocol fee (MPC needs balance >= amount +
+    // fee), else a full-balance cash-out fails and strands the fee-sized tail.
     const balance = (await getEncryptedBalance("merchant", merchant.id)) ?? 0n;
     const maxWithdrawable = maxWithdrawableMicros(
       balance,

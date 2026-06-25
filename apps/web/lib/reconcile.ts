@@ -10,10 +10,8 @@ export type ReconcileAction =
   | "leave_pending" // not on-chain yet, still fresh
   | "dead_letter"; // not on-chain yet, aged out — manual review
 
-// T0-1: a mixer spend has no observable public transfer, so the queue tx is the
-// only on-chain signal — and it's the SAME signal the merchant SDK already trusts
-// to grant the paid call. On-chain-without-error ⇒ confirm. On error the next step
-// is kind-specific. Not-on-chain-yet ⇒ leave pending (or dead-letter once aged).
+// T0-1: a mixer spend has no public transfer, so the queue tx is the only signal —
+// the same one the merchant SDK trusts. On-chain-ok ⇒ confirm; error ⇒ kind-specific.
 export function decideReconcileAction(
   kind: ReconcileKind,
   txInfo: QueueTxInfo,
@@ -34,10 +32,8 @@ export function decideReconcileAction(
 
 export type DepositRecovery = "resweep" | "needs_review";
 
-// T0-5: decide whether a stranded deposit can be auto re-swept. Safe ONLY when the
-// funds are still in the agent ATA (balance covers the expected net) — re-running
-// an ATA→ETA sweep against funds that already moved would mis-credit a later deposit
-// or fail. Anything short of the expected amount is an anomaly → manual review.
+// T0-5: re-sweep a stranded deposit only if its funds are still in the ATA; re-sweeping
+// funds that already moved would mis-credit a later deposit. Anything short → review.
 export function decideDepositRecovery(
   expectedMicros: bigint,
   ataBalanceMicros: bigint,

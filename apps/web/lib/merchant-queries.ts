@@ -42,11 +42,8 @@ export async function getMerchantStats(
   };
 }
 
-/** Ledger-derived earnings + available-to-withdraw (6-dec micros, as strings).
- *  available = confirmed earnings − non-failed payouts. Computed from our own
- *  records (instant, no RPC), NOT the on-chain ETA — the ETA reads ~0 until a
- *  cash-out claims notes in, so it would under-report. The cash-out route still
- *  gates against the real ETA as the money-out safety check. */
+/** Ledger-derived earned + available (6-dec micros, strings): confirmed earnings −
+ *  non-failed payouts. From our records, not the ETA; cash-out still gates on the ETA. */
 export async function getMerchantWithdrawable(input: {
   merchantId: string;
   etaAddress: string;
@@ -64,8 +61,7 @@ export async function getMerchantWithdrawable(input: {
       ),
     );
 
-  // Everything not 'failed' is money already taken or in-flight (a failed payout
-  // never debited the ETA, so it must NOT reduce available).
+  // Not-'failed' = taken or in-flight; a failed payout never debited, so it doesn't count.
   const [committedRow] = await db
     .select({
       committed: sql<string>`coalesce(sum(${payouts.grossUsdg}), 0)::text`,

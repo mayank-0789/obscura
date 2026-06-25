@@ -1,15 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { decideReconcileAction, decideDepositRecovery } from "../lib/reconcile";
 
-// T0-1 (supersedes S1): a mixer spend emits NO public agent→merchant transfer,
-// so the Helius webhook can NEVER observe it — only the queue tx is observable.
-// The merchant SDK already grants the paid call on "queue tx on-chain without
-// error" (express.ts verifyEnvelope), so reconcile confirming on that same signal
-// makes the agent-side ledger consistent with what the merchant already trusts.
-// Reconcile is therefore the confirmer; the per-kind action differs on error:
-//   spend   → fail_and_revert (refund the held cap)
-//   deposit → resweep         (funds still in the agent ATA, re-run the sweep)
-//   payout  → fail            (retryable, no cap to revert)
+// T0-1 (supersedes S1): a mixer spend has no public transfer, so reconcile confirms
+// off the queue tx (the signal the merchant SDK trusts). Error → per-kind action.
 describe("decideReconcileAction", () => {
   describe("queue tx on-chain without error → confirm (all kinds)", () => {
     it("confirms a spend", () => {
@@ -61,12 +54,8 @@ describe("decideReconcileAction", () => {
   });
 });
 
-// T0-5: recovering a stranded deposit (sweep ATA→ETA never completed). Re-running
-// the sweep is only safe if the funds are still physically in the agent ATA — else
-// re-sweeping could move a LATER deposit's money under this row, or fail. So the
-// on-chain ATA balance gates the decision: enough to cover this deposit → resweep;
-// anything less (funds gone, but we recorded the sweep as not-done) → an anomaly
-// for manual review, never an auto re-sweep.
+// T0-5: re-sweep a stranded deposit only if its funds are still in the ATA (the
+// balance gates it); anything less is an anomaly for review, never an auto re-sweep.
 describe("decideDepositRecovery", () => {
   it("re-sweeps when the ATA still holds the full expected amount", () => {
     expect(decideDepositRecovery(1_000_000n, 1_000_000n)).toBe("resweep");

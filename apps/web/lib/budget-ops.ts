@@ -1,9 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { budgets, type DB } from "@obscura-app/db";
 
-// Injectable DB so cap ops can be integration-tested against real Postgres.
-// Accept a transaction handle too, so the caller can atomically pair a debit with
-// the pending-row INSERT (T1-4).
+// Accept a tx handle too, so a debit can pair atomically with the pending INSERT (T1-4).
 type DBOrTx = DB | Parameters<Parameters<DB["transaction"]>[0]>[0];
 
 // Atomically debit the monthly cap (over-cap hits no rows, returns null).
