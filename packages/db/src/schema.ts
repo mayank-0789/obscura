@@ -322,6 +322,9 @@ export const payouts = pgTable(
     queueSignature: text("queue_signature"),
     callbackSignature: text("callback_signature"),
     callbackStatus: text("callback_status"),
+    // Step B (SPL transfer own-ATA → payout wallet). Set once step B lands; the
+    // Umbra withdraw only reaches the merchant's own ATA, so a second hop delivers.
+    payoutTransferSignature: text("payout_transfer_signature"),
     status: txStatus("status").notNull().default("pending"),
     idempotencyKey: text("idempotency_key"),
     memo: text("memo"),
