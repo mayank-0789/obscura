@@ -28,12 +28,6 @@ export class MerchantProvisionError extends Error {
   }
 }
 
-type CreatedWallet = {
-  merchantId: string;
-  etaAddress: string;
-  umbraRegisteredAt: Date;
-};
-
 /** 1:1 lookup — a user has at most one merchant. Null if not registered yet. */
 export async function getMerchantByOwner(
   userId: string,
@@ -46,24 +40,31 @@ export async function getMerchantByOwner(
   return row ?? null;
 }
 
-async function createMerchantWallet(): Promise<CreatedWallet> {
+/** Pure derivation — no I/O, so the row can be inserted BEFORE any funding. */
+function deriveMerchantWallet(): { merchantId: string; etaAddress: string } {
   const merchantId = crypto.randomUUID();
-  const etaAddress = deriveMerchantEtaAddress(merchantId);
-  console.info(
-    `[merchants/provision] merchant=${merchantId} eta=${etaAddress} → ` +
-      `setting up Umbra account`,
-  );
+  return { merchantId, etaAddress: deriveMerchantEtaAddress(merchantId) };
+}
+
+/** Fund SOL + register on Umbra, then flip the row to 'active'. Idempotent —
+ *  safe to re-run for a row left 'registering' by a failed earlier attempt. */
+async function finishMerchantSetup(row: Merchant): Promise<Merchant> {
   try {
-    await fundSubjectAddressIfNeeded(etaAddress);
-    await registerSubjectOnUmbra("merchant", merchantId);
-    return { merchantId, etaAddress, umbraRegisteredAt: new Date() };
+    await fundSubjectAddressIfNeeded(row.etaAddress);
+    await registerSubjectOnUmbra("merchant", row.id);
   } catch (err) {
     console.error(
-      `[merchants/provision] umbra setup failed for merchant=${merchantId}:`,
+      `[merchants/provision] umbra setup failed for merchant=${row.id} (left 'registering'):`,
       err,
     );
     throw new MerchantProvisionError("wallet_creation_failed");
   }
+  const [activated] = await db
+    .update(merchants)
+    .set({ umbraStatus: "active", umbraRegisteredAt: new Date() })
+    .where(eq(merchants.id, row.id))
+    .returning();
+  return activated ?? row;
 }
 
 /** Derive wallet → register on Umbra → insert merchant (+ role bump) → mint
@@ -76,15 +77,25 @@ export async function provisionMerchant(
   apiKey: { plaintext: string } | null;
 }> {
   const existing = await getMerchantByOwner(user.id);
-  if (existing) return { merchant: existing, created: false, apiKey: null };
+  if (existing) {
+    // T1-3 parity: a row left 'registering' by a failed earlier setup is resumed
+    // (idempotent), not returned half-provisioned. 'active'/'deregistered' return as-is.
+    if (existing.umbraStatus === "registering") {
+      const activated = await finishMerchantSetup(existing);
+      return { merchant: activated, created: false, apiKey: null };
+    }
+    return { merchant: existing, created: false, apiKey: null };
+  }
 
-  const wallet = await createMerchantWallet();
+  // T1-3: insert the row ('registering') BEFORE any funding/registration, so a
+  // failed setup can't orphan treasury SOL at a merchantId that was never saved.
+  const wallet = deriveMerchantWallet();
   const needsRoleBump = user.role === "user";
 
   let insertedRow: Merchant | undefined;
   try {
     if (needsRoleBump) {
-      // Atomic with the merchant insert.
+      // Role bump atomic with the merchant insert.
       const insertResult = await db.transaction(async (tx) => {
         const rows = await tx
           .insert(merchants)
@@ -94,8 +105,7 @@ export async function provisionMerchant(
             etaAddress: wallet.etaAddress,
             // Cash-out destination defaults to the owner's wallet; changeable later.
             payoutWallet: user.authId,
-            umbraStatus: "active",
-            umbraRegisteredAt: wallet.umbraRegisteredAt,
+            umbraStatus: "registering",
           })
           .onConflictDoNothing({ target: merchants.ownerUserId })
           .returning();
@@ -114,8 +124,7 @@ export async function provisionMerchant(
           ownerUserId: user.id,
           etaAddress: wallet.etaAddress,
           payoutWallet: user.authId,
-          umbraStatus: "active",
-          umbraRegisteredAt: wallet.umbraRegisteredAt,
+          umbraStatus: "registering",
         })
         .onConflictDoNothing({ target: merchants.ownerUserId })
         .returning();
@@ -126,46 +135,48 @@ export async function provisionMerchant(
     throw new MerchantProvisionError("db_insert_failed");
   }
 
-  if (insertedRow) {
-    console.info(
-      `[merchants/provision] ✓ merchant=${insertedRow.id} eta=${insertedRow.etaAddress} created`,
-    );
-
-    // Insert the key outside the merchant batch: a race-loser's row is dropped,
-    // which would FK-trip a same-batch key insert.
-    const apiKey = generateMerchantApiKey();
-    let initialKeyMinted = false;
-    try {
-      await db.insert(merchantApiKeys).values({
-        merchantId: insertedRow.id,
-        keyHash: apiKey.hash,
-        label: "Initial key",
-      });
-      initialKeyMinted = true;
-    } catch (err) {
-      console.error(
-        `[merchants/provision] initial api key insert failed for merchant=${insertedRow.id}; ` +
-          `merchant created without one (recoverable via POST /api/merchants/me/keys):`,
-        err,
-      );
-    }
-
-    // Helius push for legacy SPL transfers only; mixer payments don't surface here.
-    void registerMerchantPayoutAddress(insertedRow.etaAddress).catch((err) => {
-      console.error(
-        "[merchants/provision] helius register unexpected failure:",
-        err,
-      );
-    });
-    return {
-      merchant: insertedRow,
-      created: true,
-      apiKey: initialKeyMinted ? { plaintext: apiKey.plaintext } : null,
-    };
+  if (!insertedRow) {
+    // Race-loser: the winning request owns provisioning (incl. finishing setup).
+    const winner = await getMerchantByOwner(user.id);
+    if (!winner) throw new MerchantProvisionError("db_insert_failed");
+    return { merchant: winner, created: false, apiKey: null };
   }
 
-  // Race-loser: re-read winner. Loser's ~0.05 SOL + Umbra registration are orphaned.
-  const winner = await getMerchantByOwner(user.id);
-  if (!winner) throw new MerchantProvisionError("db_insert_failed");
-  return { merchant: winner, created: false, apiKey: null };
+  // Fund + register + flip 'active'. A failure leaves it 'registering' (resumable), not orphaned.
+  const activeRow = await finishMerchantSetup(insertedRow);
+  console.info(
+    `[merchants/provision] ✓ merchant=${activeRow.id} eta=${activeRow.etaAddress} active`,
+  );
+
+  // Mint the key AFTER setup so a failure can't lose the plaintext (a keyless resume
+  // recovers via POST /api/merchants/me/keys). Outside any batch — a race-loser FK-trips.
+  const apiKey = generateMerchantApiKey();
+  let initialKeyMinted = false;
+  try {
+    await db.insert(merchantApiKeys).values({
+      merchantId: activeRow.id,
+      keyHash: apiKey.hash,
+      label: "Initial key",
+    });
+    initialKeyMinted = true;
+  } catch (err) {
+    console.error(
+      `[merchants/provision] initial api key insert failed for merchant=${activeRow.id}; ` +
+        `merchant created without one (recoverable via POST /api/merchants/me/keys):`,
+      err,
+    );
+  }
+
+  // Helius push for legacy SPL transfers only; mixer payments don't surface here.
+  void registerMerchantPayoutAddress(activeRow.etaAddress).catch((err) => {
+    console.error(
+      "[merchants/provision] helius register unexpected failure:",
+      err,
+    );
+  });
+  return {
+    merchant: activeRow,
+    created: true,
+    apiKey: initialKeyMinted ? { plaintext: apiKey.plaintext } : null,
+  };
 }

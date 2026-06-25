@@ -1,14 +1,17 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, payouts } from "@/lib/db";
 import { env } from "@/lib/env";
 import { constantTimeEqual } from "@/lib/secure-compare";
 
-// Resolve an 'uncertain' cash-out after manual on-chain review:
+// Resolve a stuck cash-out after manual on-chain review:
 //   confirm  — the withdrawal landed (ETA debited, funds reached the wallet).
 //   writeoff — it did not (balance intact) → safe for the merchant to retry.
-// Either way the row leaves 'uncertain', unblocking the one-open-payout rule.
+// Either way the row leaves the blocking state, unblocking the one-open-payout rule.
+//
+// T0-6: accepts 'pending' too, not just 'uncertain' — break-glass for a pending the
+// reconcile cron can't resolve, which would else lock the merchant out forever.
 //
 // SAFETY: only 'writeoff' after verifying on-chain the ETA was NOT debited,
 // else the merchant's retry double-withdraws.
@@ -45,11 +48,11 @@ export async function POST(req: Request) {
     .where(eq(payouts.id, body.payoutId))
     .limit(1);
   if (!payout) return NextResponse.json({ error: "not_found" }, { status: 404 });
-  if (payout.status !== "uncertain") {
+  if (payout.status !== "uncertain" && payout.status !== "pending") {
     return NextResponse.json(
       {
-        error: "not_uncertain",
-        message: `payout is '${payout.status}'; only 'uncertain' rows can be resolved`,
+        error: "not_resolvable",
+        message: `payout is '${payout.status}'; only 'pending' or 'uncertain' rows can be resolved`,
       },
       { status: 409 },
     );
@@ -58,10 +61,11 @@ export async function POST(req: Request) {
   const nextStatus = body.resolution === "confirm" ? "confirmed" : "failed";
   const note =
     body.resolution === "confirm"
-      ? "admin: resolved uncertain → confirmed"
-      : "admin: resolved uncertain → written off (verified not debited)";
+      ? `admin: resolved ${payout.status} → confirmed`
+      : `admin: resolved ${payout.status} → written off (verified not debited)`;
 
-  // Atomic WHERE status='uncertain' guard makes concurrent resolutions safe.
+  // Atomic WHERE status IN (pending,uncertain) guard makes concurrent resolutions
+  // (and a racing reconcile flip) safe — only one writer wins.
   const [updated] = await db
     .update(payouts)
     .set({
@@ -69,7 +73,12 @@ export async function POST(req: Request) {
       confirmedAt: body.resolution === "confirm" ? new Date() : null,
       memo: sql`COALESCE(${payouts.memo}, ${note})`,
     })
-    .where(and(eq(payouts.id, payout.id), eq(payouts.status, "uncertain")))
+    .where(
+      and(
+        eq(payouts.id, payout.id),
+        inArray(payouts.status, ["pending", "uncertain"]),
+      ),
+    )
     .returning({ id: payouts.id });
   if (!updated) return NextResponse.json({ error: "conflict" }, { status: 409 });
 

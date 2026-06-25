@@ -102,5 +102,7 @@ if (typeof window === "undefined" && !process.env.SKIP_ENV_VALIDATION) {
     stablecoinMint: env.STABLECOIN_MINT,
     nodeEnv: process.env.NODE_ENV,
     hasRedis: !!(env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_TOKEN),
+    hasAlertWebhook: !!env.ALERT_WEBHOOK_URL,
+    seedSecret: env.UMBRA_AGENT_SEED_SECRET,
   });
 }

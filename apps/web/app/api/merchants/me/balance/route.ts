@@ -1,9 +1,9 @@
 import { apiError, apiOk } from "@/lib/api";
 import { merchantAuthGuard } from "@/lib/merchant-auth";
-import { getEncryptedBalance } from "@/lib/umbra";
+import { getMerchantWithdrawable } from "@/lib/merchant-queries";
 
-// On-chain ETA balance = the real cash-out-able amount (claimed-in only),
-// not earnings stats. Own endpoint so the dashboard's 10s poll skips the RPC.
+// Earned + available come from our ledger, not the ETA (which reads ~0 until a
+// cash-out claims notes in). Instant, no RPC; cash-out still gates on the real ETA.
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
@@ -12,8 +12,11 @@ export async function GET(req: Request) {
   if (ctx instanceof Response) return ctx;
 
   try {
-    const balance = (await getEncryptedBalance("merchant", ctx.merchant.id)) ?? 0n;
-    return apiOk({ availableUsdg: balance.toString() });
+    const { earnedUsdg, availableUsdg } = await getMerchantWithdrawable({
+      merchantId: ctx.merchant.id,
+      etaAddress: ctx.merchant.etaAddress,
+    });
+    return apiOk({ earnedUsdg, availableUsdg });
   } catch (err) {
     console.error(`[merchants/balance] merchant=${ctx.merchant.id} failed:`, err);
     return apiError("server_error", "could not read balance");

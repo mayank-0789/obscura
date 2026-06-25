@@ -1,6 +1,12 @@
 import "server-only";
-import { and, countDistinct, desc, eq, sql } from "drizzle-orm";
-import { db, transactions, type Transaction } from "@/lib/db";
+import { and, countDistinct, desc, eq, ne, sql } from "drizzle-orm";
+import { db, transactions, payouts, type Transaction } from "@/lib/db";
+import {
+  computeAvailableMicros,
+  netOfProtocolFee,
+  maxWithdrawableMicros,
+  UMBRA_PROTOCOL_FEE_BPS_16384,
+} from "@/lib/withdrawal-fee";
 
 // Earnings = confirmed spends addressed to this merchant ("payments received").
 // NOT the spendable balance — the claim daemon sweeps notes async, so the real
@@ -38,6 +44,54 @@ export async function getMerchantStats(
     uniquePayersCount: row?.uniquePayers ?? 0,
     totalEarnedUsdg: row?.totalEarned ?? "0",
     thisMonthEarnedUsdg: row?.thisMonthEarned ?? "0",
+  };
+}
+
+/** Ledger-derived earned + available (6-dec micros, strings): confirmed earnings −
+ *  non-failed payouts. From our records, not the ETA; cash-out still gates on the ETA. */
+export async function getMerchantWithdrawable(input: {
+  merchantId: string;
+  etaAddress: string;
+}): Promise<{ earnedUsdg: string; availableUsdg: string }> {
+  const [earnedRow] = await db
+    .select({
+      earned: sql<string>`coalesce(sum(${transactions.amountUsdg}), 0)::text`,
+    })
+    .from(transactions)
+    .where(
+      and(
+        eq(transactions.counterparty, input.etaAddress),
+        eq(transactions.kind, "spend"),
+        eq(transactions.status, "confirmed"),
+      ),
+    );
+
+  // Not-'failed' = taken or in-flight; a failed payout never debited, so it doesn't count.
+  const [committedRow] = await db
+    .select({
+      committed: sql<string>`coalesce(sum(${payouts.grossUsdg}), 0)::text`,
+    })
+    .from(payouts)
+    .where(
+      and(eq(payouts.merchantId, input.merchantId), ne(payouts.status, "failed")),
+    );
+
+  const earned = BigInt(earnedRow?.earned ?? "0");
+  const committed = BigInt(committedRow?.committed ?? "0");
+  // `earned` is GROSS (what agents paid). The create-UTXO fee already reduced the
+  // merchant's real ETA (fee borne by the receiver, devnet-measured), so net it out;
+  // subtract committed payouts; then reserve the withdraw-fee headroom so the figure
+  // equals what the cash-out route will actually let them request.
+  const etaApprox = computeAvailableMicros(
+    netOfProtocolFee(earned, UMBRA_PROTOCOL_FEE_BPS_16384),
+    committed,
+  );
+  return {
+    earnedUsdg: earned.toString(), // gross revenue
+    availableUsdg: maxWithdrawableMicros(
+      etaApprox,
+      UMBRA_PROTOCOL_FEE_BPS_16384,
+    ).toString(),
   };
 }
 

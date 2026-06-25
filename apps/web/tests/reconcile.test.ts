@@ -1,46 +1,122 @@
 import { describe, it, expect } from "vitest";
-import { decideReconcileAction } from "../lib/reconcile";
+import {
+  decideReconcileAction,
+  decideDepositRecovery,
+  decidePayoutRecovery,
+} from "../lib/reconcile";
 
-// S1 ship-stopper: the reconcile cron must NOT mark a spend `confirmed` just
-// because its queue tx succeeded — queue success only means "request accepted",
-// not "MPC callback delivered funds". Real confirmation comes from the Helius
-// webhook observing the actual on-chain transfer. Reconcile only fails+reverts
-// on a failed queue tx, and otherwise leaves the row pending.
-describe("decideReconcileAction (S1)", () => {
-  it("leaves the spend pending when the queue tx succeeded (settlement unproven)", () => {
-    expect(decideReconcileAction({ meta: { err: null } })).toBe("leave_pending");
+// T0-1 (supersedes S1): a mixer spend has no public transfer, so reconcile confirms
+// off the queue tx (the signal the merchant SDK trusts). Error → per-kind action.
+describe("decideReconcileAction", () => {
+  describe("queue tx on-chain without error → confirm (all kinds)", () => {
+    it("confirms a spend", () => {
+      expect(decideReconcileAction("spend", { meta: { err: null } })).toBe("confirm");
+    });
+    it("confirms a deposit", () => {
+      expect(decideReconcileAction("deposit", { meta: { err: null } })).toBe("confirm");
+    });
+    it("confirms a payout", () => {
+      expect(decideReconcileAction("payout", { meta: { err: null } })).toBe("confirm");
+    });
+    it("treats present-but-null meta as success", () => {
+      expect(decideReconcileAction("spend", { meta: null })).toBe("confirm");
+    });
+    it("confirms even when aged out (settled is settled)", () => {
+      expect(
+        decideReconcileAction("spend", { meta: { err: null } }, { agedOut: true }),
+      ).toBe("confirm");
+    });
   });
 
-  it("fails and reverts the cap when the queue tx errored on-chain", () => {
-    expect(
-      decideReconcileAction({ meta: { err: { InstructionError: [0, "Custom"] } } }),
-    ).toBe("fail_and_revert");
+  describe("queue tx errored on-chain → kind-specific failure", () => {
+    const err = { meta: { err: { InstructionError: [0, "Custom"] } } };
+    it("fails and reverts the cap for a spend", () => {
+      expect(decideReconcileAction("spend", err)).toBe("fail_and_revert");
+    });
+    it("re-sweeps a deposit (funds remain in the agent ATA)", () => {
+      expect(decideReconcileAction("deposit", err)).toBe("resweep");
+    });
+    it("fails a payout (retryable, no cap)", () => {
+      expect(decideReconcileAction("payout", err)).toBe("fail");
+    });
+    it("error wins even when aged out", () => {
+      expect(decideReconcileAction("spend", err, { agedOut: true })).toBe(
+        "fail_and_revert",
+      );
+    });
   });
 
-  it("leaves the spend pending when the queue tx is not found yet", () => {
-    expect(decideReconcileAction(null)).toBe("leave_pending");
+  describe("queue tx not on-chain yet", () => {
+    it("leaves pending when fresh", () => {
+      expect(decideReconcileAction("spend", null)).toBe("leave_pending");
+    });
+    it("dead-letters when aged out (settlement unknown → manual review)", () => {
+      expect(decideReconcileAction("spend", null, { agedOut: true })).toBe(
+        "dead_letter",
+      );
+    });
+  });
+});
+
+// T0-5: re-sweep a stranded deposit only if its funds are still in the ATA (the
+// balance gates it); anything less is an anomaly for review, never an auto re-sweep.
+describe("decideDepositRecovery", () => {
+  it("re-sweeps when the ATA still holds the full expected amount", () => {
+    expect(decideDepositRecovery(1_000_000n, 1_000_000n)).toBe("resweep");
   });
 
-  it("treats a present-but-null meta.err as success (leave pending)", () => {
-    expect(decideReconcileAction({ meta: null })).toBe("leave_pending");
+  it("re-sweeps when the ATA holds more than expected (gross ≥ net, or a top-up)", () => {
+    expect(decideDepositRecovery(1_000_000n, 1_500_000n)).toBe("resweep");
   });
 
-  // Dead-letter: a spend that's aged out (Helius confirm missed) and whose queue
-  // tx didn't error is settlement-unknown → mark uncertain (manual review), never
-  // a cap-revert (it may have actually settled).
-  it("dead-letters an aged-out spend whose queue tx succeeded", () => {
-    expect(decideReconcileAction({ meta: { err: null } }, { agedOut: true })).toBe(
-      "dead_letter",
+  it("flags for review when the ATA is empty (funds gone but sweep recorded as failed)", () => {
+    expect(decideDepositRecovery(1_000_000n, 0n)).toBe("needs_review");
+  });
+
+  it("flags for review on a partial balance (ambiguous — never guess)", () => {
+    expect(decideDepositRecovery(1_000_000n, 400_000n)).toBe("needs_review");
+  });
+});
+
+// Cash-out is two steps: A) Umbra withdraw ETA → the merchant's OWN ATA (the SDK
+// can't pay an arbitrary wallet), B) SPL-transfer that ATA → the payout wallet. The
+// merchant ATA is a transient holding spot (one-open-payout invariant keeps it
+// single-tenant). Recovery is driven by on-chain truth: funds in the own-ATA ⇒
+// step A landed, do step B; empty + transfer recorded ⇒ done; empty + none ⇒ step A
+// hasn't landed.
+describe("decidePayoutRecovery", () => {
+  const base = {
+    selfAtaMicros: 0n,
+    transferDone: false,
+    withdrawErrored: false,
+    agedOut: false,
+  };
+
+  it("sweeps to payout when the merchant's own ATA holds funds (step A landed)", () => {
+    expect(decidePayoutRecovery({ ...base, selfAtaMicros: 39_860_000n })).toBe(
+      "sweep_to_payout",
     );
   });
 
-  it("dead-letters an aged-out spend whose queue tx is not found", () => {
-    expect(decideReconcileAction(null, { agedOut: true })).toBe("dead_letter");
+  it("sweeps even if a transfer was recorded but funds remain (resume/residual)", () => {
+    expect(
+      decidePayoutRecovery({ ...base, selfAtaMicros: 5n, transferDone: true }),
+    ).toBe("sweep_to_payout");
   });
 
-  it("still fails+reverts an aged-out spend whose queue tx errored (err wins)", () => {
-    expect(
-      decideReconcileAction({ meta: { err: { x: 1 } } }, { agedOut: true }),
-    ).toBe("fail_and_revert");
+  it("confirms when the ATA is empty and the transfer was recorded (step B done)", () => {
+    expect(decidePayoutRecovery({ ...base, transferDone: true })).toBe("confirm");
+  });
+
+  it("fails when step A's queue tx errored and nothing landed (retryable)", () => {
+    expect(decidePayoutRecovery({ ...base, withdrawErrored: true })).toBe("fail");
+  });
+
+  it("leaves pending when step A is still in flight (empty ATA, not errored)", () => {
+    expect(decidePayoutRecovery(base)).toBe("leave_pending");
+  });
+
+  it("dead-letters an aged-out, unlanded withdraw for manual review", () => {
+    expect(decidePayoutRecovery({ ...base, agedOut: true })).toBe("dead_letter");
   });
 });

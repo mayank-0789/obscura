@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { getUmbraRelayer } from "@umbra-privacy/sdk";
 import {
   getBurnableStealthPoolNoteScannerFunction,
@@ -10,10 +10,18 @@ import { apiOk } from "@/lib/api";
 import { env } from "@/lib/env";
 import { cronAuthGuard } from "@/lib/cron-auth";
 import { buildSubjectUmbraClient } from "@/lib/umbra";
-import { tryAcquireLock, releaseLock } from "@/lib/ratelimit";
+import {
+  tryAcquireLock,
+  releaseLock,
+  recordHeartbeat,
+} from "@/lib/ratelimit";
 
 // Bounded per tick to stay under the serverless deadline (one Groth16 claim ≈ 30s).
 const PER_INVOCATION_MERCHANT_LIMIT = 2;
+// T1-6: notes are claimed one at a time (not in the SDK's ≤4 batches), so cap how
+// many a single merchant drains per tick; the rest are claimed on the next visit
+// (the fairness cursor rotates merchants).
+const NOTES_PER_MERCHANT_PER_TICK = 8;
 // Per-merchant lock TTL — covers a slow claim, auto-expires if a run crashes.
 const CLAIM_LOCK_TTL_MS = 5 * 60 * 1000;
 
@@ -58,10 +66,14 @@ export async function GET(req: Request): Promise<Response> {
 
   const startedAt = Date.now();
 
+  // T0-4: oldest-swept first (NULL = never swept → first), so the per-tick limit
+  // rotates fairly across all merchants instead of starving everyone past the
+  // first two. lastClaimSweptAt is stamped after each scan below.
   const activeMerchants = await db
     .select({ id: merchants.id })
     .from(merchants)
     .where(eq(merchants.umbraStatus, "active"))
+    .orderBy(sql`${merchants.lastClaimSweptAt} asc nulls first`)
     .limit(PER_INVOCATION_MERCHANT_LIMIT);
 
   if (activeMerchants.length === 0) {
@@ -86,18 +98,37 @@ export async function GET(req: Request): Promise<Response> {
     }
     try {
       summaries.push(await claimForMerchant(m.id));
+      // Advance the fairness cursor regardless, so the next tick rotates to other
+      // merchants (persistent failures surface via failedBatches, not by re-pinning).
+      await db
+        .update(merchants)
+        .set({ lastClaimSweptAt: new Date() })
+        .where(eq(merchants.id, m.id));
     } finally {
       await releaseLock(lockKey, lockToken);
     }
   }
 
-  return apiOk({
-    ok: true,
+  // T1-9: stamp a liveness heartbeat (monitor alerts if stale) + return non-200 on
+  // any failed batch so the scheduler retries/alerts instead of a silently-green 200.
+  await recordHeartbeat("claim-daemon");
+  const failedBatches = summaries.reduce((n, s) => n + s.failedBatches, 0);
+
+  const payload = {
+    ok: failedBatches === 0,
     merchants: activeMerchants.length,
     skippedLocked,
+    failedBatches,
     summaries,
     elapsedMs: Date.now() - startedAt,
-  });
+  };
+  if (failedBatches > 0) {
+    console.error(
+      `[claim-daemon] ${failedBatches} batch(es) failed across ${summaries.length} merchant(s)`,
+    );
+    return Response.json(payload, { status: 503 });
+  }
+  return apiOk(payload);
 }
 
 async function claimForMerchant(
@@ -157,22 +188,29 @@ async function claimForMerchant(
         },
       },
     );
-    const result = await burn(notes);
-
+    // T1-6: claim ONE note per burn call instead of the SDK's ≤4-note batches. A
+    // batch fails wholesale if any note's nullifier is already spent (re-seen during
+    // indexer lag), blocking up to 3 fresh notes; isolating each note means a spent
+    // one only rejects itself (benign) and never poisons the others. No cross-tree
+    // leafIndex matching, so zero risk of skipping a legit note. Bounded per tick.
+    const toClaim = notes.slice(0, NOTES_PER_MERCHANT_PER_TICK);
     let claimedBatches = 0;
     let failedBatches = 0;
     let benignRejects = 0;
-    for (const batch of result.batches.values()) {
-      if (batch.status === "completed") {
-        claimedBatches += 1;
-      } else if (isSpentNullifierReject(batch.failureReason)) {
-        benignRejects += 1;
-      } else {
-        failedBatches += 1;
-        console.warn(
-          `[claim-daemon] merchant=${merchantId} batch=${batch.requestId} ` +
-            `status=${batch.status} reason=${batch.failureReason ?? "(none)"}`,
-        );
+    for (const note of toClaim) {
+      const result = await burn([note]);
+      for (const batch of result.batches.values()) {
+        if (batch.status === "completed") {
+          claimedBatches += 1;
+        } else if (isSpentNullifierReject(batch.failureReason)) {
+          benignRejects += 1;
+        } else {
+          failedBatches += 1;
+          console.warn(
+            `[claim-daemon] merchant=${merchantId} note batch=${batch.requestId} ` +
+              `status=${batch.status} reason=${batch.failureReason ?? "(none)"}`,
+          );
+        }
       }
     }
     return {
