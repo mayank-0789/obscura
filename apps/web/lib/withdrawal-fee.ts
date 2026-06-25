@@ -1,10 +1,6 @@
 // Merchant cash-out (EXIT) fee math. Pure/dependency-free for easy unit tests.
 const BPS_DENOM = 10_000n;
 
-// Minimum cash-out (6-dec micros): makes the slow claim rare + dwarfs gas/fees.
-// TODO: admin waive for account closure / sub-min balances.
-export const MIN_WITHDRAWAL_MICROS = 100_000_000n; // $100.00
-
 // Exit fee (bps) at the ETA→ATA boundary; 0 = off. Before enabling, add a job
 // to sweep the retained feeMicros from the merchant ETA to Obscura's fee ETA.
 export const EXIT_FEE_BPS = 0n;
