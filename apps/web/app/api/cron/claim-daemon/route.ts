@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { getUmbraRelayer } from "@umbra-privacy/sdk";
 import {
   getBurnableStealthPoolNoteScannerFunction,
@@ -10,7 +10,11 @@ import { apiOk } from "@/lib/api";
 import { env } from "@/lib/env";
 import { cronAuthGuard } from "@/lib/cron-auth";
 import { buildSubjectUmbraClient } from "@/lib/umbra";
-import { tryAcquireLock, releaseLock } from "@/lib/ratelimit";
+import {
+  tryAcquireLock,
+  releaseLock,
+  recordHeartbeat,
+} from "@/lib/ratelimit";
 
 // Bounded per tick to stay under the serverless deadline (one Groth16 claim ≈ 30s).
 const PER_INVOCATION_MERCHANT_LIMIT = 2;
@@ -58,10 +62,14 @@ export async function GET(req: Request): Promise<Response> {
 
   const startedAt = Date.now();
 
+  // T0-4: oldest-swept first (NULL = never swept → first), so the per-tick limit
+  // rotates fairly across all merchants instead of starving everyone past the
+  // first two. lastClaimSweptAt is stamped after each scan below.
   const activeMerchants = await db
     .select({ id: merchants.id })
     .from(merchants)
     .where(eq(merchants.umbraStatus, "active"))
+    .orderBy(sql`${merchants.lastClaimSweptAt} asc nulls first`)
     .limit(PER_INVOCATION_MERCHANT_LIMIT);
 
   if (activeMerchants.length === 0) {
@@ -86,18 +94,39 @@ export async function GET(req: Request): Promise<Response> {
     }
     try {
       summaries.push(await claimForMerchant(m.id));
+      // Advance the fairness cursor whether or not notes were claimed, so the
+      // next tick moves on to other merchants (persistent failures surface via
+      // failedBatches in the summary / monitor, not by re-pinning this merchant).
+      await db
+        .update(merchants)
+        .set({ lastClaimSweptAt: new Date() })
+        .where(eq(merchants.id, m.id));
     } finally {
       await releaseLock(lockKey, lockToken);
     }
   }
 
-  return apiOk({
-    ok: true,
+  // T1-9: record a liveness heartbeat (the monitor alerts if this goes stale) and
+  // return non-200 when any merchant's batch failed, so the scheduler (QStash)
+  // sees the failure + retries/alerts instead of a silently-green 200.
+  await recordHeartbeat("claim-daemon");
+  const failedBatches = summaries.reduce((n, s) => n + s.failedBatches, 0);
+
+  const payload = {
+    ok: failedBatches === 0,
     merchants: activeMerchants.length,
     skippedLocked,
+    failedBatches,
     summaries,
     elapsedMs: Date.now() - startedAt,
-  });
+  };
+  if (failedBatches > 0) {
+    console.error(
+      `[claim-daemon] ${failedBatches} batch(es) failed across ${summaries.length} merchant(s)`,
+    );
+    return Response.json(payload, { status: 503 });
+  }
+  return apiOk(payload);
 }
 
 async function claimForMerchant(

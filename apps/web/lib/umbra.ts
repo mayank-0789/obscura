@@ -27,7 +27,10 @@ import {
 } from "@umbra-privacy/sdk/deposit";
 import { getEncryptedBalanceQuerierFunction } from "@umbra-privacy/sdk/query";
 import { getETAIntoATAWithdrawerFunction } from "@umbra-privacy/sdk/withdrawal";
-import { createAssociatedTokenAccountIdempotent } from "@solana/spl-token";
+import {
+  createAssociatedTokenAccountIdempotent,
+  getAssociatedTokenAddressSync,
+} from "@solana/spl-token";
 import type { U64 } from "@umbra-privacy/sdk/types";
 import {
   getETAIntoStealthPoolNoteCreatorProver,
@@ -125,28 +128,32 @@ export async function registerSubjectOnUmbra(
   return sigs;
 }
 
-const SUBJECT_UMBRA_SOL_TARGET = 0.05 * LAMPORTS_PER_SOL;
+// Two watermarks (hysteresis), so calling this before every gas op doesn't top off
+// pennies on every call: only refill once the tank drops BELOW the threshold, then
+// fill all the way UP to the target. The gap is one chunky refill's worth of runway.
+// THRESHOLD is ~100× a (pessimistic) per-op gas cost, so an op never runs dry between
+// checks. Tune once the devnet probe gives the real per-op lamports.
+const SUBJECT_SOL_REFILL_TARGET = 0.05 * LAMPORTS_PER_SOL; // fill up to here
+const SUBJECT_SOL_REFILL_THRESHOLD = 0.02 * LAMPORTS_PER_SOL; // only refill below here
 
-/** Top up subject from treasury so it can pay its own registration fees. Idempotent. */
+/** Top up subject from treasury so it can pay its own gas. Idempotent; only acts
+ *  when the balance falls below the low watermark. */
 export async function fundSubjectAddressIfNeeded(
   etaAddress: string,
 ): Promise<void> {
   const connection = getConnection();
   const recipient = new PublicKey(etaAddress);
   const balance = await connection.getBalance(recipient);
-  if (balance >= SUBJECT_UMBRA_SOL_TARGET) {
-    console.info(
-      `[umbra/sol-fund] address=${shortAddr(etaAddress)} balance=${balance} ` +
-        `≥ target=${SUBJECT_UMBRA_SOL_TARGET} — skip`,
-    );
+  if (balance >= SUBJECT_SOL_REFILL_THRESHOLD) {
     return;
   }
 
   const treasury = getTreasury();
-  const lamports = SUBJECT_UMBRA_SOL_TARGET - balance;
+  const lamports = SUBJECT_SOL_REFILL_TARGET - balance;
   console.info(
     `[umbra/sol-fund] address=${shortAddr(etaAddress)} balance=${balance} ` +
-      `target=${SUBJECT_UMBRA_SOL_TARGET} → sending ${lamports} lamports from treasury`,
+      `< threshold=${SUBJECT_SOL_REFILL_THRESHOLD} → topping to ${SUBJECT_SOL_REFILL_TARGET} ` +
+      `(${lamports} lamports from treasury)`,
   );
   const sig = await sendSolFromTreasury(connection, recipient, lamports, treasury);
   console.info(`[umbra/sol-fund] address=${shortAddr(etaAddress)} ✓ sig=${sig}`);
@@ -220,6 +227,24 @@ export async function selfDepositAtaIntoEta(input: {
       `callbackStatus=${settlement.callbackStatus ?? "(none)"}`,
   );
   return settlement;
+}
+
+/** On-chain USDC balance of a subject's deposit ATA, in micros. Missing/unfunded
+ *  ATA → 0n. Used by the T0-5 re-sweep guard: only re-run an ATA→ETA sweep when the
+ *  funds are still physically in the ATA, so a sweep that already landed can't be
+ *  re-applied against a later deposit. */
+export async function getDepositAtaBalanceMicros(
+  etaAddress: string,
+): Promise<bigint> {
+  const connection = getConnection();
+  const owner = new PublicKey(etaAddress);
+  const ata = getAssociatedTokenAddressSync(getStablecoinMint(), owner, true);
+  try {
+    const res = await connection.getTokenAccountBalance(ata);
+    return BigInt(res.value.amount);
+  } catch {
+    return 0n;
+  }
 }
 
 /** Subject's readable encrypted balance, or null. CAVEAT: a just-credited balance

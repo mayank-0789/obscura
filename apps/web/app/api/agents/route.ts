@@ -63,46 +63,59 @@ export async function POST(req: Request) {
   // Pre-generate the UUID so eta_address derivation is deterministic before I/O.
   const agentId = crypto.randomUUID();
   const etaAddress = deriveAgentEtaAddress(agentId);
-  console.info(
-    `[agents/create] user=${user.id} agent=${agentId} ` +
-      `eta=${etaAddress.slice(0, 6)}… → setting up Umbra account`,
-  );
-
-  const wallet = await createAgentWallet({ agentId, etaAddress });
-  if (wallet instanceof Response) return wallet;
-
   const capUsdg = BigInt(body.monthlyCapUsdc) * 1_000_000n; // dollars → 6-dec micros
   const apiKey = generateAgentApiKey();
+  console.info(
+    `[agents/create] user=${user.id} agent=${agentId} ` +
+      `eta=${etaAddress.slice(0, 6)}… → inserting row (registering)`,
+  );
 
+  // T1-3: insert the row FIRST (umbraStatus 'registering'), THEN fund+register on
+  // Umbra, THEN flip to 'active'. If the on-chain setup fails, the row stays
+  // 'registering' (can't transact — money model gates on 'active') instead of
+  // orphaning treasury SOL at an address whose agentId was never persisted.
+  let agent: Agent;
   try {
-    const agent = await insertAgentRows({
+    agent = await insertAgentRows({
       agentId,
       user,
       name: body.name,
-      etaAddress: wallet.etaAddress,
-      umbraRegisteredAt: wallet.umbraRegisteredAt,
+      etaAddress,
       capUsdg,
       apiKeyHash: apiKey.hash,
     });
-    console.info(
-      `[agents/create] ✓ agent=${agentId} eta=${etaAddress.slice(0, 6)}… created`,
-    );
-
-    return apiOk(
-      {
-        agent: serializeAgent(agent, {
-          period: "monthly",
-          capUsdg,
-          spentUsdg: 0n,
-        }),
-        apiKey: apiKey.plaintext,
-      },
-      { status: 201 },
-    );
   } catch (err) {
     console.error("[agents/create] db insert", err);
     return apiError("server_error");
   }
+
+  const setup = await setupAgentWallet({ agentId, etaAddress });
+  if (setup instanceof Response) {
+    // Row persists as 'registering' for a later resume/cleanup; funding is
+    // idempotent so a retry recovers instead of re-funding a fresh address.
+    return setup;
+  }
+
+  const [activated] = await db
+    .update(agents)
+    .set({ umbraStatus: "active", umbraRegisteredAt: new Date() })
+    .where(eq(agents.id, agentId))
+    .returning();
+  console.info(
+    `[agents/create] ✓ agent=${agentId} eta=${etaAddress.slice(0, 6)}… active`,
+  );
+
+  return apiOk(
+    {
+      agent: serializeAgent(activated ?? agent, {
+        period: "monthly",
+        capUsdg,
+        spentUsdg: 0n,
+      }),
+      apiKey: apiKey.plaintext,
+    },
+    { status: 201 },
+  );
 }
 
 async function parseBody(req: Request) {
@@ -113,10 +126,10 @@ async function parseBody(req: Request) {
   }
 }
 
-async function createAgentWallet(input: {
+async function setupAgentWallet(input: {
   agentId: string;
   etaAddress: string;
-}): Promise<{ etaAddress: string; umbraRegisteredAt: Date } | Response> {
+}): Promise<void | Response> {
   try {
     await fundSubjectAddressIfNeeded(input.etaAddress);
     // Register on Umbra up front so later deposits/transfers don't fail.
@@ -124,10 +137,9 @@ async function createAgentWallet(input: {
     // Watch the deposit address so direct USDC deposits trigger the ATA→ETA
     // sweep (best-effort; the helius reconciler re-adds on drift).
     await registerAgentDepositAddress(input.etaAddress);
-    return { etaAddress: input.etaAddress, umbraRegisteredAt: new Date() };
   } catch (err) {
     console.error(
-      `[agents/create] umbra setup failed for agent=${input.agentId}:`,
+      `[agents/create] umbra setup failed for agent=${input.agentId} (left 'registering'):`,
       err,
     );
     return apiError("server_error");
@@ -139,7 +151,6 @@ async function insertAgentRows(input: {
   user: User;
   name: string;
   etaAddress: string;
-  umbraRegisteredAt: Date;
   capUsdg: bigint;
   apiKeyHash: string;
 }): Promise<Agent> {
@@ -151,8 +162,7 @@ async function insertAgentRows(input: {
         userId: input.user.id,
         name: input.name,
         etaAddress: input.etaAddress,
-        umbraStatus: "active",
-        umbraRegisteredAt: input.umbraRegisteredAt,
+        umbraStatus: "registering",
       })
       .returning();
     await tx.insert(budgets).values({

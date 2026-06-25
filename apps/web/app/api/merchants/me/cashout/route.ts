@@ -10,7 +10,12 @@ import {
   fundSubjectAddressIfNeeded,
   deriveMerchantEtaAddress,
 } from "@/lib/umbra";
-import { splitWithdrawal, EXIT_FEE_BPS } from "@/lib/withdrawal-fee";
+import {
+  splitWithdrawal,
+  EXIT_FEE_BPS,
+  maxWithdrawableMicros,
+  UMBRA_PROTOCOL_FEE_BPS_16384,
+} from "@/lib/withdrawal-fee";
 import { classifyCallback } from "@/lib/settlement";
 import { tryAcquireLock, releaseLock, hasRedis } from "@/lib/ratelimit";
 
@@ -94,11 +99,18 @@ export async function POST(req: Request) {
 
     // Gate against the on-chain ETA balance — the true settled number. Never
     // over-withdraw. Don't echo the balance back (confidential product).
+    // T1-5: reserve headroom for Umbra's own protocol fee (the MPC requires
+    // balance >= amount + fee), else a full-balance cash-out fails and strands
+    // the fee-sized tail forever.
     const balance = (await getEncryptedBalance("merchant", merchant.id)) ?? 0n;
-    if (grossMicros > balance) {
+    const maxWithdrawable = maxWithdrawableMicros(
+      balance,
+      UMBRA_PROTOCOL_FEE_BPS_16384,
+    );
+    if (grossMicros > maxWithdrawable) {
       return apiError(
         "insufficient_funds",
-        "requested amount exceeds your available balance",
+        "requested amount exceeds your available balance (after network fee headroom)",
       );
     }
 

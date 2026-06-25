@@ -124,6 +124,28 @@ export async function releaseLock(key: string, token: string): Promise<void> {
   }
 }
 
+// --- Liveness heartbeat (T1-9/T1-11): a cron stamps its last successful run so
+// the monitor can alert if it stops firing. No-op without Redis (dev). ---
+
+const HEARTBEAT_TTL_MS = 24 * 60 * 60 * 1000;
+
+export async function recordHeartbeat(name: string): Promise<void> {
+  const client = getRedis();
+  if (client)
+    await client.set(`hb:${name}`, Date.now().toString(), { px: HEARTBEAT_TTL_MS });
+}
+
+/** Age of the last heartbeat in ms. `null` = no Redis (dev, can't tell); `Infinity`
+ *  = never ran / older than the TTL (definitely stale). */
+export async function heartbeatAgeMs(name: string): Promise<number | null> {
+  const client = getRedis();
+  if (!client) return null;
+  const v = await client.get(`hb:${name}`);
+  if (v == null) return Number.POSITIVE_INFINITY;
+  const ts = Number(v);
+  return Number.isFinite(ts) ? Math.max(0, Date.now() - ts) : Number.POSITIVE_INFINITY;
+}
+
 // --- SIWS single-use nonce ---
 
 /** Store a server-issued sign-in nonce with a TTL. No-op without Redis (dev). */

@@ -4,7 +4,11 @@ import { db, budgets, transactions, merchants } from "@/lib/db";
 import { apiError, apiOk } from "@/lib/api";
 import { agentAuthGuard } from "@/lib/agent-auth";
 import { env } from "@/lib/env";
-import { createReceiverClaimableUtxo, getEncryptedBalance } from "@/lib/umbra";
+import {
+  createReceiverClaimableUtxo,
+  getEncryptedBalance,
+  fundSubjectAddressIfNeeded,
+} from "@/lib/umbra";
 import { signAttestation } from "@/lib/attestation";
 import { debitCap } from "@/lib/budget-ops";
 import { classifyCallback } from "@/lib/settlement";
@@ -159,57 +163,78 @@ async function performSign(input: {
     );
   }
 
-  // Atomic SQL cap debit (over-cap affects no rows). Returns the period
-  // charged (tagged on the tx for an exact-period revert). No TOCTOU vs reset.
-  const chargePeriodStart = await debitCap(db, { agentId: agent.id, amount });
-  if (!chargePeriodStart) {
-    await releaseLock(idemLockKey, idemToken); // nothing charged → free the key for a real retry
-    return apiError("over_cap", `amount ${amount} would exceed monthly cap`);
-  }
-
+  // T1-4: debit the cap and INSERT the pending row in ONE transaction. A crash
+  // between them would otherwise leave the cap moved with no row → invisible to
+  // reconcile and never refunded. The mixer call stays OUTSIDE the tx (it's a slow
+  // network op). A duplicate (no row) throws to roll the debit back — so no manual
+  // revert, and no charge for a dupe.
+  const DUPLICATE = Symbol("duplicate");
   let pendingTxId: string;
   try {
-    const [row] = await db
-      .insert(transactions)
-      .values({
-        agentId: agent.id,
-        kind: "spend",
-        direction: "out",
-        amountUsdg: amount,
-        counterparty: requirements.payTo,
-        merchantHost,
-        chargePeriodStart,
-        idempotencyKey: body.idempotencyKey,
-        status: "pending",
-      })
-      // DB backstop if the Redis lock was lost: the partial unique index
-      // makes a duplicate (agent, key) a no-op so we never double-charge.
-      .onConflictDoNothing({
-        target: [transactions.agentId, transactions.idempotencyKey],
-        where: sql`${transactions.idempotencyKey} is not null and ${transactions.status} <> 'failed'`,
-      })
-      .returning({ id: transactions.id });
-    if (!row) {
-      // Original charge stands. Revert our cap debit and reject as a
-      // duplicate (keep the lock — it's a real dupe).
-      await safeRevertCap(budget.id, amount);
+    const result = await db.transaction(async (tx) => {
+      const period = await debitCap(tx, { agentId: agent.id, amount });
+      if (!period) return "over_cap" as const;
+      const [row] = await tx
+        .insert(transactions)
+        .values({
+          agentId: agent.id,
+          kind: "spend",
+          direction: "out",
+          amountUsdg: amount,
+          counterparty: requirements.payTo,
+          merchantHost,
+          chargePeriodStart: period,
+          idempotencyKey: body.idempotencyKey,
+          status: "pending",
+        })
+        // DB backstop if the Redis lock was lost: the partial unique index
+        // makes a duplicate (agent, key) a no-op so we never double-charge.
+        .onConflictDoNothing({
+          target: [transactions.agentId, transactions.idempotencyKey],
+          where: sql`${transactions.idempotencyKey} is not null and ${transactions.status} <> 'failed'`,
+        })
+        .returning({ id: transactions.id });
+      if (!row) throw DUPLICATE; // roll the debit back — the dupe must not charge
+      return { period, id: row.id };
+    });
+
+    if (result === "over_cap") {
+      await releaseLock(idemLockKey, idemToken); // nothing charged → free the key
+      return apiError("over_cap", `amount ${amount} would exceed monthly cap`);
+    }
+    pendingTxId = result.id;
+  } catch (err) {
+    if (err === DUPLICATE) {
+      // Original charge stands; our debit rolled back. Keep the lock (real dupe).
       return apiError(
         "conflict",
         "duplicate request: this idempotency key was already processed",
       );
     }
-    pendingTxId = row.id;
-  } catch (err) {
     console.error(
-      `[x402/sign] pending-tx insert failed after cap-update for agent=${agent.id}:`,
+      `[x402/sign] cap-debit + pending-tx insert tx failed for agent=${agent.id}:`,
       err,
     );
-    await safeRevertCap(budget.id, amount);
-    await releaseLock(idemLockKey, idemToken); // didn't charge → allow a retry
+    await releaseLock(idemLockKey, idemToken); // debit rolled back → allow a retry
     return apiError("server_error");
   }
 
   try {
+    // The note-create is agent-gas-paid, and spends (unlike deposits) don't
+    // otherwise refill the agent's SOL — so top up here too, or a high-frequency
+    // agent drains its tank between deposits and its spends start failing.
+    // Best-effort: a refill hiccup must never fail a call the agent could pay for;
+    // the band means this only touches treasury when genuinely low (~rare). The
+    // added latency is noise next to the multi-second MPC note-create.
+    try {
+      await fundSubjectAddressIfNeeded(agent.etaAddress);
+    } catch (err) {
+      console.warn(
+        `[x402/sign] agent=${agent.id} pre-spend SOL top-up failed (continuing):`,
+        err instanceof Error ? err.message : err,
+      );
+    }
+
     const tBeforeMixer = Date.now();
     const result = await createReceiverClaimableUtxo({
       fromSubject: "agent",
@@ -248,17 +273,16 @@ async function performSign(input: {
     }
 
     if (settlement === "pending") {
-      // timed-out/unknown: debit may still land async, so keep the cap held
-      // (reverting risks a double-spend). Reconcile/Helius resolve it.
+      // T0-2: timed-out/unknown — the queue tx is on-chain, so the merchant SDK
+      // can already verify it (it grants on queue-tx-without-error), and the cap
+      // is held so issuing the header can't double-spend. DON'T bail: fall through
+      // and return the header so the agent can complete the call it paid for.
+      // Reconcile confirms the row async (T0-1). The row stays 'pending' here.
       console.warn(
         `[x402/sign] tx=${pendingTxId} agent=${agent.id} ` +
           `callbackStatus=${result.callbackStatus ?? "(none)"} ` +
-          `queueSig=${result.queueSignature} — leaving pending; cap held ` +
-          "(on-chain debit may have landed)",
-      );
-      return apiError(
-        "signing_failed",
-        "payment is in flight; do not retry until reconciliation completes",
+          `queueSig=${result.queueSignature} — in flight; cap held, ` +
+          "issuing header, reconcile will confirm",
       );
     }
 

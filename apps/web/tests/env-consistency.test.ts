@@ -51,13 +51,36 @@ describe("checkEnvConsistency", () => {
     expect(r.errors.some((e) => e.includes("Redis"))).toBe(true);
   });
 
-  it("passes a production env that has Redis", () => {
-    const r = checkEnvConsistency({ ...devnet, nodeEnv: "production", hasRedis: true });
+  it("passes a production env that has Redis and an alert webhook", () => {
+    const r = checkEnvConsistency({
+      ...devnet,
+      nodeEnv: "production",
+      hasRedis: true,
+      hasAlertWebhook: true,
+    });
     expect(r.errors).toEqual([]);
   });
 
-  it("does not require Redis outside production (local dev / tests)", () => {
+  // T1-7: prod must have an alert webhook, else stuck-money alerts go nowhere.
+  it("errors when a deployed (production) env has no alert webhook", () => {
+    const r = checkEnvConsistency({
+      ...devnet,
+      nodeEnv: "production",
+      hasRedis: true,
+      hasAlertWebhook: false,
+    });
+    expect(r.errors.some((e) => e.includes("ALERT_WEBHOOK_URL"))).toBe(true);
+  });
+
+  it("does not require Redis/webhook outside production (local dev / tests)", () => {
     const r = checkEnvConsistency({ ...devnet, nodeEnv: "development", hasRedis: false });
+    expect(r.errors).toEqual([]);
+  });
+
+  // T1-8: a short/low-entropy seed warns (never hard-fails — the seed can't rotate).
+  it("warns on a low-entropy seed secret", () => {
+    const r = checkEnvConsistency({ ...devnet, seedSecret: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" });
+    expect(r.warnings.some((w) => w.includes("UMBRA_AGENT_SEED_SECRET"))).toBe(true);
     expect(r.errors).toEqual([]);
   });
 });

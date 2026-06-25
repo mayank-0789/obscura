@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { and, desc, eq, gte } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { PublicKey } from "@obscura-app/solana";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
@@ -7,14 +7,12 @@ import {
   db,
   transactions,
   agents,
-  merchants,
   webhookLog,
 } from "@/lib/db";
 import { env } from "@/lib/env";
-import { eventBroker, merchantPaymentTopic } from "@/lib/event-broker";
 import { checkLimit } from "@/lib/ratelimit";
 import { getConnection } from "@/lib/solana";
-import { selfDepositAtaIntoEta } from "@/lib/umbra";
+import { selfDepositAtaIntoEta, fundSubjectAddressIfNeeded } from "@/lib/umbra";
 import { splitDeposit } from "@/lib/deposit-fee";
 import { classifyCallback } from "@/lib/settlement";
 import { shortAddr } from "@/lib/log-redact";
@@ -24,8 +22,6 @@ import { clientIp } from "@/lib/client-ip";
 // would break realtime SSE updates.
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const CONFIRM_WINDOW_MINUTES = 60; // don't auto-confirm orphan pending rows older than this
 
 // Ignore dust deposits — each one triggers a full MPC sweep. Tunable ($0.01).
 const MIN_DEPOSIT_MICROS = 10_000n;
@@ -104,7 +100,12 @@ export async function POST(req: Request) {
     }
   }
 
-  if (retryNeeded && processed === 0) {
+  // T1-12: if ANY event still needs retry, 503 the whole batch so Helius
+  // redelivers it. Re-processing is idempotent — already-claimed events return
+  // "skipped" on the webhook-log conflict, and the unmatched one released its
+  // claim so it re-attempts. (Old `&& processed === 0` silently dropped a
+  // pending-match in a partially-processed batch.)
+  if (retryNeeded) {
     return new Response(
       JSON.stringify({ status: "retry", reason: "pending_match_race_window" }),
       { status: 503, headers: { "Content-Type": "application/json" } },
@@ -171,10 +172,10 @@ async function handleEvent(
   try {
     let matched = 0;
     for (const transfer of stablecoinTransfers) {
-      // A transfer is either a spend settlement (agent → merchant) or an
-      // inbound direct deposit (→ agent address).
-      if (await confirmPendingTx(event.signature, transfer)) matched += 1;
-      else if (await handleDeposit(event.signature, transfer)) matched += 1;
+      // Only inbound direct deposits (→ agent address) are observable here. A
+      // mixer spend emits no agent→merchant transfer, so it's confirmed by the
+      // reconcile cron off its queue tx (T0-1), not by this webhook.
+      if (await handleDeposit(event.signature, transfer)) matched += 1;
     }
 
     // Inside the race window with no match → release the claim so Helius
@@ -287,77 +288,6 @@ async function verifyDepositOnChain(
   }
 }
 
-async function confirmPendingTx(
-  signature: string,
-  transfer: z.infer<typeof TokenTransferSchema>,
-): Promise<boolean> {
-  if (!transfer.toUserAccount || !transfer.fromUserAccount) return false;
-
-  const amount = extractAtomicAmount(transfer);
-  if (amount === null) return false;
-
-  const windowStart = new Date(
-    Date.now() - CONFIRM_WINDOW_MINUTES * 60 * 1000,
-  );
-  const matches = await db
-    .select({ id: transactions.id })
-    .from(transactions)
-    .innerJoin(agents, eq(agents.id, transactions.agentId))
-    .where(
-      and(
-        eq(transactions.counterparty, transfer.toUserAccount),
-        eq(transactions.amountUsdg, amount),
-        eq(transactions.status, "pending"),
-        eq(transactions.kind, "spend"),
-        eq(agents.etaAddress, transfer.fromUserAccount),
-        gte(transactions.createdAt, windowStart),
-      ),
-    )
-    .orderBy(desc(transactions.createdAt))
-    .limit(1);
-
-  const match = matches[0];
-  if (!match) {
-    console.warn(
-      `[helius-webhook] no pending tx matched sig=${signature.slice(0, 12)}… ` +
-        `to=${shortAddr(transfer.toUserAccount)} from=${shortAddr(transfer.fromUserAccount)}`,
-    );
-    return false;
-  }
-
-  const [updated] = await db
-    .update(transactions)
-    .set({
-      status: "confirmed",
-      solanaSig: signature,
-      confirmedAt: new Date(),
-    })
-    // status='pending' guard: never resurrect a row a concurrent reconcile
-    // already failed+cap-reverted (would credit the merchant with cap gone).
-    .where(and(eq(transactions.id, match.id), eq(transactions.status, "pending")))
-    .returning();
-  if (!updated) return false;
-
-  const [merchantRow] = await db
-    .select({ etaAddress: merchants.etaAddress })
-    .from(merchants)
-    .where(eq(merchants.etaAddress, updated.counterparty))
-    .limit(1);
-  const topicKey = merchantRow?.etaAddress ?? updated.counterparty;
-
-  eventBroker.publish(merchantPaymentTopic(topicKey), {
-    kind: "payment",
-    transactionId: updated.id,
-    amountUsdg: updated.amountUsdg.toString(),
-    counterparty: updated.counterparty,
-    merchantHost: updated.merchantHost,
-    solanaSig: signature,
-    createdAt: updated.createdAt.toISOString(),
-    confirmedAt: (updated.confirmedAt ?? new Date()).toISOString(),
-  });
-  return true;
-}
-
 /**
  * Direct deposit: USDC sent straight to an agent's deposit address (its ETA
  * ATA). Sweep it ATA→ETA via the agent's key. Idempotent by deposit signature.
@@ -425,6 +355,9 @@ async function handleDeposit(
   // With DEPOSIT_FEE_BPS=0, net===gross. If a fee is enabled, feeMicros stays
   // in the agent ATA and must be swept to the fee wallet (#108) before enabling.
   try {
+    // T1-2: the sweep is signer (agent) gas-paid, so top up the agent's SOL first
+    // (idempotent) — a deposit to a drained agent would otherwise strand.
+    await fundSubjectAddressIfNeeded(to);
     const settlement = await selfDepositAtaIntoEta({
       subject: "agent",
       subjectId: agent.id,

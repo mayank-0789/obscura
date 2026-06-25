@@ -1,12 +1,19 @@
 import { and, eq, lt, sql } from "drizzle-orm";
+import { PublicKey } from "@obscura-app/solana";
 import { db, transactions, payouts } from "@/lib/db";
 import { apiOk } from "@/lib/api";
 import { env } from "@/lib/env";
 import { cronAuthGuard } from "@/lib/cron-auth";
+import { getConnection } from "@/lib/solana";
+import { heartbeatAgeMs } from "@/lib/ratelimit";
 
 // Read-only cron: counts unresolved payments and alerts (log + webhook) when
 // money is wedged.
 const STUCK_AFTER_MINUTES = 30;
+// T1-1: below this, treasury can't fund onboarding/gas/cash-out — alert.
+const TREASURY_MIN_LAMPORTS = 0.5 * 1_000_000_000;
+// T1-11: claim-daemon should run far more often than this; staleness = it's down.
+const CLAIM_DAEMON_STALE_MS = 30 * 60 * 1000;
 
 // Slack-compatible {text} POST; never throws (alerting must not wedge the cron).
 async function sendAlert(text: string): Promise<void> {
@@ -100,6 +107,37 @@ export async function GET(req: Request): Promise<Response> {
     await sendAlert(`:rotating_light: Obscura ${summary}`);
   }
 
+  // T1-1: treasury SOL exhaustion silently breaks ALL onboarding + gas + cash-out.
+  let treasuryLamports: number | null = null;
+  try {
+    treasuryLamports = await getConnection().getBalance(
+      new PublicKey(env.TREASURY_PUBLIC_KEY),
+    );
+    if (treasuryLamports < TREASURY_MIN_LAMPORTS) {
+      const sol = (treasuryLamports / 1_000_000_000).toFixed(3);
+      console.error(`[monitor] ALERT treasury SOL low: ${sol} SOL`);
+      await sendAlert(
+        `:rotating_light: Obscura treasury SOL low: ${sol} SOL — refill or onboarding/gas/cash-out will fail`,
+      );
+    }
+  } catch (err) {
+    console.error("[monitor] treasury balance check failed:", err);
+  }
+
+  // T1-11: a stale claim-daemon heartbeat = merchant earnings aren't being swept
+  // into spendable balance (the root cause of unswept earnings). null = no Redis
+  // (dev) → skip.
+  const claimDaemonAgeMs = await heartbeatAgeMs("claim-daemon");
+  const claimDaemonStale =
+    claimDaemonAgeMs !== null && claimDaemonAgeMs > CLAIM_DAEMON_STALE_MS;
+  if (claimDaemonStale) {
+    const mins = Math.round((claimDaemonAgeMs as number) / 60000);
+    console.error(`[monitor] ALERT claim-daemon stale: last run ${mins}m ago`);
+    await sendAlert(
+      `:rotating_light: Obscura claim-daemon stale (${mins}m) — merchant earnings may not be claimable`,
+    );
+  }
+
   return apiOk({
     ok: true,
     stuckSpends,
@@ -108,5 +146,7 @@ export async function GET(req: Request): Promise<Response> {
     uncertain,
     stuckPayouts,
     uncertainPayouts,
+    treasuryLamports,
+    claimDaemonStale,
   });
 }

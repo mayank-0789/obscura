@@ -2,12 +2,15 @@ import { and, eq, sql } from "drizzle-orm";
 import { budgets, type DB } from "@obscura-app/db";
 
 // Injectable DB so cap ops can be integration-tested against real Postgres.
+// Accept a transaction handle too, so the caller can atomically pair a debit with
+// the pending-row INSERT (T1-4).
+type DBOrTx = DB | Parameters<Parameters<DB["transaction"]>[0]>[0];
 
 // Atomically debit the monthly cap (over-cap hits no rows, returns null).
 // Returns the charged period so the caller can tag the spend in the same
 // statement — no TOCTOU against a concurrent budget reset.
 export async function debitCap(
-  db: DB,
+  db: DBOrTx,
   opts: { agentId: string; amount: bigint },
 ): Promise<Date | null> {
   const [row] = await db
@@ -24,7 +27,7 @@ export async function debitCap(
 // reset since then isn't inflated). Uses the charge_period_start tag, falling
 // back to created_at for legacy spends.
 export async function revertCapForPeriod(
-  db: DB,
+  db: DBOrTx,
   opts: {
     agentId: string;
     amount: bigint;

@@ -12,9 +12,11 @@ export type EnvConsistencyInput = {
   umbraNetwork: "devnet" | "mainnet" | "localnet";
   solanaCluster: "mainnet-beta" | "devnet";
   stablecoinMint: string;
-  // Optional for tests; the Redis guard only fires when nodeEnv === "production".
+  // Optional for tests; the prod guards only fire when nodeEnv === "production".
   nodeEnv?: string;
   hasRedis?: boolean;
+  hasAlertWebhook?: boolean;
+  seedSecret?: string;
 };
 
 export function checkEnvConsistency(c: EnvConsistencyInput): {
@@ -31,6 +33,21 @@ export function checkEnvConsistency(c: EnvConsistencyInput): {
       "NODE_ENV=production but Upstash Redis (UPSTASH_REDIS_REST_URL/TOKEN) is not set — required for multi-instance locks, in-flight guard, and replay protection",
     );
 
+  // T1-7: without an alert webhook in prod, every stuck-money alert silently
+  // degrades to console.error and nobody is paged. Refuse to boot.
+  if (c.nodeEnv === "production" && !c.hasAlertWebhook)
+    errors.push(
+      "NODE_ENV=production but ALERT_WEBHOOK_URL is not set — stuck-money alerts would degrade to console-only with nobody paged",
+    );
+
+  // T1-8: the seed derives every keypair and decrypts every balance. It can't be
+  // rotated without losing funds, so we WARN (never hard-fail — that could reject a
+  // live seed and tempt a catastrophic rotation) when it looks low-entropy.
+  if (c.seedSecret !== undefined && looksLowEntropy(c.seedSecret))
+    warnings.push(
+      "UMBRA_AGENT_SEED_SECRET looks short/low-entropy — it is the apex key for all derivations. Generate with `openssl rand -base64 48`. (Cannot rotate without losing funds.)",
+    );
+
   if (c.umbraNetwork === "mainnet") {
     if (c.solanaCluster !== "mainnet-beta")
       errors.push(`UMBRA_NETWORK=mainnet but NEXT_PUBLIC_SOLANA_CLUSTER=${c.solanaCluster} (expected mainnet-beta)`);
@@ -44,6 +61,13 @@ export function checkEnvConsistency(c: EnvConsistencyInput): {
   }
 
   return { errors, warnings };
+}
+
+// Heuristic only (never hard-fails the un-rotatable seed): flag a secret that's
+// short or has too few distinct characters to be a real random key.
+function looksLowEntropy(s: string): boolean {
+  if (s.length < 32) return true;
+  return new Set(s).size < 12;
 }
 
 // Throws on any consistency error; logs warnings. Call once at boot.
