@@ -16,6 +16,7 @@ export default function HomePage() {
       <Hero />
       <Numbers />
       <TwoSDKs />
+      <Merchants />
       <Stack />
       <FAQSection />
       <CTA />
@@ -65,9 +66,10 @@ function Hero() {
         {[
           ["01", "the market"],
           ["02", "two sdks"],
-          ["03", "stack"],
-          ["04", "faq"],
-          ["05", "ship"],
+          ["03", "for merchants"],
+          ["04", "stack"],
+          ["05", "faq"],
+          ["06", "ship"],
         ].map(([n, l]) => (
           <div key={n} className="col-span-6 sm:col-span-4 md:col-span-2">
             <span className="text-signal">{n}</span> &nbsp;{l}
@@ -154,7 +156,7 @@ function TwoSDKs() {
                 "Verifies queueSignature, payTo, mint, replay window",
                 "Encrypted balance only you can decrypt",
               ]}
-              ctaHref="/merchants"
+              ctaHref="/#merchants"
               cta="For API providers →"
             />
           </div>
@@ -210,6 +212,76 @@ function SDKColumn({
   );
 }
 
+const STEPS = [
+  { tag: "register", title: "Connect endpoints.", blurb: "Sign up, register the routes you want to monetize, set a price per call." },
+  { tag: "wrap", title: "Drop in the middleware.", blurb: "One line in your Express, Fastify, or Hono app — agents pay per call before your handler runs." },
+  { tag: "earn", title: "Watch USDC accrue.", blurb: "Payments land in your encrypted balance per request. Cash out to your Solana wallet anytime." },
+];
+
+function Merchants() {
+  return (
+    <section id="merchants" className="border-t-[3px] border-ink bg-ink text-paper">
+      <div className="mx-auto max-w-[1280px] px-4 py-16 sm:px-6 sm:py-20 lg:px-10 lg:py-24">
+        <div className="flex items-center gap-3 font-mono text-[10px] uppercase tracking-wider">
+          <span className="text-hazard">03</span>
+          <span aria-hidden className="h-[2px] w-8 bg-paper" />
+          <span className="text-paper/60">For API providers</span>
+        </div>
+        <h2 className="mt-8 max-w-[20ch] font-display text-[clamp(28px,5vw,48px)] uppercase leading-[1.02] tracking-tight text-paper">
+          Earn USDC per request.
+        </h2>
+        <p className="mt-4 max-w-[56ch] text-[15px] leading-relaxed text-paper/70">
+          Drop one line of middleware into your server. Agents pay per call before
+          your handler runs — settled on-chain in encrypted balances, cashable to
+          your Solana wallet anytime.
+        </p>
+
+        <div className="mt-12 grid grid-cols-1 gap-4 md:grid-cols-3">
+          {STEPS.map((s, i) => (
+            <div key={i} className="bg-surface p-5 text-ink brut-border">
+              <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-wider">
+                <span className="text-signal">0{i + 1}</span>
+                <span className="text-muted">{s.tag}</span>
+              </div>
+              <h3 className="mt-4 font-display text-lg uppercase tracking-tight">{s.title}</h3>
+              <p className="mt-2 text-[13px] leading-relaxed text-muted">{s.blurb}</p>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="bg-surface p-5 text-ink brut-border">
+            <div className="font-mono text-[10px] uppercase tracking-wider text-muted">Card rails</div>
+            <div className="mt-3 font-display text-2xl uppercase tracking-tight">$0.02 → $0.31 fees</div>
+            <p className="mt-2 text-[13px] leading-relaxed text-muted">
+              4% + $0.30 per charge. The floor is $0.31 before you break even —
+              micropayments don&apos;t work.
+            </p>
+            <span className="mt-4 inline-block bg-signal px-2 py-0.5 font-mono text-[11px] uppercase tracking-wider text-surface brut-border-thin">
+              you lose money
+            </span>
+          </div>
+          <div className="bg-surface p-5 text-ink brut-border">
+            <div className="font-mono text-[10px] uppercase tracking-wider text-muted">Obscura</div>
+            <div className="mt-3 font-display text-2xl uppercase tracking-tight">$0.02 → $0.0001 fees</div>
+            <p className="mt-2 text-[13px] leading-relaxed text-muted">
+              Solana settlement + 0% platform fee in beta. Verification is one RPC
+              call your server makes — no third party in the loop.
+            </p>
+            <span className="mt-4 inline-block bg-confidential px-2 py-0.5 font-mono text-[11px] uppercase tracking-wider text-ink brut-border-thin">
+              99.5% lands
+            </span>
+          </div>
+        </div>
+
+        <div className="mt-10">
+          <ConnectCta variant="haz" />
+        </div>
+      </div>
+    </section>
+  );
+}
+
 const STACK = [
   ["solana", "L1 settlement"],
   ["mixer", "encrypted balances + commitments"],
@@ -223,7 +295,7 @@ function Stack() {
   return (
     <section className="border-t-[3px] border-ink">
       <div className="mx-auto max-w-[1280px] px-4 py-16 sm:px-6 sm:py-20 lg:px-10">
-        <SectionMarker index="03" label="Built on" />
+        <SectionMarker index="04" label="Built on" />
         <div className="mt-10 grid grid-cols-1 gap-px bg-ink sm:grid-cols-2 lg:grid-cols-3">
           {STACK.map(([name, role], i) => (
             <div key={name} className="bg-paper px-4 py-6">
@@ -267,7 +339,7 @@ function FAQSection() {
       <div className="mx-auto max-w-[1280px] px-4 py-16 sm:px-6 sm:py-20 lg:px-10 lg:py-24">
         <div className="grid grid-cols-12 gap-8">
           <div className="col-span-12 md:col-span-4">
-            <SectionMarker index="04" label="FAQ" />
+            <SectionMarker index="05" label="FAQ" />
             <h2 className="mt-8 font-display text-[clamp(26px,5vw,44px)] uppercase leading-[1.02] tracking-tight">
               Questions, in order.
             </h2>
@@ -308,7 +380,7 @@ function CTA() {
       <div className="mx-auto max-w-[1280px] px-4 py-20 sm:px-6 sm:py-24 lg:px-10 lg:py-32">
         <div className="grid grid-cols-12 gap-8">
           <div className="col-span-12 md:col-span-7">
-            <SectionMarker index="05" label="Ship" />
+            <SectionMarker index="06" label="Ship" />
             <h2 className="mt-8 font-display text-[clamp(36px,8vw,80px)] uppercase leading-[0.98] tracking-tight">
               Ship your agent
               <br />
@@ -319,7 +391,7 @@ function CTA() {
             </p>
             <div className="mt-10 flex flex-wrap items-center gap-4">
               <ConnectCta variant="haz" />
-              <Button as="a" href="/merchants" variant="surface">
+              <Button as="a" href="/#merchants" variant="surface">
                 For API providers →
               </Button>
             </div>

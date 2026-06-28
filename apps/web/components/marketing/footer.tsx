@@ -5,7 +5,7 @@ const GROUPS = [
     title: "Product",
     links: [
       { label: "For agent devs", href: "/" },
-      { label: "For merchants", href: "/merchants" },
+      { label: "For merchants", href: "/#merchants" },
       { label: "Dashboard", href: "/dashboard" },
     ],
   },
