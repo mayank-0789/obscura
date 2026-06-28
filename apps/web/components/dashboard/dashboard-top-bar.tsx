@@ -13,16 +13,11 @@ import { RoleSwitcher } from "./role-switcher";
 import { LAST_ROLE_KEY, type Role } from "@/lib/onboarding";
 
 type Props = {
-  crumb?: string;
   onOpenPalette?: () => void;
   onToggleSidebar?: () => void;
 };
 
-export function DashboardTopBar({
-  crumb = "dashboard",
-  onOpenPalette,
-  onToggleSidebar,
-}: Props) {
+export function DashboardTopBar({ onOpenPalette, onToggleSidebar }: Props) {
   const router = useRouter();
   const { data: session } = useSession();
   const signOut = useSignout();
@@ -31,8 +26,7 @@ export function DashboardTopBar({
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const identity = session?.user?.email ?? "";
-
+  const identity = session?.user?.email ?? "account";
   const role = me?.user.role as Role | undefined;
   const canRegisterMerchant = role === "user";
   const canRegisterAgent = role === "merchant";
@@ -44,17 +38,15 @@ export function DashboardTopBar({
         localStorage.setItem(LAST_ROLE_KEY, target);
       }
       setMenuOpen(false);
-      router.push(
-        target === "merchant" ? "/merchants/dashboard" : "/dashboard",
-      );
+      router.push(target === "merchant" ? "/merchants/dashboard" : "/dashboard");
       toast.success(
         target === "merchant"
-          ? "merchant side registered"
-          : "agent side ready — create your first agent",
+          ? "Merchant side registered"
+          : "Agent side ready — create your first agent",
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "please try again.";
-      toast.error("couldn't register the other side", { description: msg });
+      const msg = err instanceof Error ? err.message : "Please try again.";
+      toast.error("Couldn't register the other side", { description: msg });
     }
   };
 
@@ -70,74 +62,43 @@ export function DashboardTopBar({
   }, [menuOpen]);
 
   return (
-    <header className="sticky top-0 z-40 grid h-12 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b border-[#1f1f1f] bg-[#0a0a0a] px-3 sm:gap-4 sm:px-5">
-      {/* LEFT — hamburger (mobile) + wordmark + crumb */}
+    <header className="sticky top-0 z-40 grid h-14 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b-[3px] border-ink bg-surface px-3 sm:gap-4 sm:px-5">
       <div className="flex items-center gap-2 justify-self-start sm:gap-3">
-        {onToggleSidebar && (
+        {onToggleSidebar ? (
           <button
             type="button"
             onClick={onToggleSidebar}
             aria-label="Toggle navigation"
-            className="-ml-1 flex h-8 w-8 items-center justify-center text-[#888] transition hover:text-[#f5f5f5] md:hidden"
+            className="-ml-1 flex h-11 w-11 items-center justify-center text-ink outline-none hover:bg-ink/5 focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-signal md:hidden"
           >
-            <svg
-              viewBox="0 0 16 16"
-              className="h-4 w-4"
-              fill="none"
-              aria-hidden="true"
-            >
+            <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" aria-hidden="true">
               <path
                 d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"
                 stroke="currentColor"
-                strokeWidth="1.4"
+                strokeWidth="1.8"
                 strokeLinecap="round"
               />
             </svg>
           </button>
-        )}
+        ) : null}
         <Link
           href="/"
-          className="text-[13px] font-medium tracking-[-0.01em] text-[#f5f5f5]"
+          className="font-display text-base uppercase tracking-tight text-ink"
         >
-          obscura
+          Obscura
         </Link>
-        <span className="hidden font-mono text-[10px] text-[#5a5a5a] sm:inline">───</span>
-        <span className="hidden font-mono text-[11px] uppercase tracking-[0.16em] text-[#888] sm:inline">
-          {crumb}
-        </span>
       </div>
 
-      {/* CENTER — role switcher + search */}
-      <div className="flex items-center gap-3 justify-self-center sm:gap-5">
+      <div className="flex items-center gap-3 justify-self-center sm:gap-4">
         <RoleSwitcher />
         {onOpenPalette ? (
           <button
             type="button"
             onClick={onOpenPalette}
-            className="group hidden items-center gap-3 border border-[#1f1f1f] bg-[#0a0a0a] px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-[#888] transition hover:border-[#333] hover:text-[#f5f5f5] md:inline-flex"
+            className="hidden items-center gap-3 brut-border-thin bg-paper px-3 py-1.5 font-mono text-[10px] uppercase tracking-wider text-muted outline-none hover:text-ink focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-signal md:inline-flex"
           >
-            <svg
-              viewBox="0 0 16 16"
-              className="h-3 w-3"
-              fill="none"
-              aria-hidden="true"
-            >
-              <circle
-                cx="7"
-                cy="7"
-                r="4.5"
-                stroke="currentColor"
-                strokeWidth="1.2"
-              />
-              <path
-                d="m11 11 3 3"
-                stroke="currentColor"
-                strokeWidth="1.2"
-                strokeLinecap="round"
-              />
-            </svg>
-            <span>search</span>
-            <span className="ml-1 flex items-center gap-1">
+            <span>Search</span>
+            <span className="flex items-center gap-1">
               <Kbd>⌘</Kbd>
               <Kbd>K</Kbd>
             </span>
@@ -145,77 +106,48 @@ export function DashboardTopBar({
         ) : null}
       </div>
 
-      {/* RIGHT — identity + menu */}
       <div className="relative justify-self-end" ref={menuRef}>
         <button
           type="button"
           onClick={() => setMenuOpen((v) => !v)}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
-          className="group flex items-center gap-2.5 px-2 py-1 text-[12px] text-[#f5f5f5] transition hover:bg-[#141414]"
+          className="flex min-h-11 items-center gap-2 px-2 py-1 text-ink outline-none hover:bg-ink/5 focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-signal"
         >
-          <span
-            className="inline-block h-1.5 w-1.5 rounded-full"
-            style={{ backgroundColor: "#e63946" }}
-            aria-hidden="true"
-          />
-          <span className="hidden max-w-[180px] truncate font-mono text-[11px] tracking-[-0.01em] md:inline">
+          <span className="h-2 w-2 bg-confidential" aria-hidden="true" />
+          <span className="hidden max-w-[180px] truncate font-mono text-[12px] md:inline">
             {identity}
           </span>
-          <svg
-            viewBox="0 0 12 12"
-            className="h-3 w-3 text-[#5a5a5a] transition group-hover:text-[#f5f5f5]"
-            aria-hidden="true"
-          >
-            <path
-              d="M3 4.5 L6 7.5 L9 4.5"
-              stroke="currentColor"
-              strokeWidth="1.3"
-              fill="none"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
         </button>
 
-        {menuOpen && (
+        {menuOpen ? (
           <div
             role="menu"
-            className="absolute right-0 top-full mt-1 w-60 border border-[#1f1f1f] bg-[#0a0a0a]"
+            className="absolute right-0 top-full mt-2 w-60 bg-surface brut-border brut-shadow-sm"
           >
-            <div className="border-b border-[#1f1f1f] px-4 py-3">
-              <div className="font-mono text-[10px] uppercase tracking-[0.22em] text-[#888]">
-                signed in
+            <div className="border-b-[2px] border-ink px-4 py-3">
+              <div className="font-mono text-[10px] uppercase tracking-wider text-muted">
+                Signed in
               </div>
-              <div className="mt-1.5 truncate font-mono text-[12px] text-[#f5f5f5]">
+              <div className="mt-1.5 truncate font-mono text-[12px] text-ink">
                 {identity}
               </div>
             </div>
-            <MenuLink href="/">marketing site</MenuLink>
-            <MenuLink href="/docs">docs</MenuLink>
+            <MenuLink href="/">Marketing site</MenuLink>
+            <MenuLink href="/docs">Docs</MenuLink>
             {canRegisterMerchant ? (
-              <MenuButton
-                onClick={() => upgradeRole("merchant")}
-                disabled={setRole.isPending}
-              >
-                {setRole.isPending
-                  ? "registering…"
-                  : "register as merchant →"}
+              <MenuButton onClick={() => upgradeRole("merchant")} disabled={setRole.isPending}>
+                {setRole.isPending ? "Registering…" : "Add merchant →"}
               </MenuButton>
             ) : null}
             {canRegisterAgent ? (
-              <MenuButton
-                onClick={() => upgradeRole("agent")}
-                disabled={setRole.isPending}
-              >
-                {setRole.isPending
-                  ? "registering…"
-                  : "register as agent dev →"}
+              <MenuButton onClick={() => upgradeRole("agent")} disabled={setRole.isPending}>
+                {setRole.isPending ? "Registering…" : "Add agent →"}
               </MenuButton>
             ) : null}
-            <MenuButton onClick={signOut}>sign out</MenuButton>
+            <MenuButton onClick={signOut}>Sign out</MenuButton>
           </div>
-        )}
+        ) : null}
       </div>
     </header>
   );
@@ -226,7 +158,7 @@ function MenuLink({ href, children }: { href: string; children: React.ReactNode 
     <Link
       href={href}
       role="menuitem"
-      className="block border-t border-[#1f1f1f] px-4 py-2.5 font-mono text-[11px] uppercase tracking-[0.16em] text-[#888] transition hover:bg-[#141414] hover:text-[#f5f5f5]"
+      className="block border-t-[2px] border-ink px-4 py-2.5 font-mono text-[11px] uppercase tracking-wider text-ink outline-none hover:bg-ink/5 focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-signal"
     >
       {children}
     </Link>
@@ -248,7 +180,7 @@ function MenuButton({
       role="menuitem"
       onClick={onClick}
       disabled={disabled}
-      className="block w-full border-t border-[#1f1f1f] px-4 py-2.5 text-left font-mono text-[11px] uppercase tracking-[0.16em] text-[#888] transition hover:bg-[#141414] hover:text-[#f5f5f5] disabled:opacity-50"
+      className="block w-full border-t-[2px] border-ink px-4 py-2.5 text-left font-mono text-[11px] uppercase tracking-wider text-ink outline-none hover:bg-ink/5 focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-signal disabled:opacity-50"
     >
       {children}
     </button>
