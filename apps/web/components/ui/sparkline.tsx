@@ -1,22 +1,15 @@
-/**
- * Tiny zero-dep SVG line chart shown next to a numeric stat. 1px stroke with
- * an optional low-alpha area fill for a bit of weight.
- */
 type Props = {
   values: readonly number[];
   width?: number;
   height?: number;
-  /** Render in signal-red (state changes, alerts). Default: foreground. */
   accent?: boolean;
-  /** Fill under the line at low alpha. Default: false. */
   area?: boolean;
-  /** Mark the latest point with a small dot. Default: false. */
   endDot?: boolean;
   className?: string;
 };
 
-const ACCENT = "#e63946";
-const FG = "#f5f5f5";
+const ACCENT = "#FF3B2F";
+const FG = "#0B0B0B";
 
 export function Sparkline({
   values,
@@ -28,9 +21,7 @@ export function Sparkline({
   className,
 }: Props) {
   if (values.length < 2) {
-    return (
-      <svg width={width} height={height} className={className} aria-hidden />
-    );
+    return <svg width={width} height={height} className={className} aria-hidden />;
   }
 
   const max = Math.max(...values);
@@ -39,7 +30,7 @@ export function Sparkline({
   const step = width / (values.length - 1);
 
   const stroke = accent ? ACCENT : FG;
-  const fill = accent ? "rgba(230,57,70,0.10)" : "rgba(245,245,245,0.06)";
+  const fill = accent ? "rgba(255,59,47,0.14)" : "rgba(11,11,11,0.08)";
 
   const points = values
     .map((v, i) => `${i * step},${height - ((v - min) / range) * height}`)
@@ -58,10 +49,10 @@ export function Sparkline({
         points={points}
         fill="none"
         stroke={stroke}
-        strokeWidth="1"
+        strokeWidth="2"
         vectorEffect="non-scaling-stroke"
       />
-      {endDot ? <circle cx={width} cy={lastY} r={1.6} fill={stroke} /> : null}
+      {endDot ? <circle cx={width} cy={lastY} r={3} fill={stroke} /> : null}
     </svg>
   );
 }
