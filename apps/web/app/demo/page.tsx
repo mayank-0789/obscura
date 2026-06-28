@@ -29,7 +29,7 @@ export default function DemoPage() {
             amount or the recipient.
           </h1>
           <p className="mt-5 max-w-[64ch] text-[14px] leading-[1.6] text-[#888] sm:mt-6 sm:text-[15px]">
-            Each click below triggers a real on-chain spend through the Umbra
+            Each click below triggers a real on-chain spend through the
             mixer. The agent debits its encrypted balance, lands a UTXO
             commitment in the mixer tree addressed to the merchant, and the
             merchant claims it asynchronously — so the on-chain link between
@@ -81,7 +81,7 @@ function DemoFooter() {
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 font-mono text-[10px] uppercase tracking-[0.22em] text-[#888]">
         <span>obscurapp.com</span>
         <span className="order-last w-full text-center sm:order-none sm:w-auto">
-          built with umbra · solana frontier 2026
+          obscurapp.com · built on Solana
         </span>
         <span>mit</span>
       </div>

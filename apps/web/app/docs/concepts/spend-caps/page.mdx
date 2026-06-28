@@ -53,7 +53,7 @@ the same period are no-ops on the reset clause. No cron job to fail.
 
 ## Compensation on signing failure
 
-The cap is incremented BEFORE the Umbra mixer call (it has to be — a
+The cap is incremented BEFORE the mixer call (it has to be — a
 read-then-mixer-then-write would have a TOCTOU window). If the mixer
 call fails AFTER the increment, `/api/x402/sign` runs `safeRevertCap`
 to subtract the amount back. Two cases:

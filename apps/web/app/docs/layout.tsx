@@ -66,7 +66,7 @@ function DocsFooter() {
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 font-mono text-[10px] uppercase tracking-[0.22em] text-[#888]">
         <span>obscurapp.com</span>
         <span className="order-last w-full text-center sm:order-none sm:w-auto">
-          built with umbra · solana frontier 2026
+          obscurapp.com · built on Solana
         </span>
         <span>mit</span>
       </div>

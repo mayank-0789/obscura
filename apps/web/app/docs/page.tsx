@@ -70,7 +70,7 @@ export default function DocsIndexPage() {
               Sign in
             </Link>{" "}
             with your Solana wallet (Sign-In-With-Solana) and pick a role.
-            Agents get a custodied Umbra balance; merchants withdraw to their
+            Agents get a custodied encrypted balance; merchants withdraw to their
             own Solana wallet. Your login wallet proves identity — Obscura
             holds the spend keypair on the server.
           </Bullet>

@@ -16,7 +16,7 @@ export function Footer() {
           <span className="hidden text-zinc-800 sm:inline">/</span>
           <span className="hidden sm:inline">Volume I · April 2026</span>
           <span className="ml-auto hidden md:inline">
-            Solana × Umbra × x402
+            Solana × x402
           </span>
         </div>
 

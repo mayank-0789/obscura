@@ -4,7 +4,7 @@ export default function ({ children }) {
   return <DocArticle slug="/docs/concepts/mixer">{children}</DocArticle>;
 }
 
-# The Umbra mixer
+# The mixer
 
 x402 settles the *protocol* — the 402 challenge, the retry header, the
 verification handshake. It says nothing about who can read the payment
@@ -13,13 +13,13 @@ sender pubkey, recipient pubkey, amount, timestamp. Anyone can scrape
 it.
 
 Obscura's confidentiality property comes from routing every spend
-through **Umbra**, an SPL-token privacy protocol on Solana. This page
+through **a confidential mixer** — an SPL-token privacy protocol on Solana. This page
 explains the parts you need to reason about Obscura's privacy story
 without reading the SDK.
 
 ## The two storage primitives
 
-Umbra has *two* on-chain storage primitives, and an Obscura payment
+The mixer has *two* on-chain storage primitives, and an Obscura payment
 moves money between them.
 
 ### Encrypted Token Account (ETA)
@@ -81,8 +81,8 @@ that finalised the new ciphertext).
 
 Step 2 is the **claim daemon** at `/api/cron/claim-daemon`. It runs on
 a 1-minute cadence, scans receiver-claimable leaves for every
-registered merchant, and submits a batch claim through the **Umbra
-relayer**. The relayer pays Solana gas and forwards the claim
+registered merchant, and submits a batch claim through the
+**relayer**. The relayer pays Solana gas and forwards the claim
 on-chain — so neither the merchant nor the agent ever needs SOL.
 
 When the merchant verifies the agent's envelope (via `getTransaction`
@@ -94,7 +94,7 @@ program enforced that on-chain.
 
 | Observer                         | Sees                                                                 | Doesn't see                                |
 |----------------------------------|----------------------------------------------------------------------|--------------------------------------------|
-| Passive on-chain (Solscan, RPC)  | An Umbra program tx exists; its accounts list                        | Sender ETA, recipient ETA, mint, amount    |
+| Passive on-chain (Solscan, RPC)  | An mixer program tx exists; its accounts list                        | Sender ETA, recipient ETA, mint, amount    |
 | Indexer access                   | Tree state (commitments, nullifiers as opaque hashes)                | What any commitment decrypts to            |
 | Relayer access                   | Claim batches it processes (proof + nullifier + ciphertext deltas)   | Owner of the destination ETA, amount       |
 | Obscura backend operator         | Plaintext amounts in transient logs (deferred-hardening; see UMBRA-DEPS §7.4) | Same on-chain protections apply otherwise |
@@ -106,7 +106,7 @@ metadata elsewhere (e.g. by paying for an article that's pseudonymous).
 
 ## Path A vs Path B
 
-There are two mechanically distinct ways to send value with Umbra:
+There are two mechanically distinct ways to send value with the mixer:
 
 - **Path A** — direct ETA-to-ETA transfer via the codama-generated
   instruction. Mechanically simpler (one tx, no UTXO step), but the
@@ -137,12 +137,12 @@ runs). Cold prove: ~30s; warm prove: ~5s. What's proved:
   destination ETA's viewing key; the credit ciphertext correctly
   encodes the leaf's amount.
 
-Both proofs are verified on-chain by the Umbra program; we do not
+Both proofs are verified on-chain by the mixer program; we do not
 implement a re-verifier.
 
 ## Indexer + relayer
 
-Two off-chain services Umbra hosts:
+Two off-chain services the mixer hosts:
 
 - **Indexer** (`UMBRA_INDEXER_URL`) — serves Merkle tree state. Used
   by the SDK to fetch witnesses for claim proofs and to scan for
@@ -160,9 +160,9 @@ mixer create + mixer claim depend on them.
 ## Trust assumptions in one paragraph
 
 You trust the **Solana validators** for ordering + finality, the
-**Umbra on-chain program** for nullifier checks and proof
+**on-chain mixer program** for nullifier checks and proof
 verification, the **Arcium MPC committee** for honest ciphertext
-updates on ETAs, and **Umbra's hosted services for liveness** (not
+updates on ETAs, and **the mixer's hosted services for liveness** (not
 correctness). You do not need to trust the Obscura backend for
 confidentiality of past payments — by the time an envelope is in your
 agent's hands, the on-chain commitment is already final.
@@ -171,4 +171,3 @@ agent's hands, the on-chain commitment is already final.
 
 - Code: [`apps/web/lib/umbra.ts`](https://github.com/mayank-0789/obscura/blob/main/apps/web/lib/umbra.ts)
 - Operator-facing details: [`UMBRA-DEPS.md`](https://github.com/mayank-0789/obscura/blob/main/UMBRA-DEPS.md)
-- Umbra protocol docs: [umbraprivacy.com](https://umbraprivacy.com)

@@ -45,7 +45,7 @@ try {
         // The same spend intent is already in flight. Don't retry.
         throw new Error("Duplicate spend already processing — wait, don't retry.");
       case "signing_failed":
-        // Umbra didn't finalize. May be in flight on-chain — DON'T retry
+        // The mixer didn't finalize. May be in flight on-chain — DON'T retry
         // until reconciliation has run, or you risk double-charging.
         throw new Error("Payment is in flight — check status before retrying.");
       case "network_error":
@@ -73,7 +73,7 @@ try {
     [<code key="c">invalid_challenge</code>, "400", "Merchant's 402 response is malformed or for the wrong network/mint. Terminal."],
     [<code key="c">conflict</code>, "409", "An identical spend intent (same agent + URL + amount + payTo + asset) is already in flight. Terminal — let the original finish."],
     [<code key="c">rate_limited</code>, "429", "Agent has 3+ parallel spends in flight. Retry after a backoff."],
-    [<code key="c">signing_failed</code>, "500", "Umbra MPC didn't finalize within timeout. The on-chain debit may still land — DO NOT retry without checking reconciliation."],
+    [<code key="c">signing_failed</code>, "500", "the MPC didn't finalize within timeout. The on-chain debit may still land — DO NOT retry without checking reconciliation."],
     [<code key="c">bad_request</code>, "400", <>SDK-level constructor issue (e.g. missing <code>apiKey</code>) or a malformed sign-request body.</>],
     [<code key="c">server_error</code>, "500", "Unhandled Obscura backend error. Retried automatically by the SDK with exponential backoff."],
     [<code key="c">no_payment_required_header</code>, "—", "Merchant returned 402 but without a PAYMENT-REQUIRED header (protocol violation on the merchant)."],

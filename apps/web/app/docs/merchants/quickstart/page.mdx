@@ -17,7 +17,7 @@ server holds no signing key — you only receive funds.
 
 1. [Sign in](/onboarding) and pick **API provider** during onboarding.
 2. Your dashboard shows a **merchant ETA address** — the deterministic
-   Solana pubkey of your Umbra encrypted token account, registered on
+   Solana pubkey of your encrypted token account, registered on
    chain at signup. Click the copy button.
 3. Paste it into your server's environment:
 
@@ -27,7 +27,7 @@ HELIUS_RPC_URL=https://devnet.helius-rpc.com/?api-key=…`}
 </CodeBlock>
 
 <Callout kind="info" title="Your server holds no key">
-  The ETA is the *receiving* side of an Umbra encrypted balance.
+  The ETA is the *receiving* side of an encrypted balance.
   Inbound payments land in the encrypted account, not on your server.
   Obscura's claim daemon decrypts and credits your encrypted balance
   asynchronously; cash-out flows are managed via the dashboard.

@@ -240,7 +240,7 @@ function LogConsole({
         {log.length === 0 && !running && (
           <p className="text-[#5a5a5a]">
             Click a button above to trigger a real x402 spend. Each step of the
-            Umbra mixer dance will appear here.
+            mixer dance will appear here.
           </p>
         )}
         {log.map((entry, i) => (

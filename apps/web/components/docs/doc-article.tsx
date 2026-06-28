@@ -43,7 +43,7 @@ const SECTIONS: DocSection[] = [
     title: "Concepts",
     links: [
       { label: "x402 protocol", href: "/docs/concepts/x402" },
-      { label: "The Umbra mixer", href: "/docs/concepts/mixer" },
+      { label: "The mixer", href: "/docs/concepts/mixer" },
       { label: "Spend caps", href: "/docs/concepts/spend-caps" },
       { label: "Devnet vs mainnet", href: "/docs/concepts/networks" },
     ],

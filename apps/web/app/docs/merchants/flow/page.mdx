@@ -24,7 +24,7 @@ integration confidence.
   │◀────────────────────────│                           │
   │                         │                           │
   │  (agent SDK posts to Obscura /api/x402/sign,        │
-  │   which runs the Umbra mixer transfer and returns   │
+  │   which runs the mixer transfer and returns   │
   │   an umbra-mixer-v1 envelope)                       │
   │                         │                           │
   │  GET /article/42        │                           │
@@ -83,19 +83,18 @@ On the retry, the middleware:
 
 ## What this verification does NOT do
 
-Two things the middleware intentionally skips, because the Umbra
+Two things the middleware intentionally skips, because the mixer
 program enforces them on-chain by construction:
 
 - **Decode the queue tx instructions** to check that the mixer
   commitment's encrypted amount matches the envelope's claimed amount.
-  The Umbra program rejects malformed deposits at the program level.
-- **Verify the Groth16 proof signature.** The on-chain Umbra program
+  The mixer program rejects malformed deposits at the program level.
+- **Verify the Groth16 proof signature.** The on-chain mixer program
   has already verified the proof when the queue tx landed; reading
   `getTransaction()` and confirming success is sufficient.
 
-For the hackathon scope these tradeoffs are explicit. Hardening a
-post-hackathon production path means adding instruction parsing for
-defense-in-depth.
+These tradeoffs are explicit for the beta. Hardening the production
+path means adding instruction parsing for defense-in-depth.
 
 ## Settlement is implicit
 

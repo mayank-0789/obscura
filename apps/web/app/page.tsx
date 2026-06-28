@@ -65,7 +65,7 @@ function Hero() {
     <section className="mx-auto max-w-[1280px] px-4 sm:px-6 lg:px-10">
       <div className="grid grid-cols-12 gap-6 pt-14 pb-12 sm:pt-20 md:pt-24 md:pb-16 lg:pt-32 lg:pb-24">
         <div className="col-span-12 md:col-span-7">
-          <SectionMarker index="00" label="Frontier 2026 · Umbra Privacy track" />
+          <SectionMarker index="00" label="Confidential payments · live on devnet" />
           <h1
             className="mt-8 text-balance md:mt-12"
             style={{
@@ -86,7 +86,7 @@ function Hero() {
           <p className="mt-8 max-w-[58ch] text-[15px] leading-[1.6] text-[#888] sm:text-[16px] md:mt-10">
             x402 with the public spend graph removed. Agents pay merchants per
             API call from encrypted balances; the on-chain link between sender
-            and receiver is broken via the Umbra mixer commitment tree.
+            and receiver is broken via the mixer commitment tree.
           </p>
 
           <div className="mt-10 flex flex-wrap items-center gap-x-6 gap-y-4 font-mono text-[11px] uppercase tracking-[0.18em] sm:gap-x-8 md:mt-12">
@@ -391,7 +391,7 @@ function SDKColumn({
 
 const STACK = [
   ["solana", "L1 settlement"],
-  ["umbra", "encrypted balances + mixer"],
+  ["mixer", "encrypted balances + commitments"],
   ["arcium", "MPC compute"],
   ["helius", "RPC"],
   ["x402", "HTTP micropayments"],
@@ -437,11 +437,11 @@ function Stack() {
 const FAQ_ITEMS = [
   {
     q: "How do I fund an agent?",
-    a: "You sign in with a Solana wallet, then send USDC straight to the agent's deposit address — it's swept into the agent's private balance automatically. Each agent's Umbra account is server-derived; there's no seed phrase to manage.",
+    a: "You sign in with a Solana wallet, then send USDC straight to the agent's deposit address — it's swept into the agent's private balance automatically. Each agent's account is server-derived; there's no seed phrase to manage.",
   },
   {
     q: "Who controls the money?",
-    a: "The operator (custodial in v1). Each agent's Umbra keypair is HMAC-derived server-side from a master seed and never leaves the backend. Every outgoing transfer runs through a spend-cap check before signing.",
+    a: "The operator (custodial in beta). Each agent's keypair is HMAC-derived server-side from a master seed and never leaves the backend. Every outgoing transfer runs through a spend-cap check before signing.",
   },
   {
     q: "What happens at the monthly cap?",
@@ -582,7 +582,7 @@ function FooterRule() {
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 font-mono text-[10px] uppercase tracking-[0.22em] text-[#888]">
         <span>obscurapp.com</span>
         <span className="order-last w-full text-center sm:order-none sm:w-auto">
-          built with umbra · solana frontier 2026
+          obscurapp.com · built on Solana
         </span>
         <span>mit</span>
       </div>

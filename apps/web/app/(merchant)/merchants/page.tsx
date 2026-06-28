@@ -87,7 +87,7 @@ function Hero() {
           </h1>
           <p className="mt-8 max-w-[58ch] text-[15px] leading-[1.6] text-[#888] sm:text-[16px] md:mt-10">
             Drop one line of middleware into your server. Earn USDC on Solana
-            per request, settled inside encrypted balances via Umbra. Cash out
+            per request, settled inside encrypted balances via the mixer. Cash out
             to your own Solana wallet anytime — no subscription pages, no chargebacks.
           </p>
 
@@ -182,7 +182,7 @@ const FIGURES = [
   {
     value: "USDC",
     label: "Settled on-chain, per request, verifiable.",
-    source: "via Umbra mixer commitments",
+    source: "via mixer commitments",
     spark: [2, 4, 7, 11, 16, 22, 29, 37, 46, 56, 67, 79],
   },
   {
@@ -315,7 +315,7 @@ function HowItWorks() {
             n="03"
             tag="earn"
             title="Watch USDC accrue."
-            blurb="Payments land in your encrypted Umbra balance per request. Cash out to your own Solana wallet in USDC, anytime."
+            blurb="Payments land in your encrypted balance per request. Cash out to your own Solana wallet in USDC, anytime."
             bullets={[
               "USDC payouts to your wallet",
               "Self-custody, no chargebacks",
@@ -658,7 +658,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "How do I cash out?",
-    a: "USDC accrues in your encrypted Umbra balance. Cash out to your own Solana wallet whenever you want — the withdrawal settles on-chain through the mixer, so the payout doesn't link back to who paid you. You hold the keys; there's no bank, broker, or middleman.",
+    a: "USDC accrues in your encrypted balance. Cash out to your own Solana wallet whenever you want — the withdrawal settles on-chain through the mixer, so the payout doesn't link back to who paid you. You hold the keys; there's no bank, broker, or middleman.",
   },
   {
     q: "What about refunds and chargebacks?",
@@ -807,7 +807,7 @@ function FooterRule() {
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 font-mono text-[10px] uppercase tracking-[0.22em] text-[#888]">
         <span>obscurapp.com</span>
         <span className="order-last w-full text-center sm:order-none sm:w-auto">
-          built with umbra · solana frontier 2026
+          obscurapp.com · built on Solana
         </span>
         <span>mit</span>
       </div>

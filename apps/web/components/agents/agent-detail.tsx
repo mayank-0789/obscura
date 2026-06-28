@@ -157,7 +157,7 @@ function Content({ agent }: { agent: AgentDTO }) {
         <div className="mt-6" style={{ borderTop: "1px solid #f5f5f5" }}>
           <CredRow
             label="Encrypted account"
-            hint="Solana pubkey of the agent's Umbra-side keypair · payments land here as encrypted balance"
+            hint="Solana pubkey of the agent's keypair · payments land here as encrypted balance"
             value={agent.etaAddress}
             trailing={
               <div className="flex items-center gap-3 font-mono text-[11px] uppercase tracking-[0.18em]">
