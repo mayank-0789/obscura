@@ -89,7 +89,7 @@ export function DocArticle({
       <header className="mb-10">
         <SectionMarker index={sectionIndex} label={sectionLabel} />
         {current ? (
-          <p className="mt-6 font-mono text-[10px] uppercase tracking-[0.22em] text-[#5a5a5a]">
+          <p className="mt-6 font-mono text-[10px] uppercase tracking-wider text-muted">
             {slug}
           </p>
         ) : null}
@@ -97,23 +97,17 @@ export function DocArticle({
 
       <div>{children}</div>
 
-      {(prev || next) && (
+      {prev || next ? (
         <nav
-          className="mt-20 grid grid-cols-1 gap-px sm:grid-cols-2"
-          style={{ borderTop: "1px solid #1f1f1f" }}
+          className="mt-20 grid grid-cols-1 gap-px border-t border-border sm:grid-cols-2"
           aria-label="Article navigation"
         >
           {prev ? (
-            <Link
-              href={prev.href}
-              className="block px-1 py-5 transition hover:bg-[#0e0e0e]"
-            >
-              <span className="font-mono text-[10px] uppercase tracking-[0.22em] text-[#888]">
-                ← previous
+            <Link href={prev.href} className="block px-1 py-5 transition-colors hover:bg-surface">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-muted">
+                ← Previous
               </span>
-              <span className="mt-2 block text-[14px] text-[#f5f5f5]">
-                {prev.label}
-              </span>
+              <span className="mt-2 block text-[14px] text-ink">{prev.label}</span>
             </Link>
           ) : (
             <span />
@@ -121,20 +115,18 @@ export function DocArticle({
           {next ? (
             <Link
               href={next.href}
-              className="block px-1 py-5 text-right transition hover:bg-[#0e0e0e] sm:border-l sm:border-[#1f1f1f]"
+              className="block px-1 py-5 text-right transition-colors hover:bg-surface sm:border-l sm:border-border"
             >
-              <span className="font-mono text-[10px] uppercase tracking-[0.22em] text-[#888]">
-                next →
+              <span className="font-mono text-[10px] uppercase tracking-wider text-muted">
+                Next →
               </span>
-              <span className="mt-2 block text-[14px] text-[#f5f5f5]">
-                {next.label}
-              </span>
+              <span className="mt-2 block text-[14px] text-ink">{next.label}</span>
             </Link>
           ) : (
             <span />
           )}
         </nav>
-      )}
+      ) : null}
     </article>
   );
 }

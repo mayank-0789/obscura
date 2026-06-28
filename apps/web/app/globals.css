@@ -41,6 +41,22 @@ body {
   color: var(--color-ink);
 }
 
+/* Dark reading surface (docs). Token override flips any token-based subtree.
+   Doubled class raises specificity so it beats Tailwind's :root theme vars.
+   Borders stay subtle here — docs are a reading surface, not hard brutalism. */
+.theme-dark.theme-dark {
+  --color-paper: #0B0B0B;
+  --color-surface: #151515;
+  --color-ink: #F2F1E8;
+  --color-border: #2A2A2A;
+  --color-muted: #8C8C84;
+  --color-background: #0B0B0B;
+  --color-foreground: #F2F1E8;
+  --color-accent: #1BC993;
+  --shadow-brut: 6px 6px 0 #000000;
+  --shadow-brut-sm: 4px 4px 0 #000000;
+}
+
 @layer components {
   .brut-border {
     border: 3px solid var(--color-ink);
