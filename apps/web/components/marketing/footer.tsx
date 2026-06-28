@@ -53,11 +53,6 @@ export function MarketingFooter() {
             </div>
           ))}
         </div>
-
-        <div className="mt-12 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t-[2px] border-ink pt-8 font-mono text-[10px] uppercase tracking-wider text-muted">
-          <span>obscurapp.com · built on Solana</span>
-          <span>MIT · Bangalore, IN</span>
-        </div>
       </div>
     </footer>
   );

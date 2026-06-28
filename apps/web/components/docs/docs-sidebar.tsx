@@ -108,16 +108,31 @@ export function DocsSidebar() {
 
   return (
     <>
-      <aside className="sticky top-14 hidden max-h-[calc(100vh-3.5rem)] w-[252px] shrink-0 self-start overflow-y-auto border-r border-border py-10 pr-5 lg:block">
+      <aside className="sticky top-0 hidden max-h-screen w-[252px] shrink-0 self-start overflow-y-auto border-r border-border py-8 pr-5 lg:block">
+        <Brand className="mb-8" />
         {sectionsList}
       </aside>
-      <details className="block w-full self-start border-b border-border py-3 lg:hidden">
-        <summary className="flex cursor-pointer list-none items-center justify-between font-mono text-[11px] uppercase tracking-wider text-muted">
-          <span>Docs nav</span>
-          <span aria-hidden>▾</span>
-        </summary>
-        <div className="mt-5 pb-2">{sectionsList}</div>
-      </details>
+      <div className="lg:hidden">
+        <div className="border-b border-border py-4">
+          <Brand />
+        </div>
+        <details className="block w-full self-start border-b border-border py-3">
+          <summary className="flex cursor-pointer list-none items-center justify-between font-mono text-[11px] uppercase tracking-wider text-muted">
+            <span>Docs nav</span>
+            <span aria-hidden>▾</span>
+          </summary>
+          <div className="mt-5 pb-2">{sectionsList}</div>
+        </details>
+      </div>
     </>
+  );
+}
+
+function Brand({ className }: { className?: string }) {
+  return (
+    <Link href="/" className={cn("flex items-baseline gap-2", className)}>
+      <span className="font-display text-lg uppercase tracking-tight text-ink">Obscura</span>
+      <span className="font-mono text-[10px] uppercase tracking-wider text-muted">docs</span>
+    </Link>
   );
 }
