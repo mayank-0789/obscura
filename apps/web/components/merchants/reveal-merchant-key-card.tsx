@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { toast } from "sonner";
+import { Card } from "@/components/ui/card";
+import { CopyButton } from "@/components/ui/copy-button";
+import { Button } from "@/components/ui/button";
 
-/** One-time merchant key reveal; beforeunload guards while plaintext shows. */
 export function RevealMerchantKeyCard({
   label,
   plaintext,
@@ -13,7 +14,6 @@ export function RevealMerchantKeyCard({
   plaintext: string;
   onDismiss: () => void;
 }) {
-  const [copied, setCopied] = useState(false);
   const [acknowledged, setAcknowledged] = useState(false);
 
   useEffect(() => {
@@ -25,88 +25,40 @@ export function RevealMerchantKeyCard({
     return () => window.removeEventListener("beforeunload", handler);
   }, []);
 
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(plaintext);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1400);
-    } catch {
-      toast.error("Couldn't copy — select and copy manually.");
-    }
-  };
-
   return (
-    <section
-      aria-live="polite"
-      className="p-5"
-      style={{ border: "1px solid #e63946", backgroundColor: "#0e0e0e" }}
-    >
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.22em]">
-            <span
-              aria-hidden
-              className="h-1.5 w-1.5 rounded-full"
-              style={{ backgroundColor: "#e63946" }}
-            />
-            <span style={{ color: "#e63946" }}>new key generated</span>
-          </div>
-          {label ? (
-            <p className="mt-2 text-[13px] text-[#f5f5f5]">{label}</p>
-          ) : null}
-        </div>
+    <Card className="border-signal" aria-live="polite">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b-[3px] border-ink bg-signal px-4 py-2.5">
+        <span className="font-display text-xs uppercase tracking-wide text-surface">
+          New key generated
+        </span>
+        {label ? <span className="font-mono text-[11px] text-surface">{label}</span> : null}
       </div>
-
-      <div
-        className="mt-5"
-        style={{ border: "1px solid #1f1f1f", backgroundColor: "#0a0a0a" }}
-      >
-        <div className="flex items-center justify-between gap-3 px-4 py-3">
-          <code className="truncate font-mono text-[13px] text-[#f5f5f5]">
+      <div className="flex flex-col gap-3 p-4">
+        <div className="flex items-center gap-2 overflow-x-auto bg-ink px-3 py-2.5">
+          <code className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-paper">
             {plaintext}
           </code>
-          <button
-            type="button"
-            onClick={copy}
-            className="shrink-0 px-3 py-1 font-mono text-[11px] uppercase tracking-[0.18em] transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e63946]"
-            style={{
-              border: "1px solid",
-              borderColor: copied ? "#e63946" : "#1f1f1f",
-              color: copied ? "#e63946" : "#f5f5f5",
-              backgroundColor: copied ? "rgba(230,57,70,0.08)" : "#0a0a0a",
-            }}
-          >
-            {copied ? "copied ✓" : "copy"}
-          </button>
+        </div>
+        <p className="text-[12px] leading-relaxed text-muted">
+          This is the only time you&apos;ll see the plaintext key. Obscura stores
+          only a hash — lose it and you&apos;ll need to generate a new one.
+        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <CopyButton value={plaintext} label="Copy key" />
+          <label className="flex items-center gap-2 text-[12px] text-ink">
+            <input
+              type="checkbox"
+              checked={acknowledged}
+              onChange={(e) => setAcknowledged(e.target.checked)}
+              className="h-4 w-4 accent-signal"
+            />
+            I&apos;ve saved this key
+          </label>
+          <Button variant="ghost" size="sm" onClick={onDismiss} disabled={!acknowledged} className="ml-auto">
+            Dismiss
+          </Button>
         </div>
       </div>
-
-      <p className="mt-5 text-[12px] leading-[1.6] text-[#888]">
-        This is the only time you&apos;ll see the plaintext key. Obscura stores
-        only a hash — if you lose it, generate a new one and revoke this one.
-      </p>
-
-      <div className="mt-5 flex flex-wrap items-center gap-4">
-        <label className="flex items-center gap-2 text-[12px] text-[#f5f5f5]">
-          <input
-            type="checkbox"
-            checked={acknowledged}
-            onChange={(e) => setAcknowledged(e.target.checked)}
-            className="h-3.5 w-3.5 accent-[#e63946] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e63946]"
-            style={{ backgroundColor: "#0a0a0a" }}
-          />
-          I&apos;ve saved this key somewhere safe
-        </label>
-        <button
-          type="button"
-          onClick={onDismiss}
-          disabled={!acknowledged}
-          className="ml-auto border-b pb-1 font-mono text-[11px] uppercase tracking-[0.18em] transition disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e63946]"
-          style={{ borderColor: "#888", color: "#888" }}
-        >
-          dismiss
-        </button>
-      </div>
-    </section>
+    </Card>
   );
 }

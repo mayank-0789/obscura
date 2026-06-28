@@ -3,31 +3,39 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { SectionMarker } from "@/components/ui/section-marker";
+import { Card } from "@/components/ui/card";
+import { Field } from "@/components/ui/field";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useUpdatePayoutWallet } from "@/hooks/use-merchant-cashout";
 
-export function PayoutDestinationCard({
-  payoutWallet,
-}: {
-  payoutWallet: string | null;
-}) {
+const isValidSolanaAddress = (s: string) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s);
+
+export function PayoutDestinationCard({ payoutWallet }: { payoutWallet: string | null }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState("");
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const update = useUpdatePayoutWallet();
+
+  const trimmed = value.trim();
+  const valid = isValidSolanaAddress(trimmed);
 
   const startEdit = () => {
     setValue(payoutWallet ?? "");
     setEditing(true);
   };
 
-  const save = () => {
-    const next = value.trim();
-    if (!next) return;
-    update.mutate(next, {
+  const doSave = () => {
+    update.mutate(trimmed, {
       onSuccess: () => {
         toast.success("Payout wallet updated");
         setEditing(false);
+        setConfirmOpen(false);
       },
-      onError: (err) => toast.error(err.message),
+      onError: (err) => {
+        toast.error(err.message);
+        setConfirmOpen(false);
+      },
     });
   };
 
@@ -37,70 +45,59 @@ export function PayoutDestinationCard({
         <div id="payout-destination-heading">
           <SectionMarker index="01" label="Payout wallet" />
         </div>
-        {!editing && (
-          <button
-            type="button"
-            onClick={startEdit}
-            className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#888] transition hover:text-[#f5f5f5] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e63946]"
-          >
-            {payoutWallet ? "change" : "set wallet"}
-          </button>
-        )}
+        {!editing ? (
+          <Button variant="ghost" size="sm" onClick={startEdit}>
+            {payoutWallet ? "Change" : "Set wallet"}
+          </Button>
+        ) : null}
       </div>
 
-      <div
-        className="mt-6 px-1 py-6"
-        style={{ borderTop: "1px solid #f5f5f5", borderBottom: "1px solid #1f1f1f" }}
-      >
+      <Card className="mt-6 p-5">
         {editing ? (
-          <div className="space-y-3">
-            <input
-              type="text"
-              spellCheck={false}
-              autoComplete="off"
+          <div className="flex flex-col gap-3">
+            <Field
+              label="Solana wallet address"
               value={value}
               onChange={(e) => setValue(e.target.value)}
-              placeholder="Solana wallet address (base58)"
-              className="w-full border bg-transparent px-3 py-2.5 font-mono text-[13px] text-[#f5f5f5] outline-none placeholder:text-[#5a5a5a] focus:border-[#e63946]"
-              style={{ borderColor: "#1f1f1f" }}
+              placeholder="base58 address"
+              spellCheck={false}
+              autoComplete="off"
+              error={trimmed !== "" && !valid ? "Not a valid Solana address" : undefined}
+              helper="Cash-outs are withdrawn here. Defaults to your sign-in wallet."
             />
-            <div className="flex items-center gap-4 font-mono text-[11px] uppercase tracking-[0.18em]">
-              <button
-                type="button"
-                onClick={save}
-                disabled={update.isPending || !value.trim()}
-                className="border-b pb-1 transition disabled:opacity-40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e63946]"
-                style={{ borderColor: "#e63946", color: "#e63946" }}
+            <div className="flex gap-3">
+              <Button
+                size="sm"
+                variant="ink"
+                onClick={() => valid && setConfirmOpen(true)}
+                disabled={!valid || update.isPending}
               >
-                {update.isPending ? "saving…" : "save"}
-              </button>
-              <button
-                type="button"
-                onClick={() => setEditing(false)}
-                className="border-b border-[#888] pb-1 text-[#888] transition hover:text-[#f5f5f5]"
-              >
-                cancel
-              </button>
+                Save
+              </Button>
+              <Button size="sm" variant="surface" onClick={() => setEditing(false)}>
+                Cancel
+              </Button>
             </div>
-            <p className="text-[12px] leading-[1.55] text-[#888]">
-              Cash-outs are withdrawn to this address. It defaults to the wallet
-              you signed in with — change it only if you want funds elsewhere.
-            </p>
           </div>
         ) : payoutWallet ? (
-          <p
-            className="break-all font-mono text-[14px] text-[#f5f5f5] sm:truncate sm:text-[16px]"
-            title={payoutWallet}
-            style={{ letterSpacing: "-0.005em" }}
-          >
+          <p className="break-all font-mono text-[14px] text-ink sm:text-[15px]" title={payoutWallet}>
             {payoutWallet}
           </p>
         ) : (
-          <p className="text-[13px] text-[#888]">
+          <p className="text-[13px] text-muted">
             No payout wallet on file. Set one before cashing out.
           </p>
         )}
-      </div>
+      </Card>
+
+      <ConfirmDialog
+        open={confirmOpen}
+        title="Set payout wallet"
+        body={`Cash-outs will be sent to ${trimmed}. Double-check it — funds sent to the wrong address can't be recovered.`}
+        confirmLabel={update.isPending ? "Saving…" : "Confirm"}
+        onConfirm={doSave}
+        onCancel={() => setConfirmOpen(false)}
+      />
     </section>
   );
 }
