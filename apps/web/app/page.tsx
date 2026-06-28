@@ -28,21 +28,19 @@ function Hero() {
     <section className="mx-auto max-w-[1280px] px-4 sm:px-6 lg:px-10">
       <div className="grid grid-cols-12 items-center gap-10 pt-16 pb-16 md:pt-24 md:pb-24">
         <div className="col-span-12 md:col-span-7">
-          <SectionMarker label="Confidential payments · live on devnet" />
-          <h1 className="mt-7 font-display text-[clamp(40px,8.5vw,84px)] uppercase leading-[0.95] tracking-tight text-ink">
-            Confidential
+          <SectionMarker label="Confidential x402 · live on devnet" />
+          <h1 className="mt-7 font-display text-[clamp(38px,8vw,80px)] uppercase leading-[0.98] tracking-tight text-ink">
+            Agent payments,
             <br />
-            pay-per-call
-            <br />
-            <span className="text-accent">for AI agents.</span>
+            <span className="box-decoration-clone bg-ink px-3 text-paper">redacted</span>{" "}
+            by default.
           </h1>
-          <p className="mt-7 max-w-[50ch] text-[15px] leading-relaxed text-muted sm:text-base">
-            x402 with the public spend graph removed. Agents pay merchants per API
-            call from encrypted balances — the on-chain link between sender and
-            receiver stays private.
+          <p className="mt-7 max-w-[48ch] text-[15px] leading-relaxed text-muted sm:text-base">
+            x402 pay-per-call on Solana. Your agents pay merchants per API call —
+            the amount and the agent↔merchant link never touch the public ledger.
           </p>
           <div className="mt-9 flex flex-wrap items-center gap-4">
-            <ConnectCta variant="haz" />
+            <ConnectCta />
             <Button as="a" href="/demo" variant="ghost">
               Live demo →
             </Button>
@@ -235,7 +233,7 @@ function Merchants() {
         </div>
 
         <div className="mt-10">
-          <ConnectCta variant="haz" />
+          <ConnectCta />
         </div>
       </div>
     </section>
@@ -337,7 +335,7 @@ function CTA() {
               Free during beta. Live in two minutes.
             </p>
             <div className="mt-9 flex flex-wrap items-center gap-4">
-              <ConnectCta variant="haz" />
+              <ConnectCta />
               <Button as="a" href="/#merchants" variant="ghost">
                 For API providers →
               </Button>

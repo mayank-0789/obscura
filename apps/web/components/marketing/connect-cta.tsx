@@ -12,7 +12,7 @@ import { destinationForRole, type Role } from "@/lib/onboarding";
 import { Button, type ButtonProps, type Variant } from "@/components/ui/button";
 
 export function ConnectCta({
-  variant = "haz",
+  variant = "accent",
   size = "md",
   className,
 }: {

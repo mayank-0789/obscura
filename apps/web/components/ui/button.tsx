@@ -4,13 +4,14 @@ import type {
 } from "react";
 import { cn } from "./cn";
 
-export type Variant = "haz" | "signal" | "ink" | "surface" | "ghost";
+export type Variant = "accent" | "haz" | "signal" | "ink" | "surface" | "ghost";
 type Size = "sm" | "md";
 
 const base =
   "inline-flex items-center justify-center gap-2 font-display uppercase tracking-wide leading-none cursor-pointer select-none transition-colors disabled:opacity-50 disabled:pointer-events-none outline-none focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-accent";
 
 const variants: Record<Variant, string> = {
+  accent: "bg-accent text-surface brut-border brut-shadow-sm brut-press",
   haz: "bg-hazard text-ink brut-border brut-shadow-sm brut-press",
   signal: "bg-signal text-surface brut-border brut-shadow-sm brut-press",
   ink: "bg-ink text-surface brut-border brut-shadow-sm brut-press",
