@@ -62,7 +62,7 @@ export function RecentPaymentsList({ transactions, isLoading, viewAllHref }: Pro
         {viewAllHref ? (
           <Link
             href={viewAllHref}
-            className="font-mono text-[10px] uppercase tracking-wider text-ink outline-none hover:text-signal focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-signal"
+            className="font-mono text-[10px] uppercase tracking-wider text-ink outline-none hover:text-accent focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent"
           >
             View all →
           </Link>
@@ -125,7 +125,7 @@ function SigLink({ tx }: { tx: MerchantTransaction }) {
       href={url}
       target="_blank"
       rel="noopener noreferrer"
-      className="font-mono text-[11px] uppercase tracking-wider text-ink outline-none hover:text-signal focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-signal"
+      className="font-mono text-[11px] uppercase tracking-wider text-ink outline-none hover:text-accent focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent"
       title="View on Solscan"
     >
       sig ↗

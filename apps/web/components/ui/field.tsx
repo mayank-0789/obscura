@@ -39,7 +39,7 @@ export function Field({
         id={fieldId}
         aria-invalid={error ? true : undefined}
         aria-describedby={messageId}
-        className={error ? "outline outline-[3px] outline-offset-0 outline-signal" : undefined}
+        className={error ? "outline outline-[3px] outline-offset-0 outline-accent" : undefined}
         {...rest}
       />
       {error ? (

@@ -1,15 +1,13 @@
 export function SectionMarker({
-  index,
   label,
 }: {
-  index: string;
+  index?: string;
   label: string;
 }) {
   return (
-    <div className="flex items-center gap-3 font-mono text-[10px] uppercase tracking-wider">
-      <span className="text-signal">{index}</span>
-      <span aria-hidden className="inline-block h-[2px] w-8 bg-ink" />
-      <span className="text-muted">{label}</span>
+    <div className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-muted">
+      <span aria-hidden className="h-2 w-2 bg-accent" />
+      {label}
     </div>
   );
 }

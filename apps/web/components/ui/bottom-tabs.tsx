@@ -24,7 +24,7 @@ export function BottomTabs({ tabs }: { tabs: BottomTab[] }) {
             href={tab.href}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "flex min-h-[56px] items-center justify-center font-mono text-[11px] uppercase tracking-wider outline-none focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-signal",
+              "flex min-h-[56px] items-center justify-center font-mono text-[11px] uppercase tracking-wider outline-none focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent",
               active ? "bg-ink text-surface" : "text-ink",
             )}
           >

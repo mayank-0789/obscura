@@ -28,7 +28,7 @@ export function RoleCard({
       onClick={onClick}
       disabled={disabled || isLoading}
       aria-busy={isLoading}
-      className="group block h-full text-left outline-none focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-signal disabled:cursor-not-allowed disabled:opacity-60"
+      className="group block h-full text-left outline-none focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-60"
     >
       <Card
         className={cn(

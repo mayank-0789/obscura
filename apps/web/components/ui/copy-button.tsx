@@ -31,7 +31,7 @@ export function CopyButton({
       type="button"
       onClick={copy}
       className={cn(
-        "inline-flex min-h-[44px] items-center gap-2 brut-border-thin bg-surface px-3 font-mono text-xs uppercase tracking-wider text-ink outline-none hover:bg-ink/5 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-signal",
+        "inline-flex min-h-[44px] items-center gap-2 brut-border-thin bg-surface px-3 font-mono text-xs uppercase tracking-wider text-ink outline-none hover:bg-ink/5 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-accent",
         className,
       )}
     >

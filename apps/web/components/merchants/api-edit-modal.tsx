@@ -148,7 +148,7 @@ function StatusChip({
       onClick={onClick}
       aria-pressed={selected}
       className={cn(
-        "brut-border-thin px-3 py-1.5 font-mono text-[11px] uppercase tracking-wider outline-none focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-signal",
+        "brut-border-thin px-3 py-1.5 font-mono text-[11px] uppercase tracking-wider outline-none focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent",
         selected ? "bg-ink text-surface" : "bg-surface text-ink hover:bg-ink/5",
       )}
     >

@@ -75,7 +75,7 @@ export function MerchantSidebar({
               href={`https://solscan.io/account/${merchantEtaAddress}?cluster=devnet`}
               target="_blank"
               rel="noopener noreferrer"
-              className="mt-2 inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-muted outline-none hover:text-signal focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-signal"
+              className="mt-2 inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-muted outline-none hover:text-accent focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent"
             >
               Solscan <span aria-hidden>↗</span>
             </a>
@@ -98,7 +98,7 @@ function SidebarLink({ item, pathname }: { item: NavItem; pathname: string }) {
       href={item.href}
       aria-current={isActive ? "page" : undefined}
       className={cn(
-        "group relative flex items-center gap-2.5 px-5 py-2.5 text-[13px] outline-none transition-colors focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-signal",
+        "group relative flex items-center gap-2.5 px-5 py-2.5 text-[13px] outline-none transition-colors focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent",
         isActive ? "bg-hazard text-ink" : "text-ink hover:bg-ink/5",
       )}
     >

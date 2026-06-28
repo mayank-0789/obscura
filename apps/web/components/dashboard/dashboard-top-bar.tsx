@@ -45,7 +45,7 @@ export function DashboardTopBar({ onOpenPalette, onToggleSidebar }: Props) {
             type="button"
             onClick={onToggleSidebar}
             aria-label="Toggle navigation"
-            className="-ml-1 flex h-11 w-11 items-center justify-center text-ink outline-none hover:bg-ink/5 focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-signal md:hidden"
+            className="-ml-1 flex h-11 w-11 items-center justify-center text-ink outline-none hover:bg-ink/5 focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent md:hidden"
           >
             <svg viewBox="0 0 16 16" className="h-4 w-4" fill="none" aria-hidden="true">
               <path
@@ -71,7 +71,7 @@ export function DashboardTopBar({ onOpenPalette, onToggleSidebar }: Props) {
           <button
             type="button"
             onClick={onOpenPalette}
-            className="hidden items-center gap-3 brut-border-thin bg-paper px-3 py-1.5 font-mono text-[10px] uppercase tracking-wider text-muted outline-none hover:text-ink focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-signal md:inline-flex"
+            className="hidden items-center gap-3 brut-border-thin bg-paper px-3 py-1.5 font-mono text-[10px] uppercase tracking-wider text-muted outline-none hover:text-ink focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent md:inline-flex"
           >
             <span>Search</span>
             <span className="flex items-center gap-1">
@@ -88,7 +88,7 @@ export function DashboardTopBar({ onOpenPalette, onToggleSidebar }: Props) {
           onClick={() => setMenuOpen((v) => !v)}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
-          className="flex min-h-11 items-center gap-2 px-2 py-1 text-ink outline-none hover:bg-ink/5 focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-signal"
+          className="flex min-h-11 items-center gap-2 px-2 py-1 text-ink outline-none hover:bg-ink/5 focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent"
         >
           <span className="h-2 w-2 bg-confidential" aria-hidden="true" />
           <span className="hidden max-w-[180px] truncate font-mono text-[12px] md:inline">
@@ -130,7 +130,7 @@ function MenuLink({ href, children }: { href: string; children: React.ReactNode 
     <Link
       href={href}
       role="menuitem"
-      className="block border-t-[2px] border-ink px-4 py-2.5 font-mono text-[11px] uppercase tracking-wider text-ink outline-none hover:bg-ink/5 focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-signal"
+      className="block border-t-[2px] border-ink px-4 py-2.5 font-mono text-[11px] uppercase tracking-wider text-ink outline-none hover:bg-ink/5 focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent"
     >
       {children}
     </Link>
@@ -152,7 +152,7 @@ function MenuButton({
       role="menuitem"
       onClick={onClick}
       disabled={disabled}
-      className="block w-full border-t-[2px] border-ink px-4 py-2.5 text-left font-mono text-[11px] uppercase tracking-wider text-ink outline-none hover:bg-ink/5 focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-signal disabled:opacity-50"
+      className="block w-full border-t-[2px] border-ink px-4 py-2.5 text-left font-mono text-[11px] uppercase tracking-wider text-ink outline-none hover:bg-ink/5 focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent disabled:opacity-50"
     >
       {children}
     </button>

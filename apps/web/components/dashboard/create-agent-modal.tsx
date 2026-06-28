@@ -104,7 +104,7 @@ export function CreateAgentModal({ open, onClose, onCreated }: Props) {
                 onClick={() => setCap(p)}
                 disabled={createAgent.isPending}
                 className={cn(
-                  "inline-flex items-center gap-1 brut-border-thin px-2.5 py-1 font-mono text-[11px] uppercase tabular-nums outline-none focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-signal disabled:opacity-50",
+                  "inline-flex items-center gap-1 brut-border-thin px-2.5 py-1 font-mono text-[11px] uppercase tabular-nums outline-none focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent disabled:opacity-50",
                   cap === p ? "bg-ink text-surface" : "bg-surface text-ink hover:bg-ink/5",
                 )}
               >
@@ -115,7 +115,7 @@ export function CreateAgentModal({ open, onClose, onCreated }: Props) {
           </div>
           <p className="text-[12px] leading-relaxed text-muted">
             At the cap, payments are rejected with a 402 until next cycle.{" "}
-            <Link href="/docs/concepts/spend-caps" className="text-ink underline hover:text-signal">
+            <Link href="/docs/concepts/spend-caps" className="text-ink underline hover:text-accent">
               Learn more
             </Link>
           </p>

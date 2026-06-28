@@ -36,7 +36,7 @@ export function AgentsSidebar({
           type="button"
           onClick={onNewAgent}
           title="New agent"
-          className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-ink outline-none hover:text-signal focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-signal"
+          className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-ink outline-none hover:text-accent focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent"
         >
           <span aria-hidden>+</span>
           <Kbd>⌘N</Kbd>
@@ -76,7 +76,7 @@ export function AgentsSidebar({
               href={`https://solscan.io/account/${walletAddress}?cluster=devnet`}
               target="_blank"
               rel="noopener noreferrer"
-              className="mt-2 inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-muted outline-none hover:text-signal focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-signal"
+              className="mt-2 inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-muted outline-none hover:text-accent focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent"
             >
               Solscan <span aria-hidden>↗</span>
             </a>
@@ -113,7 +113,7 @@ function AgentRow({
       type="button"
       onClick={onSelect}
       className={cn(
-        "group relative block w-full px-5 py-3 text-left outline-none transition-colors focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-signal",
+        "group relative block w-full px-5 py-3 text-left outline-none transition-colors focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent",
         selected ? "bg-hazard" : "hover:bg-ink/5",
       )}
     >
@@ -165,7 +165,7 @@ function EmptySidebarHint({ onNewAgent }: { onNewAgent: () => void }) {
       <button
         type="button"
         onClick={onNewAgent}
-        className="mt-5 inline-flex items-center gap-3 brut-border-thin px-3 py-2 font-mono text-[10px] uppercase tracking-wider text-ink outline-none hover:bg-ink/5 focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-signal"
+        className="mt-5 inline-flex items-center gap-3 brut-border-thin px-3 py-2 font-mono text-[10px] uppercase tracking-wider text-ink outline-none hover:bg-ink/5 focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent"
       >
         <span aria-hidden>+</span> New agent <Kbd>⌘N</Kbd>
       </button>

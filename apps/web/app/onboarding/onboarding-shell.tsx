@@ -131,7 +131,7 @@ export function OnboardingShell() {
           </div>
           <button
             onClick={signOut}
-            className="min-h-11 px-2 font-mono text-[11px] uppercase tracking-wider text-ink outline-none hover:text-signal focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-signal"
+            className="min-h-11 px-2 font-mono text-[11px] uppercase tracking-wider text-ink outline-none hover:text-accent focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent"
           >
             Sign out
           </button>
@@ -187,7 +187,7 @@ export function OnboardingShell() {
 
             <p className="mt-12 font-mono text-[11px] uppercase tracking-wider text-muted">
               New here?{" "}
-              <Link href="/docs" className="text-ink hover:text-signal">
+              <Link href="/docs" className="text-ink hover:text-accent">
                 Read the docs first →
               </Link>
             </p>

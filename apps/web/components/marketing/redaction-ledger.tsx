@@ -73,7 +73,7 @@ function ToggleBtn({
       onClick={onClick}
       aria-pressed={active}
       className={cn(
-        "flex-1 px-4 py-3 font-display text-xs uppercase tracking-wide outline-none transition-colors focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-signal",
+        "flex-1 px-4 py-3 font-display text-xs uppercase tracking-wide outline-none transition-colors focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent",
         active ? "bg-ink text-surface" : "bg-surface text-ink hover:bg-ink/5",
       )}
     >

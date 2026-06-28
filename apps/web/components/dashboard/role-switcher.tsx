@@ -60,7 +60,7 @@ export function RoleSwitcher() {
             onClick={() => flip(side)}
             aria-pressed={isActive}
             className={cn(
-              "px-3 py-1.5 font-mono text-[10px] uppercase tracking-wider outline-none transition-colors focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-signal",
+              "px-3 py-1.5 font-mono text-[10px] uppercase tracking-wider outline-none transition-colors focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent",
               isActive ? "bg-ink text-surface" : "text-muted hover:text-ink",
             )}
           >

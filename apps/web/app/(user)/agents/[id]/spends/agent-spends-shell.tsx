@@ -38,12 +38,12 @@ export function AgentSpendsShell({ id }: { id: string }) {
     <AppShell selectedAgentId={id} onSelectAgent={(next) => router.push(`/agents/${next}`)}>
       <div className="px-4 py-6 sm:px-6 sm:py-8 md:px-8 lg:px-12">
         <div className="flex items-center gap-2 overflow-x-auto font-mono text-[11px] uppercase tracking-wider text-muted">
-          <Link href="/dashboard" className="whitespace-nowrap text-ink hover:text-signal">
+          <Link href="/dashboard" className="whitespace-nowrap text-ink hover:text-accent">
             Dashboard
           </Link>
           <span>/</span>
           {agent?.name ? (
-            <Link href={`/agents/${id}`} className="truncate text-ink hover:text-signal">
+            <Link href={`/agents/${id}`} className="truncate text-ink hover:text-accent">
               {agent.name}
             </Link>
           ) : (

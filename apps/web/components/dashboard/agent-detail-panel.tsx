@@ -43,7 +43,7 @@ export function AgentDetailPanel({ agent }: { agent: AgentDTO }) {
             href={solscanUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="mt-3 inline-flex items-center gap-1.5 font-mono text-[12px] text-muted outline-none hover:text-signal focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-signal"
+            className="mt-3 inline-flex items-center gap-1.5 font-mono text-[12px] text-muted outline-none hover:text-accent focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent"
             title={agent.etaAddress}
           >
             {shortPk(agent.etaAddress)} <span aria-hidden>↗</span>
