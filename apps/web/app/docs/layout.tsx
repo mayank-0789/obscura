@@ -12,8 +12,8 @@ export const metadata: Metadata = {
 export default function DocsLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="theme-dark min-h-screen bg-paper text-ink">
-      <header className="border-b border-border">
-        <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-3 px-4 py-4 sm:px-6 lg:px-10">
+      <header className="sticky top-0 z-40 h-14 border-b border-border bg-paper">
+        <div className="mx-auto flex h-full max-w-[1280px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-10">
           <div className="flex min-w-0 items-center gap-3">
             <Link href="/" className="font-display text-lg uppercase tracking-tight text-ink">
               Obscura

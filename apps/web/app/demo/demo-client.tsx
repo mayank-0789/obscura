@@ -121,7 +121,7 @@ export function DemoClient({ configured }: { configured: boolean }) {
                 onClick={() => onClick(btn.endpoint)}
                 className={cn(
                   "group relative flex flex-col items-start gap-2 bg-paper px-5 py-6 text-left outline-none transition-colors focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent",
-                  active ? "bg-ink/[0.06]" : "enabled:hover:bg-ink/[0.04]",
+                  active ? "bg-surface" : "enabled:hover:bg-surface",
                   dimmed && "opacity-40",
                 )}
               >

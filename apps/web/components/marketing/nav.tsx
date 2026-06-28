@@ -3,7 +3,7 @@ import { ConnectCta } from "./connect-cta";
 
 export function MarketingNav() {
   return (
-    <header className="border-b-[3px] border-ink bg-paper">
+    <header className="sticky top-0 z-50 border-b-[3px] border-ink bg-paper">
       <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-10">
         <div className="flex min-w-0 items-center gap-3">
           <Link href="/" className="font-display text-lg uppercase tracking-tight text-ink">

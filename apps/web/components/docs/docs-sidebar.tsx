@@ -62,22 +62,21 @@ const SECTIONS: DocSection[] = [
 export function DocsSidebar() {
   const pathname = usePathname();
   const sectionsList = (
-    <nav className="space-y-7 lg:space-y-9">
+    <nav className="space-y-8">
       {SECTIONS.map((section) => (
         <div key={section.title}>
-          <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-wider text-muted">
-            <span aria-hidden className="h-2 w-2 bg-accent" />
+          <div className="mb-3 px-3 font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-muted">
             {section.title}
           </div>
-          <ul className="mt-4 space-y-px">
+          <ul className="space-y-0.5">
             {section.links.map((link) => {
               const isActive = pathname === link.href;
               if (link.soon) {
                 return (
                   <li key={link.href}>
-                    <span className="flex items-center gap-2 py-1.5 text-[13px] text-muted">
+                    <span className="flex items-center justify-between gap-2 py-2 pl-3 pr-2 text-[13.5px] text-muted/70">
                       {link.label}
-                      <span className="border border-border px-1.5 py-px font-mono text-[10px] uppercase tracking-widest text-muted">
+                      <span className="border border-border px-1.5 py-px font-mono text-[9px] uppercase tracking-widest text-muted">
                         soon
                       </span>
                     </span>
@@ -90,13 +89,12 @@ export function DocsSidebar() {
                     href={link.href}
                     aria-current={isActive ? "page" : undefined}
                     className={cn(
-                      "relative block py-1.5 pl-3 text-[13px] outline-none transition-colors",
-                      isActive ? "text-ink" : "text-muted hover:text-ink",
+                      "block border-l-2 py-2 pl-3 pr-2 text-[13.5px] outline-none transition-colors focus-visible:text-accent",
+                      isActive
+                        ? "border-accent bg-accent/10 font-medium text-accent"
+                        : "border-transparent text-muted hover:bg-surface hover:text-ink",
                     )}
                   >
-                    {isActive ? (
-                      <span aria-hidden className="absolute left-0 top-0 h-full w-[2px] bg-accent" />
-                    ) : null}
                     {link.label}
                   </Link>
                 </li>
@@ -110,7 +108,7 @@ export function DocsSidebar() {
 
   return (
     <>
-      <aside className="sticky top-0 hidden w-[240px] shrink-0 self-start py-10 pr-6 lg:block">
+      <aside className="sticky top-14 hidden max-h-[calc(100vh-3.5rem)] w-[252px] shrink-0 self-start overflow-y-auto border-r border-border py-10 pr-5 lg:block">
         {sectionsList}
       </aside>
       <details className="block w-full self-start border-b border-border py-3 lg:hidden">
