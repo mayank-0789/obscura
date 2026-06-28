@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
-import { toast } from "sonner";
 import { env } from "@/lib/env";
 import { SectionMarker } from "@/components/ui/section-marker";
+import { Card } from "@/components/ui/card";
+import { CopyButton } from "@/components/ui/copy-button";
+import { Button } from "@/components/ui/button";
 
 export function PayoutWalletCard({
   merchantEtaAddress,
@@ -12,41 +13,16 @@ export function PayoutWalletCard({
   merchantEtaAddress: string | null;
   provisionedAt: string | null;
 }) {
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = async () => {
-    if (!merchantEtaAddress) return;
-    try {
-      await navigator.clipboard.writeText(merchantEtaAddress);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1200);
-    } catch {
-      toast.error("Couldn't copy — select and copy manually.");
-    }
-  };
-
   if (!merchantEtaAddress) {
     return (
       <section aria-labelledby="payout-wallet-heading">
         <div id="payout-wallet-heading">
-          <SectionMarker index="00" label="Receive address" />
+          <SectionMarker index="00" label="Payout wallet" />
         </div>
-        <div
-          className="mt-6 px-1 py-6"
-          style={{
-            borderTop: "1px solid #f5f5f5",
-            borderBottom: "1px solid #1f1f1f",
-          }}
-        >
-          <div className="flex items-center gap-2 text-[14px] text-[#888]">
-            <span
-              aria-hidden
-              className="h-1.5 w-1.5 animate-pulse rounded-full"
-              style={{ backgroundColor: "#888" }}
-            />
-            Provisioning your Solana wallet…
-          </div>
-        </div>
+        <Card className="mt-6 flex items-center gap-2 p-5 text-[14px] text-muted">
+          <span aria-hidden className="h-2 w-2 animate-pulse bg-muted motion-reduce:animate-none" />
+          Provisioning your Solana wallet…
+        </Card>
       </section>
     );
   }
@@ -61,61 +37,32 @@ export function PayoutWalletCard({
       <div id="payout-wallet-heading">
         <SectionMarker index="00" label="Payout wallet" />
       </div>
-      <div
-        className="mt-6 px-1 py-6"
-        style={{
-          borderTop: "1px solid #f5f5f5",
-          borderBottom: "1px solid #1f1f1f",
-        }}
-      >
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0 flex-1">
-            <p
-              className="break-all font-mono text-[14px] text-[#f5f5f5] sm:truncate sm:text-[16px]"
-              title={merchantEtaAddress}
-              style={{ letterSpacing: "-0.005em" }}
-            >
-              {merchantEtaAddress}
-            </p>
-            <p className="mt-3 font-mono text-[10px] uppercase tracking-[0.22em] text-[#888]">
-              <span style={{ color: "#5a5a5a" }}>provisioned</span>{" "}
-              {provisionedAt
-                ? new Date(provisionedAt).toLocaleDateString(undefined, {
-                    year: "numeric",
-                    month: "short",
-                    day: "numeric",
-                  })
-                : "—"}
-            </p>
-            <p className="mt-2 text-[12px] leading-[1.55] text-[#888]">
-              Paste this into your @obscura-app/merchant-sdk config.
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-4 font-mono text-[11px] uppercase tracking-[0.18em]">
-            <button
-              type="button"
-              onClick={handleCopy}
-              className="border-b pb-1 transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e63946]"
-              style={{
-                borderColor: copied ? "#e63946" : "#f5f5f5",
-                color: copied ? "#e63946" : "#f5f5f5",
-              }}
-              aria-label="Copy payout wallet address"
-            >
-              {copied ? "copied ✓" : "copy"}
-            </button>
-            <a
-              href={solscanUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="border-b pb-1 transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e63946]"
-              style={{ borderColor: "#888", color: "#888" }}
-            >
-              solscan ↗
-            </a>
-          </div>
+      <Card className="mt-6 flex flex-wrap items-start justify-between gap-4 p-5">
+        <div className="min-w-0 flex-1">
+          <p className="break-all font-mono text-[14px] text-ink sm:text-[15px]" title={merchantEtaAddress}>
+            {merchantEtaAddress}
+          </p>
+          <p className="mt-3 font-mono text-[10px] uppercase tracking-wider text-muted">
+            Provisioned{" "}
+            {provisionedAt
+              ? new Date(provisionedAt).toLocaleDateString(undefined, {
+                  year: "numeric",
+                  month: "short",
+                  day: "numeric",
+                })
+              : "—"}
+          </p>
+          <p className="mt-2 text-[12px] leading-relaxed text-muted">
+            Paste this into your @obscura-app/merchant-sdk config.
+          </p>
         </div>
-      </div>
+        <div className="flex shrink-0 items-center gap-3">
+          <CopyButton value={merchantEtaAddress} label="Copy" />
+          <Button as="a" href={solscanUrl} variant="ghost" size="sm">
+            Solscan ↗
+          </Button>
+        </div>
+      </Card>
     </section>
   );
 }

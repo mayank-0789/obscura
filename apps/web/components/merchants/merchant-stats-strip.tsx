@@ -2,92 +2,51 @@
 
 import { formatUsdg, STABLECOIN_TICKER } from "@/lib/money-format";
 import type { MerchantMeResponse } from "@/hooks/use-merchant";
-import { StatCell } from "@/components/ui/stat-cell";
 import { SectionMarker } from "@/components/ui/section-marker";
 
 type Props = {
   stats: MerchantMeResponse["stats"] | undefined;
 };
 
-// Decorative placeholder series: the payload has no time-series, so sparklines
-// are fixed lines, not real data.
-const PLACEHOLDER_GROWTH = [2, 3, 3, 5, 7, 8, 12, 15, 18, 22, 28, 33];
-const PLACEHOLDER_FLAT = [8, 9, 10, 11, 11, 12, 12, 13, 14, 15, 16, 17];
-const PLACEHOLDER_STEP = [1, 1, 2, 2, 3, 4, 5, 6, 8, 10, 13, 16];
-const PLACEHOLDER_RECENT = [3, 4, 4, 5, 6, 6, 7, 9, 11, 13, 14, 15];
-
 export function MerchantStatsStrip({ stats }: Props) {
-  // `== null` guard distinguishes loading (em-dash) from real $0.00.
-  const total = stats?.totalEarnedUsdg;
-  const thisMo = stats?.thisMonthEarnedUsdg;
-  const calls = stats?.callsCount;
-  const payers = stats?.uniquePayersCount;
-
   const cells = [
     {
-      index: "fig. 1.1",
-      value: total == null ? "—" : `$${formatUsdg(total)}`,
+      value: stats?.totalEarnedUsdg == null ? "—" : `$${formatUsdg(stats.totalEarnedUsdg)}`,
       label: "Total earned",
-      source: STABLECOIN_TICKER,
-      spark: PLACEHOLDER_GROWTH,
+      sub: STABLECOIN_TICKER,
     },
     {
-      index: "fig. 1.2",
-      value: thisMo == null ? "—" : `$${formatUsdg(thisMo)}`,
+      value: stats?.thisMonthEarnedUsdg == null ? "—" : `$${formatUsdg(stats.thisMonthEarnedUsdg)}`,
       label: "This month",
-      source: STABLECOIN_TICKER,
-      spark: PLACEHOLDER_RECENT,
-      accent: true,
+      sub: STABLECOIN_TICKER,
     },
     {
-      index: "fig. 1.3",
-      value: calls == null ? "—" : calls.toLocaleString("en-US"),
+      value: stats?.callsCount == null ? "—" : stats.callsCount.toLocaleString("en-US"),
       label: "Paid calls",
-      source: "lifetime",
-      spark: PLACEHOLDER_STEP,
+      sub: "lifetime",
     },
     {
-      index: "fig. 1.4",
-      value: payers == null ? "—" : payers.toLocaleString("en-US"),
+      value: stats?.uniquePayersCount == null ? "—" : stats.uniquePayersCount.toLocaleString("en-US"),
       label: "Unique payers",
-      source: "distinct agents",
-      spark: PLACEHOLDER_FLAT,
+      sub: "distinct agents",
     },
   ];
 
   return (
     <section>
-      <SectionMarker index="01" label="This month" />
-      <div
-        className="mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"
-        style={{ borderTop: "1px solid #f5f5f5" }}
-      >
-        {cells.map((c, i) => {
-          const lastInRow = (i + 1) % 4 === 0;
-          return (
-          <div
-            key={c.index}
-            className="lg:[border-right:var(--mr-lg)]"
-            style={
-              {
-                borderBottom: "1px solid #1f1f1f",
-                ["--mr-lg" as string]:
-                  !lastInRow && i < cells.length - 1 ? "1px solid #1f1f1f" : "none",
-              } as React.CSSProperties
-            }
-          >
-            <StatCell
-              index={c.index}
-              value={c.value}
-              label={c.label}
-              source={c.source}
-              spark={c.spark}
-              accent={c.accent}
-              compact
-            />
+      <SectionMarker index="01" label="Earnings" />
+      <div className="mt-6 grid grid-cols-1 gap-px bg-ink brut-border sm:grid-cols-2 lg:grid-cols-4">
+        {cells.map((c) => (
+          <div key={c.label} className="bg-paper px-5 py-6">
+            <div className="font-display text-[clamp(24px,4vw,32px)] tabular-nums leading-none text-ink">
+              {c.value}
+            </div>
+            <p className="mt-4 text-[12.5px] text-ink">{c.label}</p>
+            <p className="mt-2 font-mono text-[10px] uppercase tracking-wider text-muted">
+              {c.sub}
+            </p>
           </div>
-          );
-        })}
+        ))}
       </div>
     </section>
   );
