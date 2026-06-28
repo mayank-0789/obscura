@@ -104,5 +104,7 @@ if (typeof window === "undefined" && !process.env.SKIP_ENV_VALIDATION) {
     hasRedis: !!(env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_TOKEN),
     hasAlertWebhook: !!env.ALERT_WEBHOOK_URL,
     seedSecret: env.UMBRA_AGENT_SEED_SECRET,
+    hasUmbraRelayerUrl: !!env.UMBRA_RELAYER_URL,
+    hasUmbraIndexerUrl: !!env.UMBRA_INDEXER_URL,
   });
 }

@@ -8,6 +8,8 @@ const mainnet = {
   umbraNetwork: "mainnet" as const,
   solanaCluster: "mainnet-beta" as const,
   stablecoinMint: USDC,
+  hasUmbraRelayerUrl: true,
+  hasUmbraIndexerUrl: true,
 };
 const devnet = {
   umbraNetwork: "devnet" as const,
@@ -74,6 +76,35 @@ describe("checkEnvConsistency", () => {
 
   it("does not require Redis/webhook outside production (local dev / tests)", () => {
     const r = checkEnvConsistency({ ...devnet, nodeEnv: "development", hasRedis: false });
+    expect(r.errors).toEqual([]);
+  });
+
+  // Mainnet payouts/claims go through Umbra's relayer + indexer; if their URLs are
+  // unset the claim daemon degrades silently (no payouts). Refuse to boot on mainnet.
+  it("errors when mainnet has no Umbra relayer URL", () => {
+    const r = checkEnvConsistency({
+      ...mainnet,
+      hasUmbraRelayerUrl: false,
+      hasUmbraIndexerUrl: true,
+    });
+    expect(r.errors.some((e) => e.includes("UMBRA_RELAYER_URL"))).toBe(true);
+  });
+
+  it("errors when mainnet has no Umbra indexer URL", () => {
+    const r = checkEnvConsistency({
+      ...mainnet,
+      hasUmbraRelayerUrl: true,
+      hasUmbraIndexerUrl: false,
+    });
+    expect(r.errors.some((e) => e.includes("UMBRA_INDEXER_URL"))).toBe(true);
+  });
+
+  it("does not require relayer/indexer URLs on devnet (SDK has devnet defaults)", () => {
+    const r = checkEnvConsistency({
+      ...devnet,
+      hasUmbraRelayerUrl: false,
+      hasUmbraIndexerUrl: false,
+    });
     expect(r.errors).toEqual([]);
   });
 
