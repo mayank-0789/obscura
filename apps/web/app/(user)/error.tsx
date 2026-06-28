@@ -1,9 +1,8 @@
 "use client";
 
 import { useEffect } from "react";
-import Link from "next/link";
+import { Button } from "@/components/ui/button";
 
-// Segment-level error boundary for /(user) pages — Next.js wires this automatically.
 export default function UserSegmentError({
   error,
   reset,
@@ -17,31 +16,23 @@ export default function UserSegmentError({
 
   return (
     <main className="mx-auto max-w-xl px-6 py-24 text-center">
-      <p className="font-mono text-xs uppercase tracking-[0.2em] text-red-400">
+      <p className="font-mono text-xs uppercase tracking-wider text-signal">
         Something broke
       </p>
-      <h1 className="mt-2 text-2xl font-semibold text-zinc-100">
+      <h1 className="mt-3 font-display text-2xl uppercase tracking-tight text-ink">
         We hit a rendering error
       </h1>
-      <p className="mt-2 text-sm text-zinc-500">
+      <p className="mt-3 text-sm text-muted">
         This usually clears on retry. If it keeps happening, sign out and sign
         back in.
       </p>
-
-      <div className="mt-6 flex items-center justify-center gap-2">
-        <button
-          type="button"
-          onClick={reset}
-          className="rounded-md bg-emerald-500 px-4 py-2 text-sm font-medium text-black transition hover:bg-emerald-400"
-        >
+      <div className="mt-8 flex items-center justify-center gap-3">
+        <Button variant="accent" size="sm" onClick={reset}>
           Try again
-        </button>
-        <Link
-          href="/"
-          className="rounded-md border border-zinc-800 bg-zinc-950 px-4 py-2 text-sm text-zinc-200 transition hover:bg-zinc-900"
-        >
+        </Button>
+        <Button as="a" href="/" variant="surface" size="sm">
           Go home
-        </Link>
+        </Button>
       </div>
     </main>
   );
