@@ -3,6 +3,7 @@
 import { useAgentBalance } from "@/hooks/use-agent-balance";
 import { formatUsdg } from "@/lib/money-format";
 import type { AgentDTO } from "@/types/agent";
+import { cn } from "@/components/ui/cn";
 import { Kbd } from "./kbd";
 
 type Props = {
@@ -23,29 +24,25 @@ export function AgentsSidebar({
   const count = agents?.length ?? 0;
 
   return (
-    <aside className="flex h-[calc(100vh-3rem)] w-[280px] max-w-[85vw] shrink-0 flex-col border-r border-[#1f1f1f] bg-[#0a0a0a] md:h-auto">
-      {/* Section header */}
-      <div className="flex items-center justify-between border-b border-[#1f1f1f] px-5 py-4">
-        <div className="flex items-baseline gap-2.5 font-mono text-[10px] uppercase tracking-[0.22em]">
-          <span style={{ color: "#e63946" }}>00</span>
-          <span className="inline-block h-px w-5 bg-[#f5f5f5]" />
-          <span className="text-[#888]">agents</span>
-          {count > 0 && (
-            <span className="tabular-nums text-[#5a5a5a]">({count})</span>
-          )}
+    <aside className="flex h-[calc(100vh-3.5rem)] w-[280px] max-w-[85vw] shrink-0 flex-col border-r-[3px] border-ink bg-surface md:h-auto">
+      <div className="flex items-center justify-between border-b-[3px] border-ink px-5 py-4">
+        <div className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider">
+          <span className="text-signal">00</span>
+          <span className="inline-block h-[2px] w-4 bg-ink" />
+          <span className="text-ink">Agents</span>
+          {count > 0 ? <span className="tabular-nums text-muted">({count})</span> : null}
         </div>
         <button
           type="button"
           onClick={onNewAgent}
-          className="group flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.18em] text-[#888] transition hover:text-[#f5f5f5]"
-          title="new agent"
+          title="New agent"
+          className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-ink outline-none hover:text-accent focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent"
         >
           <span aria-hidden>+</span>
           <Kbd>⌘N</Kbd>
         </button>
       </div>
 
-      {/* Agent list */}
       <nav className="flex-1 overflow-y-auto py-2">
         {agents === undefined ? (
           <SidebarSkeleton />
@@ -66,33 +63,26 @@ export function AgentsSidebar({
         )}
       </nav>
 
-      {/* Wallet */}
-      <div className="border-t border-[#1f1f1f] px-5 py-4">
-        <div className="font-mono text-[10px] uppercase tracking-[0.22em] text-[#5a5a5a]">
-          your wallet
+      <div className="border-t-[3px] border-ink px-5 py-4">
+        <div className="font-mono text-[10px] uppercase tracking-wider text-muted">
+          Your wallet
         </div>
         {walletAddress ? (
           <>
-            <div
-              className="mt-2 truncate font-mono text-[12px] text-[#f5f5f5]"
-              title={walletAddress}
-            >
+            <div className="mt-2 truncate font-mono text-[12px] text-ink" title={walletAddress}>
               {shortPk(walletAddress)}
             </div>
             <a
               href={`https://solscan.io/account/${walletAddress}?cluster=devnet`}
               target="_blank"
               rel="noopener noreferrer"
-              className="mt-2 inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-[#888] transition hover:text-[#e63946]"
+              className="mt-2 inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-muted outline-none hover:text-accent focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent"
             >
-              solscan
-              <span aria-hidden>↗</span>
+              Solscan <span aria-hidden>↗</span>
             </a>
           </>
         ) : (
-          <div className="mt-2 font-mono text-[11px] text-[#888]">
-            provisioning…
-          </div>
+          <div className="mt-2 font-mono text-[11px] text-muted">Provisioning…</div>
         )}
       </div>
     </aside>
@@ -114,8 +104,7 @@ function AgentRow({
     budget && BigInt(budget.capUsdg) > 0n
       ? Math.min(
           100,
-          Number((BigInt(budget.spentUsdg) * 10000n) / BigInt(budget.capUsdg)) /
-            100,
+          Number((BigInt(budget.spentUsdg) * 10000n) / BigInt(budget.capUsdg)) / 100,
         )
       : 0;
 
@@ -123,62 +112,45 @@ function AgentRow({
     <button
       type="button"
       onClick={onSelect}
-      className={`group relative block w-full px-5 py-3 text-left transition ${
-        selected ? "bg-[#141414]" : "hover:bg-[#0e0e0e]"
-      }`}
-    >
-      {selected && (
-        <span
-          aria-hidden="true"
-          className="absolute left-0 top-0 h-full w-px"
-          style={{ backgroundColor: "#e63946" }}
-        />
+      className={cn(
+        "group relative block w-full px-5 py-3 text-left outline-none transition-colors focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent",
+        selected ? "bg-ink/[0.06]" : "hover:bg-ink/5",
       )}
+    >
+      {selected ? (
+        <span aria-hidden className="absolute left-0 top-0 h-full w-[3px] bg-accent" />
+      ) : null}
       <div className="flex items-baseline gap-2.5">
-        <span
-          aria-hidden="true"
-          className="font-mono text-[10px]"
-          style={{ color: selected ? "#e63946" : "#5a5a5a" }}
-        >
-          {selected ? "◉" : "○"}
-        </span>
-        <span
-          className={`flex-1 truncate text-[13px] tracking-[-0.005em] ${
-            selected ? "text-[#f5f5f5]" : "text-[#aaa]"
-          }`}
-        >
-          {agent.name}
-        </span>
-        <span className="font-mono text-[10px] tabular-nums text-[#888]">
+        <span className="flex-1 truncate text-[13px] text-ink">{agent.name}</span>
+        <span className="font-mono text-[11px] tabular-nums text-ink">
           {balance ? `$${formatUsdg(balance.amount)}` : "—"}
         </span>
       </div>
-
-      {budget && (
-        <div className="mt-2.5 flex items-center gap-2 pl-5">
-          <div className="relative h-px flex-1 bg-[#1f1f1f]">
+      {budget ? (
+        <div className="mt-2.5 flex items-center gap-2">
+          <div className="relative h-[3px] flex-1 bg-ink/15">
             <div
-              className="absolute left-0 top-0 h-full"
-              style={{
-                width: `${percent.toFixed(1)}%`,
-                backgroundColor: percent > 85 ? "#e63946" : "#888",
-              }}
+              className={cn(
+                "absolute left-0 top-0 h-full",
+                percent > 85 ? "bg-signal" : "bg-ink",
+              )}
+              style={{ width: `${percent.toFixed(1)}%` }}
             />
           </div>
-          <span className="font-mono text-[10px] tabular-nums text-[#5a5a5a]">
+          <span className="font-mono text-[10px] tabular-nums text-muted">
             {percent.toFixed(0)}%
           </span>
         </div>
-      )}
+      ) : null}
     </button>
   );
 }
 
 function SidebarSkeleton() {
   return (
-    <div className="space-y-px px-5 py-2">
+    <div className="space-y-2 px-5 py-2">
       {[0, 1, 2].map((i) => (
-        <div key={i} className="h-12 animate-pulse bg-[#0e0e0e]" />
+        <div key={i} className="h-12 animate-pulse bg-ink/10 motion-reduce:animate-none" />
       ))}
     </div>
   );
@@ -187,17 +159,15 @@ function SidebarSkeleton() {
 function EmptySidebarHint({ onNewAgent }: { onNewAgent: () => void }) {
   return (
     <div className="px-5 py-8">
-      <p className="text-[12px] leading-[1.6] text-[#888]">
+      <p className="text-[12px] leading-relaxed text-muted">
         No agents yet. Create your first one to get started.
       </p>
       <button
         type="button"
         onClick={onNewAgent}
-        className="mt-5 inline-flex items-center gap-3 border border-[#1f1f1f] px-3 py-2 font-mono text-[10px] uppercase tracking-[0.18em] text-[#f5f5f5] transition hover:border-[#333]"
+        className="mt-5 inline-flex items-center gap-3 brut-border-thin px-3 py-2 font-mono text-[10px] uppercase tracking-wider text-ink outline-none hover:bg-ink/5 focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent"
       >
-        <span aria-hidden>+</span>
-        new agent
-        <Kbd>⌘N</Kbd>
+        <span aria-hidden>+</span> New agent <Kbd>⌘N</Kbd>
       </button>
     </div>
   );

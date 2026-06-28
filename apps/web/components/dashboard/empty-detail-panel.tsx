@@ -1,6 +1,8 @@
 "use client";
 
 import { useAppShell } from "./app-shell";
+import { SectionMarker } from "@/components/ui/section-marker";
+import { Button } from "@/components/ui/button";
 import { Kbd } from "./kbd";
 
 export function EmptyDetailPanel({ hasAgents }: { hasAgents: boolean }) {
@@ -10,36 +12,23 @@ export function EmptyDetailPanel({ hasAgents }: { hasAgents: boolean }) {
     return (
       <div className="flex min-h-full items-center justify-center px-4 py-12 sm:px-8">
         <div className="max-w-md text-center">
-          <div className="font-mono text-[10px] uppercase tracking-[0.22em] text-[#888]">
-            <span style={{ color: "#e63946" }}>00</span>{" "}
-            <span
-              aria-hidden
-              className="mx-2 inline-block h-px w-8 align-middle"
-              style={{ backgroundColor: "#f5f5f5" }}
-            />
-            no agents yet
+          <div className="flex justify-center">
+            <SectionMarker index="00" label="No agents yet" />
           </div>
-          <h2
-            className="mt-8 text-[28px] text-[#f5f5f5]"
-            style={{ fontWeight: 500, letterSpacing: "-0.02em", lineHeight: 1.05 }}
-          >
+          <h2 className="mt-8 font-display text-[clamp(26px,5vw,32px)] uppercase leading-none tracking-tight text-ink">
             Create your first agent
           </h2>
-          <p className="mx-auto mt-5 max-w-sm text-[14px] leading-[1.6] text-[#888]">
+          <p className="mx-auto mt-5 max-w-sm text-[14px] leading-relaxed text-muted">
             We&apos;ll provision a dedicated Solana wallet, an API key, and a
             monthly spend cap. You fund it with USDC — your agent spends it
             on-chain.
           </p>
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="mt-8 inline-flex items-center gap-2 border-b pb-1 font-mono text-[11px] uppercase tracking-[0.18em] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e63946]"
-            style={{ borderColor: "#e63946", color: "#e63946" }}
-          >
-            <span>+ new agent</span>
-            <Kbd>⌘N</Kbd>
-          </button>
-          <p className="mt-6 font-mono text-[10px] uppercase tracking-[0.22em] text-[#5a5a5a]">
+          <div className="mt-8 flex justify-center">
+            <Button variant="accent" onClick={openCreateModal}>
+              + New agent
+            </Button>
+          </div>
+          <p className="mt-6 font-mono text-[10px] uppercase tracking-wider text-muted">
             takes about thirty seconds
           </p>
         </div>
@@ -50,10 +39,10 @@ export function EmptyDetailPanel({ hasAgents }: { hasAgents: boolean }) {
   return (
     <div className="flex min-h-full items-center justify-center px-4 py-12 sm:px-8">
       <div className="max-w-sm text-center">
-        <p className="font-mono text-[11px] uppercase tracking-[0.22em] text-[#888]">
-          select an agent
+        <p className="font-mono text-[11px] uppercase tracking-wider text-muted">
+          Select an agent
         </p>
-        <p className="mt-4 font-mono text-[11px] text-[#5a5a5a]">
+        <p className="mt-4 font-mono text-[11px] text-muted">
           <Kbd>J</Kbd> <Kbd>K</Kbd> navigate · <Kbd>⌘N</Kbd> create ·{" "}
           <Kbd>⌘K</Kbd> search
         </p>

@@ -16,7 +16,7 @@ path to debugging a misbehaving integration.
 {`1.  agent.fetch(url)                                   → [merchant]
 2.  402 Payment Required + PAYMENT-REQUIRED header     ← [merchant]
 3.  POST /api/x402/sign   Bearer pk_…                   → [obscura]
-       (auth · cap check · Umbra mixer transfer · encode)
+       (auth · cap check · mixer transfer · encode)
 4.  { paymentSignatureHeader }  // umbra-mixer-v1       ← [obscura]
 5.  retry w/ PAYMENT-SIGNATURE                          → [merchant]
        (merchant verifies on-chain proofs in envelope)
@@ -36,8 +36,8 @@ Our backend runs four steps before returning a payment header:
    the result stays under the monthly cap. Zero rows back means the
    call would overflow — we return `over_cap` (402) without spending.
 3. **Confidential transfer.** Deduct from the agent's encrypted token
-   account (ETA) and insert a UTXO commitment in the on-chain Umbra
-   mixer tree, addressed to the merchant's ETA. The transferred amount
+   account (ETA) and insert a UTXO commitment in the on-chain mixer
+   tree, addressed to the merchant's ETA. The transferred amount
    is encrypted; the on-chain link between sender ETA and recipient
    ETA passes through the mixer commitment so observers can't pair them.
 4. **Encode.** Return a base64-encoded `umbra-mixer-v1` envelope
@@ -47,7 +47,7 @@ Our backend runs four steps before returning a payment header:
 
 ## Why the agent can't sign directly
 
-The agent's Umbra-side keypair is derived server-side via HMAC-SHA-256
+The agent's private keypair is derived server-side via HMAC-SHA-256
 from a master seed and the agent's UUID; it never leaves Obscura's
 backend. This is deliberate:
 
@@ -57,7 +57,7 @@ backend. This is deliberate:
   private key, which means no rotation problem, no secrets in your
   container image, no KMS integration.
 - **Atomic spend accounting.** We record every spend in a
-  `transactions` row before submitting to Umbra, so the ledger and
+  `transactions` row before submitting to the mixer, so the ledger and
   chain stay in lockstep even on retry.
 
 ## What the merchant does in step 5
@@ -79,13 +79,13 @@ on-chain proofs the agent attached:
 The actual encrypted-balance credit on the merchant's side happens
 asynchronously — a background daemon (`/api/cron/claim-daemon`, every
 2 minutes) scans the mixer tree for receiver-claimable UTXOs and
-claims them via the Umbra relayer. By the time the merchant's
+claims them via the relayer. By the time the merchant's
 dashboard shows the inbound spend, the encrypted balance has settled.
 
 ## Latency budget
 
 The hot path is dominated by ZK-proof generation and Arcium MPC
-finalization on the Umbra side: typically 10–25 seconds per spend on
+finalization on the mixer side: typically 10–25 seconds per spend on
 devnet, with a P99 around 45 seconds on a cold prover cache. The SDK's
 default timeout is 60 seconds; bump it via `signTimeoutMs` only after
 measuring real cold-path numbers in your environment.

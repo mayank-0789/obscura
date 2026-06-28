@@ -17,6 +17,9 @@ export type EnvConsistencyInput = {
   hasRedis?: boolean;
   hasAlertWebhook?: boolean;
   seedSecret?: string;
+  // Mainnet claims/payouts route through Umbra's relayer + indexer.
+  hasUmbraRelayerUrl?: boolean;
+  hasUmbraIndexerUrl?: boolean;
 };
 
 export function checkEnvConsistency(c: EnvConsistencyInput): {
@@ -52,6 +55,17 @@ export function checkEnvConsistency(c: EnvConsistencyInput): {
       errors.push(`UMBRA_NETWORK=mainnet but NEXT_PUBLIC_SOLANA_CLUSTER=${c.solanaCluster} (expected mainnet-beta)`);
     if (DEVNET_MINTS.has(c.stablecoinMint))
       errors.push(`UMBRA_NETWORK=mainnet but STABLECOIN_MINT is a devnet mint`);
+    // Claims (merchant payouts) go through Umbra's relayer, and balance/claim reads
+    // through its indexer. Unset on mainnet ⇒ the claim daemon silently no-ops and
+    // no merchant ever gets paid. Refuse to boot rather than degrade quietly.
+    if (!c.hasUmbraRelayerUrl)
+      errors.push(
+        "UMBRA_NETWORK=mainnet but UMBRA_RELAYER_URL is not set — merchant payouts (claim daemon) would silently never run",
+      );
+    if (!c.hasUmbraIndexerUrl)
+      errors.push(
+        "UMBRA_NETWORK=mainnet but UMBRA_INDEXER_URL is not set — note scanning/claims need a reachable indexer",
+      );
   } else if (c.umbraNetwork === "devnet") {
     if (c.solanaCluster !== "devnet")
       errors.push(`UMBRA_NETWORK=devnet but NEXT_PUBLIC_SOLANA_CLUSTER=${c.solanaCluster} (expected devnet)`);

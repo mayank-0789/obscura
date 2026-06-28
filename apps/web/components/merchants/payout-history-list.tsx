@@ -3,13 +3,18 @@
 import { formatUsdg } from "@/lib/money-format";
 import { env } from "@/lib/env";
 import { SectionMarker } from "@/components/ui/section-marker";
+import { DataTable, type Column } from "@/components/ui/data-table";
+import { Badge, type BadgeStatus } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { EmptyState } from "@/components/ui/empty-state";
 import type { Payout, PayoutStatus } from "@/hooks/use-merchant-cashout";
 
-const STATUS: Record<PayoutStatus, { label: string; color: string }> = {
-  confirmed: { label: "confirmed", color: "#3fb950" },
-  pending: { label: "pending", color: "#888888" },
-  failed: { label: "failed", color: "#e63946" },
-  uncertain: { label: "under review", color: "#d6a02a" },
+const LABEL: Record<PayoutStatus, string> = {
+  confirmed: "confirmed",
+  pending: "pending",
+  failed: "failed",
+  uncertain: "under review",
 };
 
 export function PayoutHistoryList({
@@ -19,111 +24,96 @@ export function PayoutHistoryList({
   payouts: Payout[] | undefined;
   isLoading: boolean;
 }) {
+  const columns: Column<Payout>[] = [
+    {
+      key: "when",
+      header: "When",
+      render: (p) => <span className="font-mono text-[12px] text-muted">{fmtDate(p.createdAt)}</span>,
+    },
+    {
+      key: "status",
+      header: "Status",
+      render: (p) => <Badge status={p.status as BadgeStatus}>{LABEL[p.status]}</Badge>,
+    },
+    {
+      key: "amount",
+      header: "Amount",
+      className: "text-right",
+      render: (p) => <span className="font-mono tabular-nums text-ink">−${formatUsdg(p.netUsdg)}</span>,
+    },
+    {
+      key: "tx",
+      header: "Tx",
+      className: "text-right",
+      render: (p) => <TxLink payout={p} />,
+    },
+  ];
+
   return (
     <section aria-labelledby="payout-history-heading">
       <div id="payout-history-heading">
         <SectionMarker index="03" label="Cash-out history" />
       </div>
-
-      <div className="mt-6" style={{ borderTop: "1px solid #f5f5f5" }}>
+      <div className="mt-6">
         {isLoading && !payouts ? (
-          <LoadingRows />
-        ) : !payouts || payouts.length === 0 ? (
-          <EmptyState />
-        ) : (
-          <ul>
-            {payouts.map((p) => (
-              <li key={p.id}>
-                <PayoutRow payout={p} />
-              </li>
+          <div className="flex flex-col gap-2">
+            {[0, 1].map((i) => (
+              <Skeleton key={i} className="h-12 brut-border-thin" />
             ))}
-          </ul>
+          </div>
+        ) : !payouts || payouts.length === 0 ? (
+          <EmptyState
+            title="No cash-outs yet"
+            description="Withdraw your balance and it'll show up here. A failed cash-out returns funds to your available balance — just cash out again."
+          />
+        ) : (
+          <DataTable
+            rows={payouts}
+            getRowKey={(p) => p.id}
+            columns={columns}
+            renderCard={(p) => <PayoutCard payout={p} />}
+          />
         )}
       </div>
     </section>
   );
 }
 
-function PayoutRow({ payout }: { payout: Payout }) {
-  const status = STATUS[payout.status];
-  const when = new Date(payout.createdAt).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-  });
-  const solscanUrl = payout.queueSignature
+function PayoutCard({ payout }: { payout: Payout }) {
+  return (
+    <Card className="flex items-center justify-between gap-3 p-4">
+      <div className="flex flex-col gap-1">
+        <Badge status={payout.status as BadgeStatus}>{LABEL[payout.status]}</Badge>
+        <span className="font-mono text-[11px] text-muted">{fmtDate(payout.createdAt)}</span>
+      </div>
+      <div className="flex flex-col items-end gap-1">
+        <span className="font-mono tabular-nums text-ink">−${formatUsdg(payout.netUsdg)}</span>
+        <TxLink payout={payout} />
+      </div>
+    </Card>
+  );
+}
+
+function TxLink({ payout }: { payout: Payout }) {
+  const url = payout.queueSignature
     ? env.NEXT_PUBLIC_SOLANA_CLUSTER === "mainnet-beta"
       ? `https://solscan.io/tx/${payout.queueSignature}`
       : `https://solscan.io/tx/${payout.queueSignature}?cluster=devnet`
     : null;
-
+  if (!url) return <span className="font-mono text-[11px] text-muted">—</span>;
   return (
-    <div
-      className="grid grid-cols-[1fr_auto] items-baseline gap-x-3 gap-y-1 px-1 py-3 sm:grid-cols-[90px_1fr_120px_90px] sm:gap-4"
-      style={{ borderBottom: "1px solid #1f1f1f" }}
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="font-mono text-[11px] uppercase tracking-wider text-ink outline-none hover:text-accent focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent"
+      title="View on Solscan"
     >
-      <span className="order-1 font-mono text-[11px] text-[#888] sm:order-none">
-        {when}
-      </span>
-      <span className="order-2 text-right font-mono text-[12px] tabular-nums text-[#f5f5f5] sm:order-4">
-        −${formatUsdg(payout.netUsdg)}
-      </span>
-      <span
-        className="order-3 col-span-2 font-mono text-[11px] uppercase tracking-[0.18em] sm:order-none sm:col-span-1"
-        style={{ color: status.color }}
-      >
-        {payout.status === "pending" && (
-          <span
-            aria-hidden
-            className="mr-2 inline-block h-1.5 w-1.5 animate-pulse rounded-full align-middle"
-            style={{ backgroundColor: status.color }}
-          />
-        )}
-        {status.label}
-      </span>
-      <span className="order-4 col-span-2 font-mono text-[11px] uppercase tracking-[0.18em] sm:order-none sm:col-span-1 sm:text-right">
-        {solscanUrl ? (
-          <a
-            href={solscanUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-[#888] transition hover:text-[#f5f5f5] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e63946]"
-            title="View on Solscan"
-          >
-            tx ↗
-          </a>
-        ) : (
-          <span className="text-[#5a5a5a]">—</span>
-        )}
-      </span>
-    </div>
+      tx ↗
+    </a>
   );
 }
 
-function LoadingRows() {
-  return (
-    <div>
-      {[0, 1].map((i) => (
-        <div
-          key={i}
-          className="px-1 py-3"
-          style={{ borderBottom: "1px solid #1f1f1f" }}
-        >
-          <div className="h-5 w-full animate-pulse bg-[#141414]" />
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function EmptyState() {
-  return (
-    <div
-      className="px-1 py-10 text-center"
-      style={{ borderBottom: "1px solid #1f1f1f" }}
-    >
-      <p className="text-[13px] text-[#888]">
-        No cash-outs yet. Withdraw your balance and it&apos;ll show up here.
-      </p>
-    </div>
-  );
+function fmtDate(iso: string) {
+  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }

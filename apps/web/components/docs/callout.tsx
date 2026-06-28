@@ -1,34 +1,31 @@
+import { cn } from "@/components/ui/cn";
+
 type CalloutProps = {
   kind?: "info" | "warn" | "tip";
   title?: string;
   children: React.ReactNode;
 };
 
-const STYLES = {
-  info: { dot: "#f5f5f5", label: "#f5f5f5" },
-  warn: { dot: "#e63946", label: "#e63946" },
-  tip: { dot: "#f5f5f5", label: "#f5f5f5" },
-} as const;
-
 export function Callout({ kind = "info", title, children }: CalloutProps) {
-  const styles = STYLES[kind];
+  const warn = kind === "warn";
   return (
     <aside
-      className="my-6 border border-[#1f1f1f] px-5 py-4"
-      style={{ borderLeftColor: styles.dot, borderLeftWidth: 1 }}
       role="note"
+      className={cn(
+        "my-6 border border-l-2 border-border px-5 py-4",
+        warn ? "border-l-signal" : "border-l-accent",
+      )}
     >
       <div
-        className="mb-2 flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.22em]"
-        style={{ color: styles.label }}
+        className={cn(
+          "mb-2 flex items-center gap-2 font-mono text-[10px] uppercase tracking-wider",
+          warn ? "text-signal" : "text-accent",
+        )}
       >
-        <span
-          className="inline-block h-1.5 w-1.5 rounded-full"
-          style={{ backgroundColor: styles.dot }}
-        />
+        <span aria-hidden className={cn("h-1.5 w-1.5", warn ? "bg-signal" : "bg-accent")} />
         {title ?? kind}
       </div>
-      <div className="text-[14px] leading-[1.7] text-[#888]">{children}</div>
+      <div className="text-[14px] leading-relaxed text-muted">{children}</div>
     </aside>
   );
 }

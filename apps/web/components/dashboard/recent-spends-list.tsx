@@ -5,6 +5,10 @@ import { formatUsdg } from "@/lib/money-format";
 import { env } from "@/lib/env";
 import type { AgentTransaction } from "@/hooks/use-agent-transactions";
 import { SectionMarker } from "@/components/ui/section-marker";
+import { DataTable, type Column } from "@/components/ui/data-table";
+import { Card } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { EmptyState } from "@/components/ui/empty-state";
 
 type Props = {
   transactions: AgentTransaction[] | undefined;
@@ -12,121 +16,122 @@ type Props = {
   viewAllHref?: string;
 };
 
-export function RecentSpendsList({
-  transactions,
-  isLoading,
-  viewAllHref,
-}: Props) {
+export function RecentSpendsList({ transactions, isLoading, viewAllHref }: Props) {
+  const columns: Column<AgentTransaction>[] = [
+    {
+      key: "when",
+      header: "When",
+      render: (t) => (
+        <span className="font-mono text-[12px] text-muted">
+          {timeAgo(new Date(t.createdAt))}
+        </span>
+      ),
+    },
+    {
+      key: "to",
+      header: "To",
+      render: (t) => (
+        <div className="min-w-0">
+          <div className="truncate text-ink">{t.merchantHost ?? "—"}</div>
+          <div className="truncate font-mono text-[11px] text-muted" title={t.counterparty}>
+            to {shortPk(t.counterparty)}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: "amount",
+      header: "Amount",
+      className: "text-right",
+      render: (t) => (
+        <span className="font-mono tabular-nums text-ink">−${formatUsdg(t.amountUsdg)}</span>
+      ),
+    },
+    {
+      key: "sig",
+      header: "Sig",
+      className: "text-right",
+      render: (t) => <SigLink tx={t} />,
+    },
+  ];
+
   return (
     <section aria-labelledby="recent-spends-heading">
       <div className="flex items-center justify-between">
         <div id="recent-spends-heading">
-          <SectionMarker index="03" label="Recent spends" />
+          <SectionMarker index="04" label="Recent spends" />
         </div>
         {viewAllHref ? (
           <Link
             href={viewAllHref}
-            className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#888] transition hover:text-[#f5f5f5] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e63946]"
+            className="font-mono text-[10px] uppercase tracking-wider text-ink outline-none hover:text-accent focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent"
           >
-            view all →
+            View all →
           </Link>
         ) : null}
       </div>
 
-      <div className="mt-6" style={{ borderTop: "1px solid #f5f5f5" }}>
+      <div className="mt-6">
         {isLoading && !transactions ? (
-          <LoadingRows />
-        ) : !transactions || transactions.length === 0 ? (
-          <EmptyState />
-        ) : (
-          <ul>
-            {transactions.map((tx) => (
-              <li key={tx.id}>
-                <SpendRow tx={tx} />
-              </li>
+          <div className="flex flex-col gap-2">
+            {[0, 1, 2].map((i) => (
+              <Skeleton key={i} className="h-12 brut-border-thin" />
             ))}
-          </ul>
+          </div>
+        ) : !transactions || transactions.length === 0 ? (
+          <EmptyState
+            title="No spends yet"
+            description="Once your agent calls a paid API, payments show up here with on-chain signatures."
+          />
+        ) : (
+          <DataTable
+            rows={transactions}
+            getRowKey={(t) => t.id}
+            columns={columns}
+            renderCard={(t) => <SpendCard tx={t} />}
+          />
         )}
       </div>
     </section>
   );
 }
 
-function SpendRow({ tx }: { tx: AgentTransaction }) {
-  const when = timeAgo(new Date(tx.createdAt));
-  const hostLabel = tx.merchantHost ?? "—";
-  const solscanUrl = tx.solanaSig
+function SpendCard({ tx }: { tx: AgentTransaction }) {
+  return (
+    <Card className="flex flex-col gap-2 p-4">
+      <div className="flex items-center justify-between gap-3">
+        <span className="truncate text-[13px] text-ink">{tx.merchantHost ?? "—"}</span>
+        <span className="font-mono tabular-nums text-ink">−${formatUsdg(tx.amountUsdg)}</span>
+      </div>
+      <div className="flex items-center justify-between gap-3 font-mono text-[11px] text-muted">
+        <span className="truncate" title={tx.counterparty}>
+          to {shortPk(tx.counterparty)} · {timeAgo(new Date(tx.createdAt))}
+        </span>
+        <SigLink tx={tx} />
+      </div>
+    </Card>
+  );
+}
+
+function SigLink({ tx }: { tx: AgentTransaction }) {
+  const url = tx.solanaSig
     ? env.NEXT_PUBLIC_SOLANA_CLUSTER === "mainnet-beta"
       ? `https://solscan.io/tx/${tx.solanaSig}`
       : `https://solscan.io/tx/${tx.solanaSig}?cluster=devnet`
     : null;
-
+  if (!url) {
+    return <span className="font-mono text-[11px] uppercase tracking-wider text-muted">pending</span>;
+  }
   return (
-    <div
-      className="grid grid-cols-[1fr_auto] items-baseline gap-x-3 gap-y-1 px-1 py-3 sm:grid-cols-[110px_1fr_110px_110px] sm:gap-4"
-      style={{ borderBottom: "1px solid #1f1f1f" }}
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="font-mono text-[11px] uppercase tracking-wider text-ink outline-none hover:text-accent focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent"
+      title="View on Solscan"
     >
-      <span className="order-1 font-mono text-[11px] text-[#888] sm:order-none">{when}</span>
-      <span className="order-2 text-right font-mono text-[12px] tabular-nums text-[#f5f5f5] sm:order-4">
-        −${formatUsdg(tx.amountUsdg)}
-      </span>
-      <div className="order-3 col-span-2 min-w-0 sm:order-none sm:col-span-1">
-        <div className="truncate text-[13px] text-[#f5f5f5]">{hostLabel}</div>
-        <div
-          className="mt-0.5 truncate font-mono text-[11px] text-[#5a5a5a]"
-          title={tx.counterparty}
-        >
-          to {shortPk(tx.counterparty)}
-        </div>
-      </div>
-      <span className="order-4 col-span-2 font-mono text-[11px] uppercase tracking-[0.18em] sm:order-3 sm:col-span-1 sm:text-right">
-        {solscanUrl ? (
-          <a
-            href={solscanUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-[#888] transition hover:text-[#f5f5f5] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e63946]"
-            title="View on Solscan"
-          >
-            sig ↗
-          </a>
-        ) : (
-          <span className="text-[#5a5a5a]" title="On-chain signature pending">
-            pending
-          </span>
-        )}
-      </span>
-    </div>
-  );
-}
-
-function LoadingRows() {
-  return (
-    <div>
-      {[0, 1, 2].map((i) => (
-        <div
-          key={i}
-          className="px-1 py-3"
-          style={{ borderBottom: "1px solid #1f1f1f" }}
-        >
-          <div className="h-5 w-full animate-pulse bg-[#141414]" />
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function EmptyState() {
-  return (
-    <div
-      className="px-1 py-10 text-center"
-      style={{ borderBottom: "1px solid #1f1f1f" }}
-    >
-      <p className="text-[13px] text-[#888]">
-        No spends yet. Once your agent calls a paid API, payments will show up
-        here with on-chain signatures.
-      </p>
-    </div>
+      sig ↗
+    </a>
   );
 }
 
@@ -145,8 +150,5 @@ function timeAgo(date: Date): string {
   if (hours < 24) return `${hours}h ago`;
   const days = Math.floor(hours / 24);
   if (days < 30) return `${days}d ago`;
-  return date.toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-  });
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }

@@ -1,36 +1,24 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { ConnectCta } from "@/components/marketing/connect-cta";
+import { cn } from "@/components/ui/cn";
 
-// Endpoints + prices mirror the demo merchant's tiers (duplication intentional).
 type DemoEndpoint = "/headlines" | "/article/47" | "/digest";
 
-type Button = {
+type Button2 = {
   endpoint: DemoEndpoint;
   label: string;
   price: string;
   blurb: string;
 };
 
-const BUTTONS: Button[] = [
-  {
-    endpoint: "/headlines",
-    label: "buy headlines",
-    price: "$0.005",
-    blurb: "List of 8 article headlines.",
-  },
-  {
-    endpoint: "/article/47",
-    label: "read article",
-    price: "$0.010",
-    blurb: "Full body of one article.",
-  },
-  {
-    endpoint: "/digest",
-    label: "premium digest",
-    price: "$0.015",
-    blurb: "Editor-curated cross-article briefing.",
-  },
+const BUTTONS: Button2[] = [
+  { endpoint: "/headlines", label: "Buy headlines", price: "$0.005", blurb: "List of 8 article headlines." },
+  { endpoint: "/article/47", label: "Read article", price: "$0.010", blurb: "Full body of one article." },
+  { endpoint: "/digest", label: "Premium digest", price: "$0.015", blurb: "Editor-curated cross-article briefing." },
 ];
 
 type LogEntry = {
@@ -58,7 +46,6 @@ export function DemoClient({ configured }: { configured: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  // Only stream when configured, else /api/demo/recent 503s.
   useEffect(() => {
     if (!configured) return;
     const controller = new AbortController();
@@ -81,12 +68,8 @@ export function DemoClient({ configured }: { configured: boolean }) {
 
       try {
         await streamRun(endpoint, controller.signal, (step) => {
-          if (step.phase === "done") {
-            setResult(step.resource);
-          }
-          if (step.phase === "error") {
-            setError(step.text);
-          }
+          if (step.phase === "done") setResult(step.resource);
+          if (step.phase === "error") setError(step.text);
           setLog((prev) => [
             ...prev,
             {
@@ -110,85 +93,64 @@ export function DemoClient({ configured }: { configured: boolean }) {
 
   if (!configured) {
     return (
-      <div className="border border-[#e63946] p-6">
-        <p
-          className="font-mono text-[10px] uppercase tracking-[0.28em]"
-          style={{ color: "#e63946" }}
-        >
-          demo offline
+      <Card className="border-signal p-6">
+        <p className="font-mono text-[10px] uppercase tracking-wider text-signal">
+          Demo offline
         </p>
-        <p className="mt-3 text-[14px] leading-[1.6] text-[#888]">
-          The operator hasn&apos;t configured DEMO_AGENT_API_KEY +
-          DEMO_MERCHANT_URL on this deployment yet. Wire those env vars and
-          redeploy to enable the live demo.
+        <p className="mt-3 text-[14px] leading-relaxed text-muted">
+          The operator hasn&apos;t configured the live demo on this deployment
+          yet. Set DEMO_AGENT_API_KEY + DEMO_MERCHANT_URL and redeploy to enable
+          it.
         </p>
-      </div>
+      </Card>
     );
   }
 
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
       <div className="space-y-6">
-        <div
-          className="grid grid-cols-1 sm:grid-cols-3"
-          style={{ borderTop: "1px solid #f5f5f5" }}
-        >
-          {BUTTONS.map((btn, i, arr) => (
-            <button
-              key={btn.endpoint}
-              type="button"
-              disabled={running !== null}
-              onClick={() => onClick(btn.endpoint)}
-              style={
-                {
-                  borderBottom: "1px solid #1f1f1f",
-                  ["--mr" as string]:
-                    i < arr.length - 1 ? "1px solid #1f1f1f" : "none",
-                  opacity:
-                    running !== null && running !== btn.endpoint ? 0.4 : 1,
-                  cursor: running === null ? "pointer" : "default",
-                } as React.CSSProperties
-              }
-              className={`group relative flex flex-col items-start gap-2 px-5 py-6 text-left transition sm:[border-right:var(--mr)] ${
-                running === btn.endpoint ? "bg-[#141414]" : "hover:bg-[#0e0e0e]"
-              }`}
-            >
-              {running === btn.endpoint && (
-                <span
-                  aria-hidden
-                  className="absolute left-0 top-0 h-full w-px"
-                  style={{ backgroundColor: "#e63946" }}
-                />
-              )}
-              <span className="flex w-full items-baseline justify-between">
-                <span className="text-[15px] font-medium tracking-[-0.01em] text-[#f5f5f5]">
-                  {btn.label}
+        <div className="grid grid-cols-1 gap-px bg-ink brut-border sm:grid-cols-3">
+          {BUTTONS.map((btn) => {
+            const active = running === btn.endpoint;
+            const dimmed = running !== null && !active;
+            return (
+              <button
+                key={btn.endpoint}
+                type="button"
+                disabled={running !== null}
+                onClick={() => onClick(btn.endpoint)}
+                className={cn(
+                  "group relative flex flex-col items-start gap-2 bg-paper px-5 py-6 text-left outline-none transition-colors focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent",
+                  active ? "bg-surface" : "enabled:hover:bg-surface",
+                  dimmed && "opacity-40",
+                )}
+              >
+                {active ? (
+                  <span aria-hidden className="absolute left-0 top-0 h-full w-[3px] bg-accent" />
+                ) : null}
+                <span className="flex w-full items-baseline justify-between gap-2">
+                  <span className="text-[15px] font-medium text-ink">{btn.label}</span>
+                  <span className="font-mono text-[11px] tabular-nums text-accent">{btn.price}</span>
                 </span>
-                <span
-                  className="font-mono text-[11px] tabular-nums"
-                  style={{
-                    color: running === btn.endpoint ? "#e63946" : "#888",
-                  }}
-                >
-                  {btn.price}
+                <span className="text-[12.5px] leading-snug text-muted">{btn.blurb}</span>
+                <span className="mt-1 font-mono text-[10px] uppercase tracking-wider text-muted">
+                  GET {btn.endpoint}
                 </span>
-              </span>
-              <span className="text-[12.5px] leading-[1.5] text-[#888]">
-                {btn.blurb}
-              </span>
-              <span className="mt-1 font-mono text-[10px] uppercase tracking-[0.22em] text-[#5a5a5a]">
-                GET {btn.endpoint}
-              </span>
-            </button>
-          ))}
+              </button>
+            );
+          })}
         </div>
 
-        <LogConsole
-          log={log}
-          running={running}
-          error={error}
-          result={result}
-        />
+        <LogConsole log={log} running={running} error={error} result={result} />
+
+        {result !== null && !running ? (
+          <div className="flex flex-wrap items-center gap-4">
+            <ConnectCta size="sm" />
+            <Button as="a" href="/docs/agents/quickstart" variant="ghost" size="sm">
+              Read the docs →
+            </Button>
+          </div>
+        ) : null}
       </div>
 
       <SidePanel recent={recent} />
@@ -209,162 +171,144 @@ function LogConsole({
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    scrollRef.current?.scrollTo({
-      top: scrollRef.current.scrollHeight,
-      behavior: "smooth",
-    });
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   }, [log.length]);
 
   return (
-    <div className="border border-[#1f1f1f]">
-      <div className="flex items-center justify-between border-b border-[#1f1f1f] px-4 py-2.5">
+    <div className="bg-ink brut-border">
+      <div className="flex items-center justify-between border-b-[2px] border-paper/20 px-4 py-2.5">
         <div className="flex items-center gap-2.5">
-          <span
-            className="h-1.5 w-1.5 rounded-full"
-            style={{ backgroundColor: running ? "#e63946" : "#5a5a5a" }}
-          />
-          <span className="font-mono text-[10px] uppercase tracking-[0.22em] text-[#888]">
+          <span className={cn("h-2 w-2", running ? "bg-confidential" : "bg-paper/40")} />
+          <span className="font-mono text-[10px] uppercase tracking-wider text-paper/60">
             {running ? `running ${running}` : "live log"}
           </span>
         </div>
-        {log.length > 0 && (
-          <span className="font-mono text-[10px] tabular-nums text-[#5a5a5a]">
+        {log.length > 0 ? (
+          <span className="font-mono text-[10px] tabular-nums text-paper/40">
             {log.length} step{log.length === 1 ? "" : "s"}
           </span>
-        )}
+        ) : null}
       </div>
       <div
         ref={scrollRef}
-        className="max-h-[420px] min-h-[280px] overflow-y-auto px-4 py-4 font-mono text-[12.5px] leading-[1.6]"
+        className="max-h-[420px] min-h-[280px] overflow-y-auto px-4 py-4 font-mono text-[12.5px] leading-relaxed"
       >
-        {log.length === 0 && !running && (
-          <p className="text-[#5a5a5a]">
-            Click a button above to trigger a real x402 spend. Each step of the
-            Umbra mixer dance will appear here.
+        {log.length === 0 && !running ? (
+          <p className="text-paper/40">
+            Pick an endpoint above to trigger a real x402 payment. Each step
+            appears here as it settles on-chain.
           </p>
-        )}
+        ) : null}
         {log.map((entry, i) => (
           <LogLine key={i} entry={entry} />
         ))}
         {running &&
-          log.length > 0 &&
-          log[log.length - 1]?.phase !== "done" &&
-          log[log.length - 1]?.phase !== "error" && (
-            <p className="mt-2 text-[#888]">
-              <span
-                className="inline-block h-3 w-1.5 animate-pulse align-middle"
-                style={{ backgroundColor: "#e63946" }}
-              />
-              <span className="ml-2">working…</span>
-            </p>
-          )}
-        {error && (
-          <p
-            className="mt-3 border px-3 py-2"
-            style={{ borderColor: "#e63946", color: "#ffb4bb" }}
-          >
-            {error}
+        log.length > 0 &&
+        log[log.length - 1]?.phase !== "done" &&
+        log[log.length - 1]?.phase !== "error" ? (
+          <p className="mt-2 flex items-center gap-2 text-paper/70">
+            <span className="inline-block h-3 w-1.5 animate-pulse bg-confidential motion-reduce:animate-none" />
+            working…
           </p>
-        )}
-        {result !== null && (
-          <pre className="mt-4 overflow-x-auto border border-[#1f1f1f] bg-[#0e0e0e] p-3 text-[11.5px] leading-relaxed text-[#aaa]">
+        ) : null}
+        {error ? (
+          <p className="mt-3 border-2 border-signal px-3 py-2 text-signal">{error}</p>
+        ) : null}
+        {result !== null ? (
+          <pre className="mt-4 overflow-x-auto border-2 border-paper/20 bg-paper/5 p-3 text-[11.5px] leading-relaxed text-paper/80">
 {JSON.stringify(result, null, 2)}
           </pre>
-        )}
+        ) : null}
       </div>
     </div>
   );
 }
 
 function LogLine({ entry }: { entry: LogEntry }) {
-  const accent = phaseAccent(entry.phase);
   return (
     <div className="flex gap-3 py-0.5">
-      <span className="shrink-0 text-[#5a5a5a]">{entry.ts}</span>
+      <span className="shrink-0 text-paper/40">{entry.ts}</span>
       <div className="min-w-0 flex-1">
-        <span style={{ color: accent }}>{entry.text}</span>
-        {entry.detail && (
-          <p className="mt-0.5 text-[11.5px] text-[#888]">{entry.detail}</p>
-        )}
-        {entry.solscanUrl && (
+        <span className={phaseClass(entry.phase)}>
+          <span className="text-paper/40">[{phaseLabel(entry.phase)}]</span> {entry.text}
+        </span>
+        {entry.detail ? <p className="mt-0.5 text-[11.5px] text-paper/50">{entry.detail}</p> : null}
+        {entry.solscanUrl ? (
           <p className="mt-0.5">
             <a
               href={entry.solscanUrl}
               target="_blank"
               rel="noreferrer"
-              className="underline-offset-2 hover:underline"
-              style={{ color: "#e63946" }}
+              className="text-confidential underline-offset-2 hover:underline"
             >
               View on Solscan ↗
             </a>
           </p>
-        )}
+        ) : null}
       </div>
     </div>
   );
 }
 
-function phaseAccent(phase: string): string {
-  if (phase === "done") return "#e63946";
-  if (phase === "settled") return "#e63946";
-  if (phase === "error") return "#e63946";
-  if (phase === "signing") return "#aaa";
-  if (phase === "payment_required") return "#f5f5f5";
-  return "#888";
+function phaseClass(phase: string): string {
+  if (phase === "done" || phase === "settled") return "text-confidential";
+  if (phase === "error") return "text-signal";
+  if (phase === "payment_required") return "text-paper";
+  return "text-paper/70";
+}
+
+function phaseLabel(phase: string): string {
+  const map: Record<string, string> = {
+    payment_required: "402",
+    signing: "sign",
+    settled: "settled",
+    done: "done",
+    error: "error",
+  };
+  return map[phase] ?? phase;
 }
 
 function SidePanel({ recent }: { recent: RecentRun[] }) {
   return (
-    <aside className="border border-[#1f1f1f]">
-      <div className="border-b border-[#1f1f1f] px-4 py-2.5">
-        <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-[#888]">
-          other judges&apos; runs
+    <Card className="self-start">
+      <div className="border-b-[3px] border-ink px-4 py-2.5">
+        <p className="font-mono text-[10px] uppercase tracking-wider text-muted">
+          Recent runs
         </p>
       </div>
       <div className="max-h-[640px] overflow-y-auto px-4 py-4">
         {recent.length === 0 ? (
-          <p className="font-mono text-[11px] leading-[1.5] text-[#5a5a5a]">
+          <p className="font-mono text-[11px] leading-snug text-muted">
             Nothing yet. Be the first to try it.
           </p>
         ) : (
           <ul className="space-y-3">
             {recent.map((run) => (
-              <li
-                key={runKey(run)}
-                className="border-l border-[#1f1f1f] pl-3"
-              >
-                <div className="flex items-baseline justify-between gap-3 font-mono text-[10px] tabular-nums text-[#888]">
+              <li key={runKey(run)} className="border-l-[2px] border-ink pl-3">
+                <div className="flex items-baseline justify-between gap-3 font-mono text-[10px] tabular-nums text-muted">
                   <span>{formatTime(run.createdAt)}</span>
-                  <span style={{ color: "#e63946" }}>
-                    ${formatMicros(run.amountUsdg)}
-                  </span>
+                  <span className="text-accent">${formatMicros(run.amountUsdg)}</span>
                 </div>
-                <div className="mt-1 font-mono text-[12px] text-[#f5f5f5]">
-                  {run.endpoint}
-                </div>
-                <div className="mt-1 flex items-center gap-2 font-mono text-[10px] text-[#5a5a5a]">
-                  <span>
-                    {run.ipShort && run.ipShort !== "—"
-                      ? `IP …${run.ipShort}`
-                      : "from history"}
-                  </span>
-                  {run.queueSignature && (
+                <div className="mt-1 font-mono text-[12px] text-ink">{run.endpoint}</div>
+                <div className="mt-1 flex items-center gap-2 font-mono text-[10px] text-muted">
+                  <span>{run.ipShort && run.ipShort !== "—" ? `IP …${run.ipShort}` : "from history"}</span>
+                  {run.queueSignature ? (
                     <a
                       href={solscanUrl(run.callbackSignature ?? run.queueSignature)}
                       target="_blank"
                       rel="noreferrer"
-                      className="hover:text-[#e63946]"
+                      className="hover:text-accent"
                     >
                       tx ↗
                     </a>
-                  )}
+                  ) : null}
                 </div>
               </li>
             ))}
           </ul>
         )}
       </div>
-    </aside>
+    </Card>
   );
 }
 
@@ -395,10 +339,9 @@ async function streamRun(
   }
   if (!res.body) throw new Error("no response body");
   await readSse(res.body, signal, (event, data) => {
-    if (event === "demo_run") return; // wrong stream
+    if (event === "demo_run") return;
     try {
-      const step = JSON.parse(data) as AnyStep;
-      onStep(step);
+      onStep(JSON.parse(data) as AnyStep);
     } catch {
       // ignore malformed frames
     }
@@ -463,7 +406,7 @@ async function readSse(
         flush();
         continue;
       }
-      if (line.startsWith(":")) continue; // comment / heartbeat
+      if (line.startsWith(":")) continue;
       if (line.startsWith("event:")) {
         currentEvent = line.slice(6).trim();
       } else if (line.startsWith("data:")) {

@@ -34,7 +34,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         <WalletModalProvider>
           <QueryClientProvider client={queryClient}>
             {children}
-            <Toaster theme="dark" position="bottom-right" richColors />
+            <Toaster theme="light" position="bottom-right" richColors />
           </QueryClientProvider>
         </WalletModalProvider>
       </WalletProvider>

@@ -1,12 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import { cn } from "@/components/ui/cn";
 
 type CodeBlockProps = {
   children: string;
   lang?: string;
   filename?: string;
-  /** Disable the copy button for display-only snippets (e.g. shell output). */
   noCopy?: boolean;
 };
 
@@ -29,40 +29,33 @@ export function CodeBlock({
   };
 
   return (
-    <figure className="my-8 border border-[#1f1f1f] bg-[#0e0e0e]">
-      <header
-        className="flex items-center justify-between px-4 py-2.5"
-        style={{ borderBottom: "1px solid #1f1f1f" }}
-      >
-        <div className="flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.22em] text-[#888]">
-          {filename && (
+    <figure className="my-8 border border-border bg-surface">
+      <header className="flex items-center justify-between border-b border-border px-4 py-2.5">
+        <div className="flex items-center gap-3 font-mono text-[10px] uppercase tracking-wider text-muted">
+          {filename ? (
             <>
-              <span
-                className="inline-block h-1.5 w-1.5 rounded-full"
-                style={{ backgroundColor: "#e63946" }}
-              />
-              <span className="text-[#f5f5f5] normal-case tracking-normal">
-                {filename}
-              </span>
-              <span className="text-[#5a5a5a]">·</span>
+              <span aria-hidden className="h-1.5 w-1.5 bg-accent" />
+              <span className="normal-case tracking-normal text-ink">{filename}</span>
+              <span aria-hidden>·</span>
             </>
-          )}
+          ) : null}
           <span>{lang}</span>
         </div>
-        {!noCopy && (
+        {!noCopy ? (
           <button
             type="button"
             onClick={handleCopy}
-            className={`font-mono text-[10px] uppercase tracking-[0.22em] transition ${
-              copied ? "text-[#e63946]" : "text-[#888] hover:text-[#f5f5f5]"
-            }`}
             aria-label="Copy code"
+            className={cn(
+              "font-mono text-[10px] uppercase tracking-wider transition-colors outline-none focus-visible:text-accent",
+              copied ? "text-accent" : "text-muted hover:text-ink",
+            )}
           >
             {copied ? "copied ✓" : "copy"}
           </button>
-        )}
+        ) : null}
       </header>
-      <pre className="overflow-x-auto p-4 font-mono text-[12px] leading-[1.65] text-[#f5f5f5] sm:p-5 sm:text-[13px] sm:leading-[1.7]">
+      <pre className="overflow-x-auto p-4 font-mono text-[12px] leading-relaxed text-ink sm:p-5 sm:text-[13px]">
         <code>{children}</code>
       </pre>
     </figure>

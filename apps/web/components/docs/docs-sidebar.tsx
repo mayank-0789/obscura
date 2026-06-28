@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { cn } from "@/components/ui/cn";
 
 type DocLink = {
   label: string;
@@ -51,7 +52,7 @@ const SECTIONS: DocSection[] = [
     title: "Concepts",
     links: [
       { label: "x402 protocol", href: "/docs/concepts/x402" },
-      { label: "The Umbra mixer", href: "/docs/concepts/mixer" },
+      { label: "The mixer", href: "/docs/concepts/mixer" },
       { label: "Spend caps", href: "/docs/concepts/spend-caps" },
       { label: "Devnet vs mainnet", href: "/docs/concepts/networks" },
     ],
@@ -61,56 +62,41 @@ const SECTIONS: DocSection[] = [
 export function DocsSidebar() {
   const pathname = usePathname();
   const sectionsList = (
-    <nav className="space-y-7 lg:space-y-9">
-      {SECTIONS.map((section, i) => (
+    <nav className="space-y-8">
+      {SECTIONS.map((section) => (
         <div key={section.title}>
-          <div className="flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.22em]">
-            <span style={{ color: "#e63946" }}>0{i + 1}</span>
-            <span
-              aria-hidden
-              className="inline-block h-px w-6"
-              style={{ backgroundColor: "#f5f5f5" }}
-            />
-            <span style={{ color: "#888" }}>{section.title}</span>
+          <div className="mb-3 px-3 font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-muted">
+            {section.title}
           </div>
-          <ul className="mt-4 space-y-px">
+          <ul className="space-y-0.5">
             {section.links.map((link) => {
               const isActive = pathname === link.href;
-              const isSoon = link.soon === true;
-              return (
-                <li key={link.href}>
-                  {isSoon ? (
-                    <span className="flex items-center gap-2 py-1.5 text-[13px] text-[#5a5a5a]">
-                      <span>{link.label}</span>
-                      <span
-                        className="border px-1.5 py-px font-mono text-[10px] uppercase tracking-widest"
-                        style={{
-                          borderColor: "#1f1f1f",
-                          color: "#5a5a5a",
-                        }}
-                      >
+              if (link.soon) {
+                return (
+                  <li key={link.href}>
+                    <span className="flex items-center justify-between gap-2 py-2 pl-3 pr-2 text-[13.5px] text-muted/70">
+                      {link.label}
+                      <span className="border border-border px-1.5 py-px font-mono text-[9px] uppercase tracking-widest text-muted">
                         soon
                       </span>
                     </span>
-                  ) : (
-                    <Link
-                      href={link.href}
-                      className={`relative block py-1.5 pl-3 text-[13px] transition focus-visible:outline-none ${
-                        isActive
-                          ? "text-[#f5f5f5]"
-                          : "text-[#888] hover:text-[#f5f5f5]"
-                      }`}
-                    >
-                      {isActive && (
-                        <span
-                          aria-hidden="true"
-                          className="absolute left-0 top-0 h-full w-px"
-                          style={{ backgroundColor: "#e63946" }}
-                        />
-                      )}
-                      {link.label}
-                    </Link>
-                  )}
+                  </li>
+                );
+              }
+              return (
+                <li key={link.href}>
+                  <Link
+                    href={link.href}
+                    aria-current={isActive ? "page" : undefined}
+                    className={cn(
+                      "block border-l-2 py-2 pl-3 pr-2 text-[13.5px] outline-none transition-colors focus-visible:text-accent",
+                      isActive
+                        ? "border-accent bg-accent/10 font-medium text-accent"
+                        : "border-transparent text-muted hover:bg-surface hover:text-ink",
+                    )}
+                  >
+                    {link.label}
+                  </Link>
                 </li>
               );
             })}
@@ -122,16 +108,31 @@ export function DocsSidebar() {
 
   return (
     <>
-      <aside className="sticky top-0 hidden w-[240px] shrink-0 self-start py-10 pr-6 lg:block">
+      <aside className="sticky top-0 hidden max-h-screen w-[252px] shrink-0 self-start overflow-y-auto border-r border-border py-8 pr-5 lg:block">
+        <Brand className="mb-8" />
         {sectionsList}
       </aside>
-      <details className="block w-full self-start border-b border-[#1f1f1f] py-3 lg:hidden">
-        <summary className="flex cursor-pointer list-none items-center justify-between font-mono text-[11px] uppercase tracking-[0.18em] text-[#888]">
-          <span>docs nav</span>
-          <span className="font-mono text-[12px] text-[#5a5a5a]">▾</span>
-        </summary>
-        <div className="mt-5 pb-2">{sectionsList}</div>
-      </details>
+      <div className="lg:hidden">
+        <div className="border-b border-border py-4">
+          <Brand />
+        </div>
+        <details className="block w-full self-start border-b border-border py-3">
+          <summary className="flex cursor-pointer list-none items-center justify-between font-mono text-[11px] uppercase tracking-wider text-muted">
+            <span>Docs nav</span>
+            <span aria-hidden>▾</span>
+          </summary>
+          <div className="mt-5 pb-2">{sectionsList}</div>
+        </details>
+      </div>
     </>
+  );
+}
+
+function Brand({ className }: { className?: string }) {
+  return (
+    <Link href="/" className={cn("flex items-baseline gap-2", className)}>
+      <span className="font-display text-lg uppercase tracking-tight text-ink">Obscura</span>
+      <span className="font-mono text-[10px] uppercase tracking-wider text-muted">docs</span>
+    </Link>
   );
 }
