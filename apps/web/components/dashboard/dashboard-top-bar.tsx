@@ -2,15 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useSession } from "@/lib/session";
-import { toast } from "sonner";
 import { useSignout } from "@/hooks/use-signout";
 import { useUser } from "@/hooks/use-user";
-import { useSetRole } from "@/hooks/use-set-role";
 import { Kbd } from "./kbd";
 import { RoleSwitcher } from "./role-switcher";
-import { LAST_ROLE_KEY, type Role } from "@/lib/onboarding";
+import { type Role } from "@/lib/onboarding";
 
 type Props = {
   onOpenPalette?: () => void;
@@ -18,11 +15,9 @@ type Props = {
 };
 
 export function DashboardTopBar({ onOpenPalette, onToggleSidebar }: Props) {
-  const router = useRouter();
   const { data: session } = useSession();
   const signOut = useSignout();
   const { data: me } = useUser();
-  const setRole = useSetRole();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -30,25 +25,6 @@ export function DashboardTopBar({ onOpenPalette, onToggleSidebar }: Props) {
   const role = me?.user.role as Role | undefined;
   const canRegisterMerchant = role === "user";
   const canRegisterAgent = role === "merchant";
-
-  const upgradeRole = async (target: "agent" | "merchant") => {
-    try {
-      await setRole.mutateAsync("both");
-      if (typeof window !== "undefined") {
-        localStorage.setItem(LAST_ROLE_KEY, target);
-      }
-      setMenuOpen(false);
-      router.push(target === "merchant" ? "/merchants/dashboard" : "/dashboard");
-      toast.success(
-        target === "merchant"
-          ? "Merchant side registered"
-          : "Agent side ready — create your first agent",
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Please try again.";
-      toast.error("Couldn't register the other side", { description: msg });
-    }
-  };
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -136,14 +112,10 @@ export function DashboardTopBar({ onOpenPalette, onToggleSidebar }: Props) {
             <MenuLink href="/">Marketing site</MenuLink>
             <MenuLink href="/docs">Docs</MenuLink>
             {canRegisterMerchant ? (
-              <MenuButton onClick={() => upgradeRole("merchant")} disabled={setRole.isPending}>
-                {setRole.isPending ? "Registering…" : "Add merchant →"}
-              </MenuButton>
+              <MenuLink href="/onboarding?upgrade=merchant">Add merchant →</MenuLink>
             ) : null}
             {canRegisterAgent ? (
-              <MenuButton onClick={() => upgradeRole("agent")} disabled={setRole.isPending}>
-                {setRole.isPending ? "Registering…" : "Add agent →"}
-              </MenuButton>
+              <MenuLink href="/onboarding?upgrade=agent">Add agent →</MenuLink>
             ) : null}
             <MenuButton onClick={signOut}>Sign out</MenuButton>
           </div>
