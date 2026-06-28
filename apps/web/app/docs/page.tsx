@@ -60,28 +60,14 @@ export default function DocsIndexPage() {
 
       <section className="mt-16 border-t border-border pt-10">
         <SectionMarker label="Where things live" />
-        <div className="mt-8 grid grid-cols-1 gap-px border border-border sm:grid-cols-2">
-          <div className="bg-surface px-5 py-7">
-            <div className="font-mono text-[10px] uppercase tracking-wider text-muted">GitHub</div>
-            <a
-              href="https://github.com/mayank-0789/obscura"
-              className="mt-3 block font-mono text-[14px] text-ink hover:text-accent"
-            >
-              github.com/mayank-0789/obscura ↗
-            </a>
-            <p className="mt-3 text-[13px] leading-snug text-muted">
-              Monorepo. SDKs live under <code className="font-mono text-ink">packages/</code>.
-            </p>
-          </div>
-          <div className="bg-surface px-5 py-7">
-            <div className="font-mono text-[10px] uppercase tracking-wider text-muted">Dashboard</div>
-            <Link href="/dashboard" className="mt-3 block font-mono text-[14px] text-ink hover:text-accent">
-              /dashboard
-            </Link>
-            <p className="mt-3 text-[13px] leading-snug text-muted">
-              Create agents, fund them, grab API keys, watch spend.
-            </p>
-          </div>
+        <div className="mt-8 border border-border bg-surface px-5 py-7">
+          <div className="font-mono text-[10px] uppercase tracking-wider text-muted">Dashboard</div>
+          <Link href="/dashboard" className="mt-3 block font-mono text-[14px] text-ink hover:text-accent">
+            /dashboard
+          </Link>
+          <p className="mt-3 text-[13px] leading-snug text-muted">
+            Create agents, fund them, grab API keys, watch spend.
+          </p>
         </div>
       </section>
     </article>

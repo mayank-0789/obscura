@@ -15,7 +15,6 @@ const GROUPS = [
       { label: "Docs", href: "/docs" },
       { label: "Agent SDK", href: "/docs/agents/quickstart" },
       { label: "Merchant SDK", href: "/docs/merchants/quickstart" },
-      { label: "GitHub", href: "https://github.com/mayank-0789/obscura" },
     ],
   },
 ];
