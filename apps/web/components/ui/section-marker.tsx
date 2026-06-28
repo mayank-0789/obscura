@@ -22,7 +22,7 @@ export function Hairline({
   className?: string;
 }) {
   if (!label) {
-    return <div className={className} style={{ height: 2, backgroundColor: "#0B0B0B" }} />;
+    return <div className={`h-[2px] bg-ink ${className}`} />;
   }
   return (
     <div className={`flex items-center gap-3 ${className}`}>

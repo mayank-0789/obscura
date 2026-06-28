@@ -4,7 +4,7 @@ import type {
 } from "react";
 import { cn } from "./cn";
 
-type Variant = "haz" | "signal" | "ink" | "surface" | "ghost";
+export type Variant = "haz" | "signal" | "ink" | "surface" | "ghost";
 type Size = "sm" | "md";
 
 const base =

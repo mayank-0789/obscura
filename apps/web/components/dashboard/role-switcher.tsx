@@ -41,6 +41,7 @@ export function RoleSwitcher() {
     }
     setPending(next);
     router.push(next === "merchant" ? "/merchants/dashboard" : "/dashboard");
+    setTimeout(() => setPending(null), 4000);
   };
 
   return (

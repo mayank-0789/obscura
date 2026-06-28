@@ -130,11 +130,11 @@ function AgentRow({
         <div className="mt-2.5 flex items-center gap-2">
           <div className="relative h-[3px] flex-1 bg-ink/15">
             <div
-              className="absolute left-0 top-0 h-full"
-              style={{
-                width: `${percent.toFixed(1)}%`,
-                backgroundColor: percent > 85 ? "#FF3B2F" : "#0B0B0B",
-              }}
+              className={cn(
+                "absolute left-0 top-0 h-full",
+                percent > 85 ? "bg-signal" : "bg-ink",
+              )}
+              style={{ width: `${percent.toFixed(1)}%` }}
             />
           </div>
           <span className="font-mono text-[10px] tabular-nums text-muted">

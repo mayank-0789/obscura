@@ -9,9 +9,7 @@ import { useSession, useSiwsLogin } from "@/lib/session";
 import { useSyncUser } from "@/hooks/use-sync-user";
 import { useUser } from "@/hooks/use-user";
 import { destinationForRole, type Role } from "@/lib/onboarding";
-import { Button, type ButtonProps } from "@/components/ui/button";
-
-type Variant = "haz" | "signal" | "ink" | "surface" | "ghost";
+import { Button, type ButtonProps, type Variant } from "@/components/ui/button";
 
 export function ConnectCta({
   variant = "haz",
