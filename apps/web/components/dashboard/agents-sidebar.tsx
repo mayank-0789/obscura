@@ -114,11 +114,11 @@ function AgentRow({
       onClick={onSelect}
       className={cn(
         "group relative block w-full px-5 py-3 text-left outline-none transition-colors focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent",
-        selected ? "bg-hazard" : "hover:bg-ink/5",
+        selected ? "bg-ink/[0.06]" : "hover:bg-ink/5",
       )}
     >
       {selected ? (
-        <span aria-hidden className="absolute left-0 top-0 h-full w-[3px] bg-signal" />
+        <span aria-hidden className="absolute left-0 top-0 h-full w-[3px] bg-accent" />
       ) : null}
       <div className="flex items-baseline gap-2.5">
         <span className="flex-1 truncate text-[13px] text-ink">{agent.name}</span>

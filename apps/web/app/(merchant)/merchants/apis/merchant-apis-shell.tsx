@@ -66,7 +66,7 @@ export function MerchantApisShell() {
               dashboard and analytics.
             </p>
           </div>
-          <Button variant="haz" onClick={() => { setEditing(null); setMode("create"); }}>
+          <Button variant="accent" onClick={() => { setEditing(null); setMode("create"); }}>
             + New API
           </Button>
         </div>
@@ -91,7 +91,7 @@ export function MerchantApisShell() {
             title="No APIs registered yet"
             description="Add your first paid route to give it a friendly name."
             action={
-              <Button variant="haz" onClick={() => { setEditing(null); setMode("create"); }}>
+              <Button variant="accent" onClick={() => { setEditing(null); setMode("create"); }}>
                 + New API
               </Button>
             }

@@ -34,7 +34,7 @@ export function RoleCard({
         className={cn(
           "flex h-full flex-col gap-4 p-6",
           !disabled && !isLoading && "brut-press",
-          isLoading && "bg-hazard",
+          isLoading && "bg-ink/5",
         )}
       >
         <p className="font-mono text-[10px] uppercase tracking-wider text-muted">

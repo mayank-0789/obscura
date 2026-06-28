@@ -115,7 +115,7 @@ export function ApiEditModal({ mode, initial, open, onClose }: Props) {
           <Button type="button" variant="surface" size="sm" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" variant="haz" size="sm" disabled={isPending}>
+          <Button type="submit" variant="accent" size="sm" disabled={isPending}>
             {isPending ? "Saving…" : mode === "create" ? "Register API" : "Save changes"}
           </Button>
         </div>

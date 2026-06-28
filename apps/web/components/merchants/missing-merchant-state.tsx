@@ -11,7 +11,7 @@ export function MissingMerchantState() {
         description="Register as a merchant to get an Obscura-managed payout wallet, a live earnings dashboard, and ready-to-paste SDK snippets."
         action={
           <div className="flex flex-wrap items-center justify-center gap-3">
-            <Button as="a" href="/onboarding?upgrade=merchant" variant="haz">
+            <Button as="a" href="/onboarding?upgrade=merchant" variant="accent">
               Register as merchant →
             </Button>
             <Button as="a" href="/" variant="ghost">

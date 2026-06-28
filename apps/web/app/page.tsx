@@ -301,7 +301,7 @@ function FAQSection() {
             <div className="brut-border bg-surface">
               {FAQ_ITEMS.map((item) => (
                 <details key={item.q} className="group border-b-[2px] border-ink last:border-b-0">
-                  <summary className="flex cursor-pointer list-none items-center gap-4 px-5 py-4 outline-none focus-visible:bg-hazard">
+                  <summary className="flex cursor-pointer list-none items-center gap-4 px-5 py-4 outline-none focus-visible:bg-ink/5">
                     <span className="flex-1 text-[15px] font-medium text-ink">{item.q}</span>
                     <span className="font-mono text-lg text-accent">
                       <span className="group-open:hidden">+</span>

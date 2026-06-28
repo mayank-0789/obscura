@@ -55,7 +55,7 @@ export default function StylePage() {
       </header>
 
       <Section title="Buttons">
-        <Button variant="haz">Hazard</Button>
+        <Button variant="accent">Hazard</Button>
         <Button variant="signal">Signal</Button>
         <Button variant="ink">Ink</Button>
         <Button variant="surface">Surface</Button>
@@ -150,7 +150,7 @@ export default function StylePage() {
           <EmptyState
             title="No agents yet"
             description="Create your first agent to start paying for API calls."
-            action={<Button variant="haz">Create agent</Button>}
+            action={<Button variant="accent">Create agent</Button>}
           />
           <ErrorState message="Could not load spends." onRetry={() => {}} />
           <CopyButton value="So1111111111111111111111111111111111111111" label="Copy address" />

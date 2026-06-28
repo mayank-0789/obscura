@@ -96,7 +96,7 @@ export function MerchantSettingsShell() {
               maxLength={80}
               placeholder="e.g. CI bot · analytics script"
             />
-            <Button type="submit" variant="haz" disabled={createKey.isPending}>
+            <Button type="submit" variant="accent" disabled={createKey.isPending}>
               {createKey.isPending ? "Creating…" : "Generate key"}
             </Button>
           </form>

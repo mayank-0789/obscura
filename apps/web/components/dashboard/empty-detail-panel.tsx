@@ -24,7 +24,7 @@ export function EmptyDetailPanel({ hasAgents }: { hasAgents: boolean }) {
             on-chain.
           </p>
           <div className="mt-8 flex justify-center">
-            <Button variant="haz" onClick={openCreateModal}>
+            <Button variant="accent" onClick={openCreateModal}>
               + New agent
             </Button>
           </div>

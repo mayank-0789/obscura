@@ -131,7 +131,7 @@ export function CreateAgentModal({ open, onClose, onCreated }: Props) {
           >
             Cancel
           </Button>
-          <Button type="submit" variant="haz" size="sm" disabled={!canSubmit}>
+          <Button type="submit" variant="accent" size="sm" disabled={!canSubmit}>
             {createAgent.isPending ? "Creating…" : "Create agent"}
           </Button>
         </div>
