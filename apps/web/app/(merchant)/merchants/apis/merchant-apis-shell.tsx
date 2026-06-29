@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { toast } from "sonner";
-import { MerchantAppShell } from "@/components/merchants/merchant-app-shell";
 import { ApiEditModal } from "@/components/merchants/api-edit-modal";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -54,7 +53,7 @@ export function MerchantApisShell() {
   const list = apis.data?.apis ?? [];
 
   return (
-    <MerchantAppShell>
+    <>
       <div className="mx-auto max-w-[960px] px-4 py-6 sm:px-6 sm:py-8 md:px-8 md:py-10">
         <div className="mb-6 flex flex-col items-start justify-between gap-4 border-b-[3px] border-ink pb-6 sm:flex-row">
           <div>
@@ -129,7 +128,7 @@ export function MerchantApisShell() {
         onConfirm={confirmDelete}
         onCancel={() => setToDelete(null)}
       />
-    </MerchantAppShell>
+    </>
   );
 }
 

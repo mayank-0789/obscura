@@ -1,14 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { solscanAccountUrl } from "@/lib/solscan";
 import { formatUsdg, STABLECOIN_TICKER } from "@/lib/money-format";
 import { useAgent } from "@/hooks/use-agent";
 import { useAgentBalance } from "@/hooks/use-agent-balance";
 import { useAgentTransactions } from "@/hooks/use-agent-transactions";
 import type { AgentDTO } from "@/types/agent";
-import { AppShell } from "@/components/dashboard/app-shell";
 import { RecentSpendsList } from "@/components/dashboard/recent-spends-list";
 import { DepositAddressCard } from "@/components/dashboard/deposit-address-card";
 import { SectionMarker } from "@/components/ui/section-marker";
@@ -21,33 +19,28 @@ import { cn } from "@/components/ui/cn";
 
 export function AgentDetail({ id }: { id: string }) {
   const { data: agent, isLoading, error } = useAgent(id);
-  const router = useRouter();
 
-  return (
-    <AppShell
-      selectedAgentId={id}
-      onSelectAgent={(nextId) => router.push(`/agents/${nextId}`)}
-    >
-      {isLoading ? (
-        <LoadingState />
-      ) : error?.message === "not_found" ? (
-        <EmptyState
-          title="Agent not found"
-          description="This agent doesn't exist or isn't yours."
-          action={
-            <Button as="a" href="/dashboard" variant="surface" size="sm">
-              ← Back to dashboard
-            </Button>
-          }
-          className="m-6"
-        />
-      ) : error || !agent ? (
-        <EmptyState title="Couldn't load this agent" description="Try refreshing the page." className="m-6" />
-      ) : (
-        <Content agent={agent} />
-      )}
-    </AppShell>
-  );
+  if (isLoading) return <LoadingState />;
+  if (error?.message === "not_found") {
+    return (
+      <EmptyState
+        title="Agent not found"
+        description="This agent doesn't exist or isn't yours."
+        action={
+          <Button as="a" href="/dashboard" variant="surface" size="sm">
+            ← Back to dashboard
+          </Button>
+        }
+        className="m-6"
+      />
+    );
+  }
+  if (error || !agent) {
+    return (
+      <EmptyState title="Couldn't load this agent" description="Try refreshing the page." className="m-6" />
+    );
+  }
+  return <Content agent={agent} />;
 }
 
 function Content({ agent }: { agent: AgentDTO }) {

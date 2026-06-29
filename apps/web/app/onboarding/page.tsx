@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import { OnboardingShell } from "./onboarding-shell";
 
@@ -8,5 +9,9 @@ export const metadata: Metadata = {
 };
 
 export default function OnboardingPage() {
-  return <OnboardingShell />;
+  return (
+    <Suspense fallback={null}>
+      <OnboardingShell />
+    </Suspense>
+  );
 }

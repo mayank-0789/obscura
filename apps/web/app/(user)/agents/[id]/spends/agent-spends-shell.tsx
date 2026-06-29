@@ -1,8 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { AppShell } from "@/components/dashboard/app-shell";
 import { RecentSpendsList } from "@/components/dashboard/recent-spends-list";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -10,32 +8,29 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAgent } from "@/hooks/use-agent";
 import { useAgentSpendsPage } from "@/hooks/use-agent-spends-page";
 
+// Content only — the shell lives in (user)/layout.tsx.
 export function AgentSpendsShell({ id }: { id: string }) {
-  const router = useRouter();
   const { data: agent, error } = useAgent(id);
   const spends = useAgentSpendsPage(id, 50);
 
   if (error?.message === "not_found") {
     return (
-      <AppShell selectedAgentId={id} onSelectAgent={(next) => router.push(`/agents/${next}`)}>
-        <EmptyState
-          title="Agent not found"
-          description="This agent doesn't exist or isn't yours."
-          action={
-            <Button as="a" href="/dashboard" variant="surface" size="sm">
-              ← Back to dashboard
-            </Button>
-          }
-          className="m-6"
-        />
-      </AppShell>
+      <EmptyState
+        title="Agent not found"
+        description="This agent doesn't exist or isn't yours."
+        action={
+          <Button as="a" href="/dashboard" variant="surface" size="sm">
+            ← Back to dashboard
+          </Button>
+        }
+        className="m-6"
+      />
     );
   }
 
   const hasRows = (spends.data?.transactions?.length ?? 0) > 0;
 
   return (
-    <AppShell selectedAgentId={id} onSelectAgent={(next) => router.push(`/agents/${next}`)}>
       <div className="px-4 py-6 sm:px-6 sm:py-8 md:px-8 lg:px-12">
         <div className="flex items-center gap-2 overflow-x-auto font-mono text-[11px] uppercase tracking-wider text-muted">
           <Link href="/dashboard" className="whitespace-nowrap text-ink hover:text-accent">
@@ -87,6 +82,5 @@ export function AgentSpendsShell({ id }: { id: string }) {
           </nav>
         ) : null}
       </div>
-    </AppShell>
   );
 }

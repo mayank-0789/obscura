@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { toast } from "sonner";
-import { MerchantAppShell } from "@/components/merchants/merchant-app-shell";
 import { RevealMerchantKeyCard } from "@/components/merchants/reveal-merchant-key-card";
 import { Card } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
@@ -61,7 +60,7 @@ export function MerchantSettingsShell() {
   const list = keys.data?.keys ?? [];
 
   return (
-    <MerchantAppShell>
+    <>
       <div className="mx-auto max-w-[720px] px-4 py-6 sm:px-6 sm:py-8 md:px-8 md:py-10">
         <div className="mb-8 border-b-[3px] border-ink pb-6">
           <h1 className="font-display text-[clamp(24px,5vw,36px)] uppercase leading-none tracking-tight text-ink">
@@ -137,7 +136,7 @@ export function MerchantSettingsShell() {
         onConfirm={confirmRevoke}
         onCancel={() => setToRevoke(null)}
       />
-    </MerchantAppShell>
+    </>
   );
 }
 

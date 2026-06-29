@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAgents } from "@/hooks/use-agents";
-import { AppShell } from "./app-shell";
 import { AgentDetailPanel } from "./agent-detail-panel";
 import { EmptyDetailPanel } from "./empty-detail-panel";
 
+// Just the master-detail content. The shell (top bar + sidebar) lives in
+// (user)/layout.tsx and stays mounted across navigation.
 export function DashboardShell() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -27,20 +28,9 @@ export function DashboardShell() {
     router.replace(`/dashboard?agent=${first.id}`, { scroll: false });
   }, [agents, selectedId, router]);
 
-  const onSelect = useCallback(
-    (id: string) => {
-      router.replace(`/dashboard?agent=${id}`, { scroll: false });
-    },
-    [router],
-  );
-
-  return (
-    <AppShell selectedAgentId={selectedId} onSelectAgent={onSelect}>
-      {selectedAgent ? (
-        <AgentDetailPanel agent={selectedAgent} />
-      ) : (
-        <EmptyDetailPanel hasAgents={!!agents && agents.length > 0} />
-      )}
-    </AppShell>
+  return selectedAgent ? (
+    <AgentDetailPanel agent={selectedAgent} />
+  ) : (
+    <EmptyDetailPanel hasAgents={!!agents && agents.length > 0} />
   );
 }
