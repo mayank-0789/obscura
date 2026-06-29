@@ -24,7 +24,7 @@ export function AgentsSidebar({
   const count = agents?.length ?? 0;
 
   return (
-    <aside className="flex h-[calc(100vh-3.5rem)] w-[280px] max-w-[85vw] shrink-0 flex-col border-r-[3px] border-ink bg-surface md:h-auto">
+    <aside className="flex h-[calc(100vh-3.5rem)] w-[280px] max-w-[85vw] shrink-0 flex-col border-r-[3px] border-ink bg-surface">
       <div className="flex items-center justify-between border-b-[3px] border-ink px-5 py-4">
         <div className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider">
           <span className="text-signal">00</span>

@@ -42,7 +42,7 @@ export function MerchantSidebar({
   const pathname = usePathname();
 
   return (
-    <aside className="flex h-[calc(100vh-3.5rem)] w-[240px] max-w-[85vw] shrink-0 flex-col border-r-[3px] border-ink bg-surface md:h-auto">
+    <aside className="flex h-[calc(100vh-3.5rem)] w-[240px] max-w-[85vw] shrink-0 flex-col border-r-[3px] border-ink bg-surface">
       <nav className="flex-1 overflow-y-auto py-5">
         {GROUPS.map((group, gi) => (
           <div key={group.title} className="mb-6 last:mb-0">

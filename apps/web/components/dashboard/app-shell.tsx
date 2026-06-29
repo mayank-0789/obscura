@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { useAgents } from "@/hooks/use-agents";
+import { useUser } from "@/hooks/use-user";
 import type { CreateAgentResult } from "@/hooks/use-create-agent";
 import { AppShell as Shell } from "@/components/ui/app-shell";
 import { BottomTabs, type BottomTab } from "@/components/ui/bottom-tabs";
@@ -48,6 +49,7 @@ type Props = {
 
 export function AppShell({ selectedAgentId, onSelectAgent, children }: Props) {
   const { data: agents } = useAgents();
+  const { data: me } = useUser();
 
   const [createOpen, setCreateOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -145,7 +147,7 @@ export function AppShell({ selectedAgentId, onSelectAgent, children }: Props) {
               setSidebarOpen(false);
               setCreateOpen(true);
             }}
-            walletAddress={null}
+            walletAddress={me?.user.authId ?? null}
           />
         }
         bottomTabs={<BottomTabs tabs={TABS} />}
