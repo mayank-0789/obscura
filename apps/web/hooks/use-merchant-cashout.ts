@@ -42,8 +42,14 @@ export function useMerchantPayouts(enabled: boolean) {
   return useQuery<{ payouts: Payout[] }>({
     queryKey: ["merchant", "me", "payouts"],
     enabled: enabled && status === "authenticated",
-    // Poll so a pending cash-out flips to confirmed without a manual refresh.
-    refetchInterval: 8_000,
+    // Poll fast (3s) while a cash-out is settling so it flips to confirmed almost
+    // immediately, slow (20s) when nothing is in flight.
+    refetchInterval: (query) => {
+      const inFlight = query.state.data?.payouts.some(
+        (p) => p.status === "pending" || p.status === "uncertain",
+      );
+      return inFlight ? 3_000 : 20_000;
+    },
     retry: false,
     queryFn: async () => {
       const res = await authedFetch("/api/merchants/me/payouts");

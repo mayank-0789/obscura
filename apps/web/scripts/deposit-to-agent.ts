@@ -3,11 +3,11 @@ import { createHmac } from "node:crypto";
 import {
   Connection,
   Keypair,
+  PublicKey,
   Transaction,
   sendAndConfirmTransaction,
 } from "@solana/web3.js";
 import {
-  NATIVE_MINT,
   TOKEN_PROGRAM_ID,
   createAssociatedTokenAccountIdempotentInstruction,
   createTransferInstruction,
@@ -40,7 +40,7 @@ async function main() {
   const mint = process.env.STABLECOIN_MINT!;
   const indexerApiEndpoint = process.env.UMBRA_INDEXER_URL;
   const rpcSubscriptionsUrl =
-    process.env.UMBRA_RPC_SUBSCRIPTIONS_URL ?? rpcUrl.replace(/^https?:\/\//, "wss://");
+    process.env.UMBRA_RPC_SUBSCRIPTIONS_URL || rpcUrl.replace(/^https?:\/\//, "wss://");
 
   const conn = new Connection(rpcUrl, "confirmed");
   const treasury = Keypair.fromSecretKey(new Uint8Array(JSON.parse(process.env.TREASURY_SECRET_KEY!)));
@@ -48,17 +48,32 @@ async function main() {
   console.log(`agent ${agentId}`);
   console.log(`agent ETA/pubkey  ${agent.publicKey.toBase58()}`);
 
-  const treasuryWsol = await getAssociatedTokenAddress(NATIVE_MINT, treasury.publicKey, false, TOKEN_PROGRAM_ID);
-  const agentWsol = await getAssociatedTokenAddress(NATIVE_MINT, agent.publicKey, false, TOKEN_PROGRAM_ID);
+  const mintPubkey = new PublicKey(mint);
+  const treasuryAta = await getAssociatedTokenAddress(mintPubkey, treasury.publicKey, false, TOKEN_PROGRAM_ID);
+  const agentAta = await getAssociatedTokenAddress(mintPubkey, agent.publicKey, false, TOKEN_PROGRAM_ID);
 
-  // Step 1: SPL transfer treasury WSOL -> agent WSOL ATA (treasury pays + signs).
-  console.log(`\n[1/2] transferring ${amount} WSOL: treasury -> agent ATA ${agentWsol.toBase58()}`);
-  const tx = new Transaction().add(
-    createAssociatedTokenAccountIdempotentInstruction(treasury.publicKey, agentWsol, agent.publicKey, NATIVE_MINT, TOKEN_PROGRAM_ID),
-    createTransferInstruction(treasuryWsol, agentWsol, treasury.publicKey, amount, [], TOKEN_PROGRAM_ID),
-  );
-  const sig1 = await sendAndConfirmTransaction(conn, tx, [treasury]);
-  console.log(`      transfer sig ${sig1}`);
+  // How much already sits in the agent ATA, so re-runs don't double-transfer.
+  let ataBalance = 0n;
+  try {
+    const bal = await conn.getTokenAccountBalance(agentAta);
+    ataBalance = BigInt(bal.value.amount);
+  } catch {
+    /* ATA doesn't exist yet → 0 */
+  }
+  const shortfall = amount > ataBalance ? amount - ataBalance : 0n;
+
+  // Step 1: SPL transfer treasury stablecoin -> agent ATA (treasury pays + signs).
+  if (shortfall > 0n) {
+    console.log(`\n[1/2] transferring ${shortfall} of ${mint}: treasury -> agent ATA ${agentAta.toBase58()}`);
+    const tx = new Transaction().add(
+      createAssociatedTokenAccountIdempotentInstruction(treasury.publicKey, agentAta, agent.publicKey, mintPubkey, TOKEN_PROGRAM_ID),
+      createTransferInstruction(treasuryAta, agentAta, treasury.publicKey, shortfall, [], TOKEN_PROGRAM_ID),
+    );
+    const sig1 = await sendAndConfirmTransaction(conn, tx, [treasury]);
+    console.log(`      transfer sig ${sig1}`);
+  } else {
+    console.log(`\n[1/2] agent ATA already holds ${ataBalance} (>= ${amount}) — skipping transfer`);
+  }
 
   // Step 2: agent self-deposits ATA -> own ETA (agent is v5-consistent).
   console.log(`\n[2/2] agent self-deposit ${amount} ATA -> ETA ...`);

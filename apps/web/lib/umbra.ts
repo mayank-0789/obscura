@@ -15,6 +15,7 @@ import { address } from "@solana/kit";
 import {
   createSignerFromPrivateKeyBytes,
   getUmbraClient,
+  getUmbraRelayer,
   type IUmbraClient,
   type IUmbraSigner,
 } from "@umbra-privacy/sdk";
@@ -24,9 +25,14 @@ import { getUserRegistrationFunction } from "@umbra-privacy/sdk/registration";
 import {
   getATAIntoETADirectDepositorFunction,
   getETAIntoReceiverBurnableStealthPoolNoteCreatorFunction,
+  getETAIntoSelfBurnableStealthPoolNoteCreatorFunction,
 } from "@umbra-privacy/sdk/deposit";
 import { getEncryptedBalanceQuerierFunction } from "@umbra-privacy/sdk/query";
 import { getETAIntoATAWithdrawerFunction } from "@umbra-privacy/sdk/withdrawal";
+import {
+  getBurnableStealthPoolNoteScannerFunction,
+  getSelfBurnableStealthPoolNoteIntoATABurnerFunction,
+} from "@umbra-privacy/sdk/burn";
 import {
   createAssociatedTokenAccountIdempotent,
   getAssociatedTokenAddressSync,
@@ -37,6 +43,7 @@ import type { U64 } from "@umbra-privacy/sdk/types";
 import {
   getETAIntoStealthPoolNoteCreatorProver,
   getUserRegistrationProver,
+  getClaimSelfClaimableUtxoIntoPublicBalanceProver,
 } from "@umbra-privacy/sdk/zk-prover";
 import { env } from "@/lib/env";
 import { getConnection, getStablecoinMint, getTreasury } from "@/lib/solana";
@@ -353,6 +360,103 @@ export async function withdrawEtaIntoOwnAta(input: {
       `callbackStatus=${settlement.callbackStatus ?? "(none)"}`,
   );
   return settlement;
+}
+
+/**
+ * Cash-out STEP A (working path) — replaces the direct ETA→ATA withdraw, which
+ * finalizes as an Arcium ClaimFailure on devnet rc.6 (never debits). Instead:
+ *   1. ETA → self-burnable stealth-pool note (debits the encrypted balance)
+ *   2. scan for that note (indexer lag → retry)
+ *   3. burn the note into the subject's OWN public ATA
+ *      (getClaimSelfClaimableUtxoIntoPublicBalanceProver + relayer)
+ * This is the same scan+burn machinery the claim daemon uses, but self-addressed
+ * and burning to a PUBLIC ATA. callbackStatus is "finalized" ONLY when the burn
+ * actually lands funds in the ATA, so the route's classifyCallback gates correctly.
+ */
+export async function withdrawEtaIntoOwnAtaViaNote(input: {
+  subject: UmbraSubject;
+  subjectId: string;
+  amountMicros: bigint;
+}): Promise<MixerSettlement> {
+  if (!env.UMBRA_RELAYER_URL || !env.UMBRA_INDEXER_URL) {
+    throw new Error(
+      "UMBRA_RELAYER_URL and UMBRA_INDEXER_URL are required for the note-based withdraw",
+    );
+  }
+  const mint = getStablecoinMint();
+  const ownPubkey = deriveKeypair(input.subject, input.subjectId).publicKey;
+  const startedAt = Date.now();
+  // Create-note is an MPC op the subject signs — make sure it has gas.
+  await fundSubjectAddressIfNeeded(ownPubkey.toBase58());
+  const client = await buildSubjectUmbraClient(input.subject, input.subjectId);
+
+  // 1) ETA → self-burnable note (this debits the encrypted balance).
+  const createNote = getETAIntoSelfBurnableStealthPoolNoteCreatorFunction(
+    { client },
+    { zkProver: getETAIntoStealthPoolNoteCreatorProver() },
+  );
+  const created = await createNote({
+    amount: input.amountMicros as U64,
+    destinationAddress: address(ownPubkey.toBase58()),
+    mint: address(mint.toBase58()),
+  });
+  const settlement = adaptSettlement(created);
+
+  // 2) Scan for the freshly-created self note (retry through indexer lag).
+  const scan = getBurnableStealthPoolNoteScannerFunction({ client });
+  type SelfNote = Awaited<
+    ReturnType<typeof scan>
+  >["etaToStealthPoolSelfBurnable"][number] & { kind: "self-burnable" };
+  let notes: SelfNote[] = [];
+  for (let i = 0; i < 12; i++) {
+    const s = await scan();
+    notes = s.etaToStealthPoolSelfBurnable.map((n) => ({
+      ...n,
+      kind: "self-burnable" as const,
+    }));
+    if (notes.length > 0) break;
+    await new Promise((r) => setTimeout(r, 5_000));
+  }
+  if (notes.length === 0) {
+    // ETA already debited; funds sit in a note. Not finalized → route keeps the
+    // payout pending and reconcile re-burns the note once it indexes.
+    console.warn(
+      `[umbra/withdraw-A-note] ${input.subject}=${input.subjectId} note not indexed yet — leaving pending`,
+    );
+    return { ...settlement, callbackStatus: "timed-out" };
+  }
+
+  // 3) Burn the note → own public ATA (relayer-submitted, like the claim daemon).
+  if (!client.fetchBatchMerkleProof) {
+    throw new Error(
+      "Umbra client missing fetchBatchMerkleProof — UMBRA_INDEXER_URL unreachable?",
+    );
+  }
+  const relayer = getUmbraRelayer({ apiEndpoint: env.UMBRA_RELAYER_URL });
+  const burn = getSelfBurnableStealthPoolNoteIntoATABurnerFunction(
+    { client },
+    {
+      fetchBatchMerkleProof: client.fetchBatchMerkleProof,
+      zkProver: getClaimSelfClaimableUtxoIntoPublicBalanceProver(),
+      relayer: {
+        submitBurn: relayer.submitClaim,
+        pollBurnStatus: relayer.pollClaimStatus,
+        getRelayerAddress: relayer.getRelayerAddress,
+      },
+    },
+  );
+  let completed = false;
+  for (const note of notes) {
+    const res = await burn([note]);
+    for (const batch of res.batches.values()) {
+      if (batch.status === "completed") completed = true;
+    }
+  }
+  console.info(
+    `[umbra/withdraw-A-note] ${input.subject}=${input.subjectId} → own ATA ` +
+      `took=${Date.now() - startedAt}ms completed=${completed}`,
+  );
+  return { ...settlement, callbackStatus: completed ? "finalized" : "timed-out" };
 }
 
 /**

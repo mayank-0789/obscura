@@ -91,14 +91,29 @@ export function CashoutPanel({ payoutWallet }: { payoutWallet: string | null }) 
             onClick={submit}
             disabled={!amountValid || !!disabledReason || cashout.isPending}
           >
-            {cashout.isPending ? "Withdrawing…" : "Cash out"}
+            {cashout.isPending ? "Processing…" : "Cash out"}
           </Button>
         </div>
 
-        <p className="mt-3 text-[12px] leading-relaxed text-muted">
-          Whole {STABLECOIN_TICKER} only. Funds move from your private balance to your
-          payout wallet — this can take up to a minute to confirm on-chain.
-        </p>
+        {cashout.isPending ? (
+          <div className="mt-4 flex items-start gap-3 brut-border-thin bg-paper p-4">
+            <span
+              aria-hidden
+              className="mt-0.5 h-3 w-3 shrink-0 animate-pulse bg-signal motion-reduce:animate-none"
+            />
+            <p className="text-[12px] leading-relaxed text-ink">
+              <span className="font-medium">Processing your cash-out…</span> Moving funds
+              from your private balance to your payout wallet over 3 on-chain steps — this
+              can take up to ~90 seconds. You can stay on this page or leave; it&apos;ll
+              finish on its own and appear in your history below.
+            </p>
+          </div>
+        ) : (
+          <p className="mt-3 text-[12px] leading-relaxed text-muted">
+            Whole {STABLECOIN_TICKER} only. Funds move from your private balance to your
+            payout wallet — this can take up to ~90 seconds to confirm on-chain.
+          </p>
+        )}
       </Card>
     </section>
   );

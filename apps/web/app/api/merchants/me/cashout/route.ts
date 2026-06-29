@@ -5,7 +5,7 @@ import { apiError, apiOk } from "@/lib/api";
 import { merchantAuthGuard } from "@/lib/merchant-auth";
 import {
   getEncryptedBalance,
-  withdrawEtaIntoOwnAta,
+  withdrawEtaIntoOwnAtaViaNote,
   sweepOwnAtaToPayout,
   ensureDestinationAta,
   fundSubjectAddressIfNeeded,
@@ -170,7 +170,7 @@ export async function POST(req: Request) {
     // through step A — 'confirmed' means step B (delivery to the payout wallet)
     // landed. A thrown error is 'uncertain' (ETA may already be debited).
     try {
-      const settlement = await withdrawEtaIntoOwnAta({
+      const settlement = await withdrawEtaIntoOwnAtaViaNote({
         subject: "merchant",
         subjectId: merchant.id,
         amountMicros: netMicros,
@@ -220,7 +220,25 @@ export async function POST(req: Request) {
         payoutOwner: merchant.payoutWallet,
       });
       if (!swept) {
-        // own-ATA empty right after a finalized withdraw — anomaly; let reconcile resolve.
+        // own-ATA empty after a "finalized" withdraw. The Umbra MPC can finalize as a
+        // ClaimFailure (no debit) yet still report callbackStatus="finalized", so step A
+        // looked confirmed but moved nothing. Verify the ETA: if it's untouched, the
+        // withdraw was a no-op → mark FAILED (retryable, and it drops out of `committed`
+        // so it can't strand a 'pending' row that locks the merchant's available balance).
+        // Only if the ETA WAS actually debited do we leave it pending for reconcile.
+        const postBalance = (await getEncryptedBalance("merchant", merchant.id)) ?? 0n;
+        if (postBalance >= balance) {
+          await markPayout(
+            payoutId,
+            "failed",
+            new Error("umbra withdraw finalized as no-op (ClaimFailure); ETA not debited"),
+          );
+          return apiError(
+            "signing_failed",
+            "cash-out did not go through; your balance was not debited — safe to retry",
+          );
+        }
+        // ETA was debited but own-ATA is empty: funds genuinely in flight — leave pending.
         return apiError(
           "signing_failed",
           "cash-out is in flight; check payout status before retrying",
