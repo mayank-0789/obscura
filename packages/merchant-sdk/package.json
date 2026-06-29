@@ -1,15 +1,10 @@
 {
   "name": "@obscura-app/merchant-sdk",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Express middleware for API sellers to accept confidential x402 payments on Solana via the Umbra mixer.",
   "license": "MIT",
   "author": "Obscura",
-  "homepage": "https://github.com/mayank-0789/obscura",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/mayank-0789/obscura.git",
-    "directory": "packages/merchant-sdk"
-  },
+  "homepage": "https://obscurapp.com",
   "keywords": [
     "x402",
     "solana",

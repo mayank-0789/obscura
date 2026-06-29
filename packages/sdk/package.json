@@ -1,15 +1,10 @@
 {
   "name": "@obscura-app/sdk",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Pay-per-call SDK for AI agents — wraps fetch() to handle x402 payments via Obscura on Solana.",
   "license": "MIT",
   "author": "Obscura",
-  "homepage": "https://github.com/mayank-0789/obscura",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/mayank-0789/obscura.git",
-    "directory": "packages/sdk"
-  },
+  "homepage": "https://obscurapp.com",
   "keywords": [
     "x402",
     "solana",
