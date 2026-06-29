@@ -66,7 +66,7 @@ export const users = pgTable(
   "users",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    // Google `sub` from NextAuth session, indexed unique.
+    // Identity from Sign-In-With-Solana (SIWS): the wallet pubkey. Indexed unique.
     authId: text("auth_id").notNull(),
     email: text("email"),
     phone: text("phone"),
