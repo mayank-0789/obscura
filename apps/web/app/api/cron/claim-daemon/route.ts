@@ -66,6 +66,11 @@ export async function GET(req: Request): Promise<Response> {
 
   const startedAt = Date.now();
 
+  // T1-9: stamp liveness up-front — the daemon ran (auth + config OK), independent
+  // of whether there's merchant work. Otherwise an idle env (no merchants yet) never
+  // records a heartbeat, so the monitor false-alarms "claim-daemon stale" every tick.
+  await recordHeartbeat("claim-daemon");
+
   // T0-4: oldest-swept first (NULL = never swept → first), so the per-tick limit
   // rotates fairly across all merchants instead of starving everyone past the
   // first two. lastClaimSweptAt is stamped after each scan below.
@@ -109,9 +114,8 @@ export async function GET(req: Request): Promise<Response> {
     }
   }
 
-  // T1-9: stamp a liveness heartbeat (monitor alerts if stale) + return non-200 on
-  // any failed batch so the scheduler retries/alerts instead of a silently-green 200.
-  await recordHeartbeat("claim-daemon");
+  // Return non-200 on any failed batch so the scheduler retries/alerts instead of a
+  // silently-green 200. (Liveness heartbeat is stamped at the top of the run.)
   const failedBatches = summaries.reduce((n, s) => n + s.failedBatches, 0);
 
   const payload = {
