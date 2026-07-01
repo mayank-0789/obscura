@@ -17,9 +17,6 @@ export function MarketingNav() {
           <Link href="/docs" className="text-ink hover:text-accent">
             Docs
           </Link>
-          <Link href="/demo" className="text-ink hover:text-accent">
-            Demo
-          </Link>
           <ConnectCta size="sm" />
         </nav>
       </div>

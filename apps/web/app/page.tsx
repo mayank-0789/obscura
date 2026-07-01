@@ -41,9 +41,6 @@ function Hero() {
           </p>
           <div className="mt-9 flex flex-wrap items-center gap-4">
             <ConnectCta />
-            <Button as="a" href="/demo" variant="ghost">
-              Live demo →
-            </Button>
           </div>
           <p className="mt-6 font-mono text-[12px] text-muted">npm i @obscura-app/sdk</p>
         </div>
