@@ -29,6 +29,17 @@ export const env = createEnv({
     TREASURY_PUBLIC_KEY: z.string().min(32).max(44),
     STABLECOIN_MINT: z.string().min(32).max(44),
     STABLECOIN_DECIMALS: z.coerce.number().int().min(0).max(18).default(6),
+    // Devnet/staging test-fund airdrop on agent creation (see lib/airdrop).
+    // Whole USDC dollars handed out per new agent (0 = disabled). NEVER fires on
+    // mainnet regardless of value — the network guard in decideAirdrop blocks it.
+    AIRDROP_AMOUNT_USDC: z.coerce.number().int().min(0).max(1_000).default(25),
+    // Total-handout ceiling in whole USDC dollars across all agents (0 = no cap).
+    AIRDROP_CAP_USDC: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(10_000_000)
+      .default(10_000),
     ADMIN_API_TOKEN: z.string().min(32).optional(),
     // Lose this and every encrypted balance is unrecoverable. Required.
     UMBRA_AGENT_SEED_SECRET: z.string().min(32),
@@ -75,6 +86,8 @@ export const env = createEnv({
     TREASURY_PUBLIC_KEY: process.env.TREASURY_PUBLIC_KEY,
     STABLECOIN_MINT: process.env.STABLECOIN_MINT,
     STABLECOIN_DECIMALS: process.env.STABLECOIN_DECIMALS,
+    AIRDROP_AMOUNT_USDC: process.env.AIRDROP_AMOUNT_USDC,
+    AIRDROP_CAP_USDC: process.env.AIRDROP_CAP_USDC,
     ADMIN_API_TOKEN: process.env.ADMIN_API_TOKEN,
     UMBRA_AGENT_SEED_SECRET: process.env.UMBRA_AGENT_SEED_SECRET,
     UMBRA_NETWORK: process.env.UMBRA_NETWORK,

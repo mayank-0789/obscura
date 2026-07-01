@@ -5,9 +5,13 @@ import Link from "next/link";
 import { useSession } from "@/lib/session";
 import { useSignout } from "@/hooks/use-signout";
 import { useUser } from "@/hooks/use-user";
+import { env } from "@/lib/env";
 import { Kbd } from "./kbd";
 import { RoleSwitcher } from "./role-switcher";
 import { type Role } from "@/lib/onboarding";
+
+// Standing "this is test money" signal in the authed app. Auto-hides on mainnet.
+const IS_DEVNET = env.NEXT_PUBLIC_SOLANA_CLUSTER === "devnet";
 
 type Props = {
   onOpenPalette?: () => void;
@@ -63,6 +67,15 @@ export function DashboardTopBar({ onOpenPalette, onToggleSidebar }: Props) {
         >
           Obscura
         </Link>
+        {IS_DEVNET ? (
+          <span
+            className="inline-flex items-center brut-border-thin bg-hazard px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-ink"
+            title="Devnet — test funds, not real money"
+          >
+            <span className="sm:hidden">Devnet</span>
+            <span className="hidden sm:inline">Devnet · test funds</span>
+          </span>
+        ) : null}
       </div>
 
       <div className="flex items-center gap-3 justify-self-center sm:gap-4">

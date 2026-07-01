@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { count, desc, eq } from "drizzle-orm";
+import { and, count, desc, eq, isNull, sql } from "drizzle-orm";
 import {
   db,
   agents,
@@ -10,10 +10,13 @@ import {
 } from "@/lib/db";
 import { authGuard } from "@/lib/auth";
 import { apiError, apiOk } from "@/lib/api";
+import { env } from "@/lib/env";
 import { generateAgentApiKey } from "@/lib/agent-keys";
 import { serializeAgent } from "@/lib/agent-serialize";
 import { checkLimit } from "@/lib/ratelimit";
+import { decideAirdrop } from "@/lib/airdrop";
 import {
+  airdropStablecoinToAgentAta,
   deriveAgentEtaAddress,
   fundSubjectAddressIfNeeded,
   registerSubjectOnUmbra,
@@ -103,6 +106,12 @@ export async function POST(req: Request) {
     `[agents/create] ✓ agent=${agentId} eta=${etaAddress.slice(0, 6)}… active`,
   );
 
+  // Best-effort devnet/staging test funding so the new agent can immediately run
+  // the top-up → spend → cash-out loop (no public dUSDC faucet). Hard-blocked on
+  // mainnet by the guard; never fails agent creation. Returns the funded dollar
+  // amount (or null) so the client can confirm it to the user.
+  const fundedUsdc = await maybeAirdropTestFunds({ agentId, etaAddress });
+
   return apiOk(
     {
       agent: serializeAgent(activated ?? agent, {
@@ -111,9 +120,62 @@ export async function POST(req: Request) {
         spentUsdg: 0n,
       }),
       apiKey: apiKey.plaintext,
+      airdrop: fundedUsdc != null ? { fundedUsdc } : null,
     },
     { status: 201 },
   );
+}
+
+/** Returns the funded amount in whole USDC dollars, or null if nothing was
+ *  handed out (mainnet, disabled, cap-exhausted, or a non-fatal transfer error). */
+async function maybeAirdropTestFunds(input: {
+  agentId: string;
+  etaAddress: string;
+}): Promise<number | null> {
+  const amountMicros = BigInt(env.AIRDROP_AMOUNT_USDC) * 1_000_000n;
+  const capMicros = BigInt(env.AIRDROP_CAP_USDC) * 1_000_000n;
+  try {
+    const [{ total } = { total: "0" }] = await db
+      .select({
+        total: sql<string>`coalesce(sum(${agents.testAirdropUsdg}), 0)`,
+      })
+      .from(agents);
+    const decision = decideAirdrop({
+      network: env.UMBRA_NETWORK,
+      amountMicros,
+      alreadyAirdropped: false, // freshly-created row → marker is null
+      totalAirdroppedMicros: BigInt(total),
+      capMicros,
+    });
+    if (!decision.airdrop) {
+      console.info(
+        `[agents/create] airdrop skipped agent=${input.agentId} reason=${decision.reason}`,
+      );
+      return null;
+    }
+    const sig = await airdropStablecoinToAgentAta(
+      input.etaAddress,
+      amountMicros,
+    );
+    // Guarded on NULL so a re-entry can't double-mark (transfer is one-shot per
+    // creation anyway).
+    await db
+      .update(agents)
+      .set({ testAirdropSignature: sig, testAirdropUsdg: amountMicros })
+      .where(
+        and(eq(agents.id, input.agentId), isNull(agents.testAirdropSignature)),
+      );
+    console.info(
+      `[agents/create] ✓ airdropped ${amountMicros} to agent=${input.agentId} sig=${sig}`,
+    );
+    return env.AIRDROP_AMOUNT_USDC;
+  } catch (err) {
+    console.error(
+      `[agents/create] airdrop failed for agent=${input.agentId} (non-fatal):`,
+      err,
+    );
+    return null;
+  }
 }
 
 async function parseBody(req: Request) {

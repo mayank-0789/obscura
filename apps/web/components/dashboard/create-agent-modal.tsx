@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { useCreateAgent } from "@/hooks/use-create-agent";
 import type { CreateAgentResult } from "@/hooks/use-create-agent";
 import { describeError } from "@/lib/error-messages";
+import { env } from "@/lib/env";
 import { STABLECOIN_TICKER } from "@/lib/money-format";
 import { UnauthorizedError } from "@/hooks/use-authed-fetch";
 import { Modal } from "@/components/ui/modal";
@@ -20,6 +21,8 @@ type Props = {
 };
 
 const PRESETS = [10, 50, 100, 500];
+
+const IS_DEVNET = env.NEXT_PUBLIC_SOLANA_CLUSTER === "devnet";
 
 export function CreateAgentModal({ open, onClose, onCreated }: Props) {
   const [name, setName] = useState("");
@@ -120,6 +123,19 @@ export function CreateAgentModal({ open, onClose, onCreated }: Props) {
             </Link>
           </p>
         </div>
+
+        {IS_DEVNET ? (
+          <div className="flex items-start gap-2.5 brut-border-thin bg-paper px-3 py-2.5">
+            <span
+              className="mt-0.5 h-3 w-3 shrink-0 bg-hazard"
+              aria-hidden="true"
+            />
+            <p className="font-mono text-[11px] leading-relaxed text-ink">
+              Devnet — we&apos;ll fund this agent with test {STABLECOIN_TICKER}{" "}
+              so you can try it right away. Not real money.
+            </p>
+          </div>
+        ) : null}
 
         <div className="flex justify-end gap-3">
           <Button

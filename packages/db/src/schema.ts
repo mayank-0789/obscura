@@ -101,6 +101,11 @@ export const agents = pgTable(
       .notNull()
       .default("registering"),
     umbraRegisteredAt: timestamp("umbra_registered_at", { withTimezone: true }),
+    // Devnet/staging test-fund airdrop (never set on mainnet — see lib/airdrop).
+    // Signature = idempotency marker (NULL = not yet airdropped); usdg = amount
+    // handed out (SUM across agents drives the total-handout cap).
+    testAirdropSignature: text("test_airdrop_signature"),
+    testAirdropUsdg: bigint("test_airdrop_usdg", { mode: "bigint" }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

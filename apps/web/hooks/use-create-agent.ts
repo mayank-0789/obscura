@@ -12,6 +12,9 @@ export type CreateAgentInput = {
 export type CreateAgentResult = {
   agent: AgentDTO;
   apiKey: string;
+  // Devnet/staging only: test funds dropped into the new agent (whole USDC
+  // dollars). Null on mainnet or when the airdrop was skipped.
+  airdrop: { fundedUsdc: number } | null;
 };
 
 // Caller must surface plaintext apiKey on success; it's not recoverable.

@@ -7,8 +7,10 @@ import {
   useEffect,
   useState,
 } from "react";
+import { toast } from "sonner";
 import { useAgents } from "@/hooks/use-agents";
 import { useUser } from "@/hooks/use-user";
+import { STABLECOIN_TICKER } from "@/lib/money-format";
 import type { CreateAgentResult } from "@/hooks/use-create-agent";
 import { AppShell as Shell } from "@/components/ui/app-shell";
 import { BottomTabs, type BottomTab } from "@/components/ui/bottom-tabs";
@@ -175,6 +177,12 @@ export function AppShell({ selectedAgentId, onSelectAgent, children }: Props) {
           sessionStorage.setItem(JUST_CREATED_KEY, JSON.stringify(result));
           setJustCreated(result);
           onSelectAgent(result.agent.id);
+          if (result.airdrop) {
+            toast.success(
+              `Agent funded with ${result.airdrop.fundedUsdc} test ${STABLECOIN_TICKER}`,
+              { description: "Arriving in your balance shortly (devnet)." },
+            );
+          }
         }}
       />
 

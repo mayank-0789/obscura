@@ -35,6 +35,7 @@ import {
 } from "@umbra-privacy/sdk/burn";
 import {
   createAssociatedTokenAccountIdempotent,
+  createAssociatedTokenAccountIdempotentInstruction,
   getAssociatedTokenAddressSync,
   createTransferInstruction,
   TOKEN_PROGRAM_ID,
@@ -179,6 +180,49 @@ async function sendSolFromTreasury(
     }),
   );
   return sendAndConfirmTransaction(connection, tx, [treasury]);
+}
+
+/** Airdrop test stablecoin from treasury into an agent's public ATA (devnet/
+ *  staging only — the policy guard in lib/airdrop hard-blocks mainnet; callers
+ *  MUST gate on it). Treasury pays + signs. This only lands funds in the ATA;
+ *  the normal Helius deposit path sweeps ATA→ETA. Returns the transfer sig. */
+export async function airdropStablecoinToAgentAta(
+  etaAddress: string,
+  amountMicros: bigint,
+): Promise<string> {
+  const connection = getConnection();
+  const mint = getStablecoinMint();
+  const treasury = getTreasury();
+  const owner = new PublicKey(etaAddress);
+  const treasuryAta = getAssociatedTokenAddressSync(
+    mint,
+    treasury.publicKey,
+    true,
+  );
+  const agentAta = getAssociatedTokenAddressSync(mint, owner, true);
+  const tx = new Transaction().add(
+    createAssociatedTokenAccountIdempotentInstruction(
+      treasury.publicKey, // payer
+      agentAta,
+      owner,
+      mint,
+      TOKEN_PROGRAM_ID,
+    ),
+    createTransferInstruction(
+      treasuryAta,
+      agentAta,
+      treasury.publicKey,
+      amountMicros,
+      [],
+      TOKEN_PROGRAM_ID,
+    ),
+  );
+  const sig = await sendAndConfirmTransaction(connection, tx, [treasury]);
+  console.info(
+    `[umbra/airdrop] agentAta=${shortAddr(agentAta.toBase58())} ` +
+      `amount=${amountMicros} ✓ sig=${sig}`,
+  );
+  return sig;
 }
 
 // We flatten v5's nested `result.callback` to the shape callers already use.
