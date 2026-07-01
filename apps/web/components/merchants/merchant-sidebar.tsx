@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/components/ui/cn";
+import { solscanAccountUrl } from "@/lib/solscan";
 
 type NavItem = {
   label: string;
@@ -72,7 +73,7 @@ export function MerchantSidebar({
               {shortPk(merchantEtaAddress)}
             </div>
             <a
-              href={`https://solscan.io/account/${merchantEtaAddress}?cluster=devnet`}
+              href={solscanAccountUrl(merchantEtaAddress)}
               target="_blank"
               rel="noopener noreferrer"
               className="mt-2 inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-muted outline-none hover:text-accent focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent"

@@ -2,6 +2,7 @@
 
 import { useAgentBalance } from "@/hooks/use-agent-balance";
 import { formatUsdg } from "@/lib/money-format";
+import { solscanAccountUrl } from "@/lib/solscan";
 import type { AgentDTO } from "@/types/agent";
 import { cn } from "@/components/ui/cn";
 import { Kbd } from "./kbd";
@@ -73,7 +74,7 @@ export function AgentsSidebar({
               {shortPk(walletAddress)}
             </div>
             <a
-              href={`https://solscan.io/account/${walletAddress}?cluster=devnet`}
+              href={solscanAccountUrl(walletAddress)}
               target="_blank"
               rel="noopener noreferrer"
               className="mt-2 inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-muted outline-none hover:text-accent focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent"
