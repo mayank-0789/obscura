@@ -32,7 +32,7 @@ export function RedactionLedger() {
         </div>
       </div>
 
-      <div className="grid grid-cols-[1fr_1fr_auto] gap-3 px-4 py-2.5 font-mono text-[10px] uppercase tracking-wider text-muted">
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] gap-3 px-4 py-2.5 font-mono text-[10px] uppercase tracking-wider text-muted">
         <span>From</span>
         <span>To</span>
         <span className="text-right">Amount</span>
@@ -42,7 +42,7 @@ export function RedactionLedger() {
         {ROWS.map((row, i) => (
           <li
             key={i}
-            className="grid grid-cols-[1fr_1fr_auto] items-center gap-3 border-t-[2px] border-ink px-4 py-3 font-mono text-[12px]"
+            className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-3 border-t-[2px] border-ink px-4 py-3 font-mono text-[12px]"
           >
             <Cell redacted={redacted} value={row.from} label="sender" />
             <span className="truncate text-ink">{row.to}</span>

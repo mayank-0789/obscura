@@ -26,8 +26,8 @@ export default function HomePage() {
 function Hero() {
   return (
     <section className="mx-auto max-w-[1280px] px-4 sm:px-6 lg:px-10">
-      <div className="grid grid-cols-12 items-center gap-10 pt-16 pb-16 md:pt-24 md:pb-24">
-        <div className="col-span-12 md:col-span-7">
+      <div className="grid grid-cols-12 items-center gap-x-0 gap-y-10 md:gap-x-10 pt-16 pb-16 md:pt-24 md:pb-24">
+        <div className="col-span-12 min-w-0 md:col-span-7">
           <SectionMarker label="Confidential x402 · live on devnet" />
           <h1 className="mt-7 font-display text-[clamp(38px,8vw,80px)] uppercase leading-[0.98] tracking-tight text-ink">
             Agent payments,
@@ -48,7 +48,7 @@ function Hero() {
           <p className="mt-6 font-mono text-[12px] text-muted">npm i @obscura-app/sdk</p>
         </div>
 
-        <aside className="col-span-12 md:col-span-5">
+        <aside className="col-span-12 min-w-0 md:col-span-5">
           <RedactionLedger />
         </aside>
       </div>
@@ -96,7 +96,7 @@ function TwoSDKs() {
   return (
     <section className="border-t-[3px] border-ink">
       <div className="mx-auto max-w-[1280px] px-4 py-20 sm:px-6 lg:px-10 lg:py-28">
-        <div className="grid grid-cols-12 gap-10">
+        <div className="grid grid-cols-12 gap-x-0 gap-y-10 md:gap-x-10">
           <div className="col-span-12 md:col-span-4">
             <SectionMarker label="Two sides of the rail" />
             <h2 className="mt-6 font-display text-[clamp(28px,5vw,46px)] uppercase leading-[1.02] tracking-tight">
@@ -290,7 +290,7 @@ function FAQSection() {
   return (
     <section className="border-t-[3px] border-ink">
       <div className="mx-auto max-w-[1280px] px-4 py-20 sm:px-6 lg:px-10 lg:py-28">
-        <div className="grid grid-cols-12 gap-10">
+        <div className="grid grid-cols-12 gap-x-0 gap-y-10 md:gap-x-10">
           <div className="col-span-12 md:col-span-4">
             <SectionMarker label="FAQ" />
             <h2 className="mt-6 font-display text-[clamp(26px,5vw,42px)] uppercase leading-[1.02] tracking-tight">
@@ -323,8 +323,8 @@ function CTA() {
   return (
     <section className="border-t-[3px] border-ink">
       <div className="mx-auto max-w-[1280px] px-4 py-24 sm:px-6 lg:px-10 lg:py-32">
-        <div className="grid grid-cols-12 items-center gap-10">
-          <div className="col-span-12 md:col-span-7">
+        <div className="grid grid-cols-12 items-center gap-x-0 gap-y-10 md:gap-x-10">
+          <div className="col-span-12 min-w-0 md:col-span-7">
             <SectionMarker label="Ship" />
             <h2 className="mt-6 font-display text-[clamp(36px,8vw,76px)] uppercase leading-[0.98] tracking-tight">
               Ship your agent
@@ -341,7 +341,7 @@ function CTA() {
               </Button>
             </div>
           </div>
-          <aside className="col-span-12 md:col-span-5">
+          <aside className="col-span-12 min-w-0 md:col-span-5">
             <CodeBlock
               label="the entire integration"
               copy={false}

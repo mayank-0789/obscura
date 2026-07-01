@@ -13,7 +13,6 @@ import { useUser } from "@/hooks/use-user";
 import { STABLECOIN_TICKER } from "@/lib/money-format";
 import type { CreateAgentResult } from "@/hooks/use-create-agent";
 import { AppShell as Shell } from "@/components/ui/app-shell";
-import { BottomTabs, type BottomTab } from "@/components/ui/bottom-tabs";
 import { DashboardTopBar } from "./dashboard-top-bar";
 import { AgentsSidebar } from "./agents-sidebar";
 import { CreateAgentModal } from "./create-agent-modal";
@@ -28,12 +27,6 @@ type AppShellContextValue = {
 const AppShellContext = createContext<AppShellContextValue | null>(null);
 
 const JUST_CREATED_KEY = "obscura:just-created-agent";
-
-const TABS: BottomTab[] = [
-  { label: "Agents", href: "/dashboard", deep: true },
-  { label: "Docs", href: "/docs/agents/quickstart" },
-  { label: "Demo", href: "/demo" },
-];
 
 export function useAppShell(): AppShellContextValue {
   const ctx = useContext(AppShellContext);
@@ -152,7 +145,6 @@ export function AppShell({ selectedAgentId, onSelectAgent, children }: Props) {
             walletAddress={me?.user.authId ?? null}
           />
         }
-        bottomTabs={<BottomTabs tabs={TABS} />}
       >
         {justCreated ? (
           <div className="border-b-[3px] border-ink bg-surface px-4 py-4 sm:px-8 sm:py-5">
