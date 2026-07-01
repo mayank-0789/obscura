@@ -12,6 +12,7 @@ import {
   SESSION_COOKIE,
   SESSION_MAX_AGE_S,
 } from "@/lib/siws-session";
+import { env } from "@/lib/env";
 
 // issuedAt freshness tolerance (clock skew).
 const ISSUED_AT_TOLERANCE_MS = 10 * 60 * 1000;
@@ -69,8 +70,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "invalid_signature" }, { status: 401 });
   }
 
-  // Checks verifySignIn does NOT do — enforce them here.
-  const expectedHost = new URL(req.url).host;
+  // Checks verifySignIn does NOT do — enforce them here. Use the configured
+  // public origin (not req.url, which is the internal container host behind the
+  // proxy) so this matches the domain the nonce route issued + the wallet signed.
+  const expectedHost = new URL(env.NEXT_PUBLIC_APP_URL).host;
   if (input.domain !== expectedHost) {
     return NextResponse.json({ error: "domain_mismatch" }, { status: 401 });
   }

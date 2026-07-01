@@ -16,15 +16,19 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "rate_limited" }, { status: 429 });
   }
 
-  const url = new URL(req.url);
+  // Bind the SIWS message to the app's configured public origin, NOT req.url:
+  // behind Cloudflare/Railway the request host is the internal container
+  // (localhost:8080), which the wallet rejects as a domain mismatch against the
+  // real origin the user is on.
+  const appUrl = new URL(env.NEXT_PUBLIC_APP_URL);
   const nonce = randomBytes(16).toString("hex"); // 32 alphanumeric chars
   await issueNonce(nonce, NONCE_TTL_MS);
 
   const now = Date.now();
   const input = {
-    domain: url.host,
+    domain: appUrl.host,
     statement: "Sign in to Obscura.",
-    uri: url.origin,
+    uri: appUrl.origin,
     version: "1",
     chainId:
       env.NEXT_PUBLIC_SOLANA_CLUSTER === "mainnet-beta" ? "mainnet" : "devnet",
