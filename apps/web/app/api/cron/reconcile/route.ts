@@ -8,6 +8,7 @@ import {
   decideReconcileAction,
   decideDepositRecovery,
   decidePayoutRecovery,
+  depositAwaitsInitialSweep,
   type ReconcileKind,
 } from "@/lib/reconcile";
 import { revertCapForPeriod } from "@/lib/budget-ops";
@@ -272,7 +273,11 @@ export async function GET(req: Request): Promise<Response> {
   // which blocks the merchant's future cash-outs (one-open-payout invariant).
   const payoutSummary = await reconcilePayouts(connection);
 
-  // T0-5: recover stranded deposits (sweep that never completed).
+  // Initiate the ATA→ETA sweep for deposits the webhook/airdrop recorded but
+  // never swept (deferred off the request path to meet Helius's 1s deadline).
+  const sweepSummary = await initiateDepositSweeps();
+
+  // T0-5: recover stranded deposits (sweep that errored, funds still in ATA).
   const resweepSummary = await recoverStrandedDeposits();
 
   return apiOk({
@@ -284,9 +289,110 @@ export async function GET(req: Request): Promise<Response> {
     resweepable,
     skipped,
     ...payoutSummary,
+    ...sweepSummary,
     ...resweepSummary,
     elapsedMs: Date.now() - startedAt,
   });
+}
+
+// Initiate the first ATA→ETA sweep for freshly-recorded deposits (pending, no
+// queue sig) — the webhook and the test-fund airdrop only RECORD the deposit and
+// ack; the slow MPC sweep is owned here so nothing blocks Helius's 1s webhook
+// deadline. Guarded by the on-chain ATA balance, per-tx locked, bounded per tick
+// (MPC is slow). After firing, the row keeps `pending` + a queue sig, so the main
+// loop confirms it off the queue tx (T0-1) even if the MPC callback timed out.
+async function initiateDepositSweeps(): Promise<{
+  sweepInitiated: number;
+  sweepAttempted: number;
+  sweepSkipped: number;
+}> {
+  const candidates = await db
+    .select({
+      id: transactions.id,
+      agentId: transactions.agentId,
+      amountUsdg: transactions.amountUsdg,
+      status: transactions.status,
+      queueSignature: transactions.queueSignature,
+      etaAddress: agents.etaAddress,
+    })
+    .from(transactions)
+    .innerJoin(agents, eq(agents.id, transactions.agentId))
+    .where(
+      and(
+        eq(transactions.status, "pending"),
+        eq(transactions.kind, "deposit"),
+        sql`${transactions.queueSignature} is null`,
+        lt(transactions.createdAt, sql`now() - interval '${sql.raw(`${MIN_AGE_SECONDS} seconds`)}'`),
+      ),
+    )
+    .orderBy(asc(transactions.createdAt))
+    .limit(RESWEEP_LIMIT);
+
+  let sweepInitiated = 0;
+  let sweepAttempted = 0;
+  let sweepSkipped = 0;
+
+  for (const row of candidates) {
+    if (!depositAwaitsInitialSweep(row.status, row.queueSignature)) {
+      sweepSkipped += 1;
+      continue;
+    }
+    const lockKey = `sweep:tx:${row.id}`;
+    const lockToken = await tryAcquireLock(lockKey, RESWEEP_LOCK_TTL_MS);
+    if (!lockToken) {
+      sweepSkipped += 1;
+      continue;
+    }
+    try {
+      const ataBalance = await getDepositAtaBalanceMicros(row.etaAddress);
+      if (decideDepositRecovery(row.amountUsdg, ataBalance) === "needs_review") {
+        // Funds not (yet) in the ATA — don't sweep. Left pending; a later tick
+        // re-checks, and the main loop dead-letters it after 24h if it never lands.
+        sweepSkipped += 1;
+        continue;
+      }
+      sweepAttempted += 1;
+      await fundSubjectAddressIfNeeded(row.etaAddress);
+      const settlement = await selfDepositAtaIntoEta({
+        subject: "agent",
+        subjectId: row.agentId,
+        amountMicros: row.amountUsdg,
+      });
+      // Persist the queue sig (keep pending) — the main loop confirms off the
+      // queue tx next tick, so a timed-out MPC callback doesn't strand a landed
+      // sweep. Guarded so a concurrent resolver can't be clobbered.
+      const updated = await db
+        .update(transactions)
+        .set({
+          queueSignature: settlement.queueSignature,
+          callbackSignature: settlement.callbackSignature ?? null,
+          callbackStatus: settlement.callbackStatus ?? null,
+        })
+        .where(
+          and(
+            eq(transactions.id, row.id),
+            eq(transactions.status, "pending"),
+            sql`${transactions.queueSignature} is null`,
+          ),
+        )
+        .returning({ id: transactions.id });
+      if (updated.length > 0) {
+        sweepInitiated += 1;
+        console.log(
+          `[cron/reconcile] tx=${row.id} deposit sweep initiated queueSig=${String(settlement.queueSignature).slice(0, 8)}… (pending → confirm off queue tx)`,
+        );
+      }
+    } catch (err) {
+      console.error(
+        `[cron/reconcile] tx=${row.id} deposit sweep-initiate threw — left pending, retries next tick:`,
+        err instanceof Error ? err.message : err,
+      );
+    } finally {
+      await releaseLock(lockKey, lockToken);
+    }
+  }
+
+  return { sweepInitiated, sweepAttempted, sweepSkipped };
 }
 
 // T0-5: re-run the sweep for deposits stranded in 'uncertain', guarded by the ATA

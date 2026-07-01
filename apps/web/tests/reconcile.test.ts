@@ -3,6 +3,7 @@ import {
   decideReconcileAction,
   decideDepositRecovery,
   decidePayoutRecovery,
+  depositAwaitsInitialSweep,
 } from "../lib/reconcile";
 
 // T0-1 (supersedes S1): a mixer spend has no public transfer, so reconcile confirms
@@ -75,6 +76,29 @@ describe("decideDepositRecovery", () => {
 
   it("flags for review on a partial balance (ambiguous — never guess)", () => {
     expect(decideDepositRecovery(1_000_000n, 400_000n)).toBe("needs_review");
+  });
+});
+
+// A deposit is recorded (by the Helius webhook for user deposits, or by the
+// airdrop for test funds) with NO queue signature and NO sweep started — the
+// slow ATA→ETA MPC sweep is deferred off the request path so the webhook can ack
+// within Helius's 1s deadline. Reconcile initiates the sweep for exactly these.
+describe("depositAwaitsInitialSweep", () => {
+  it("true for a freshly-recorded deposit (pending, no sweep started)", () => {
+    expect(depositAwaitsInitialSweep("pending", null)).toBe(true);
+  });
+
+  it("false once the sweep is in flight (pending WITH a queue sig → confirm path)", () => {
+    expect(depositAwaitsInitialSweep("pending", "qSig123")).toBe(false);
+  });
+
+  it("false for an errored sweep (uncertain → recoverStrandedDeposits handles it)", () => {
+    expect(depositAwaitsInitialSweep("uncertain", null)).toBe(false);
+  });
+
+  it("false for terminal states", () => {
+    expect(depositAwaitsInitialSweep("confirmed", null)).toBe(false);
+    expect(depositAwaitsInitialSweep("failed", null)).toBe(false);
   });
 });
 

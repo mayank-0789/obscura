@@ -12,9 +12,7 @@ import {
 import { env } from "@/lib/env";
 import { checkLimit } from "@/lib/ratelimit";
 import { getConnection } from "@/lib/solana";
-import { selfDepositAtaIntoEta, fundSubjectAddressIfNeeded } from "@/lib/umbra";
 import { splitDeposit } from "@/lib/deposit-fee";
-import { classifyCallback } from "@/lib/settlement";
 import { shortAddr } from "@/lib/log-redact";
 import { clientIp } from "@/lib/client-ip";
 
@@ -347,57 +345,18 @@ async function handleDeposit(
     .returning({ id: transactions.id });
   if (!pending) return false;
 
-  // Sweep the net into the agent's ETA (MPC; only 'finalized' confirms).
-  // With DEPOSIT_FEE_BPS=0, net===gross. If a fee is enabled, feeMicros stays
-  // in the agent ATA and must be swept to the fee wallet (#108) before enabling.
-  try {
-    // T1-2: the sweep is signer (agent) gas-paid, so top up the agent's SOL first
-    // (idempotent) — a deposit to a drained agent would otherwise strand.
-    await fundSubjectAddressIfNeeded(to);
-    const settlement = await selfDepositAtaIntoEta({
-      subject: "agent",
-      subjectId: agent.id,
-      amountMicros: netMicros,
-    });
-    const status = classifyCallback(settlement.callbackStatus);
-    // Funds are already in the agent ATA, so a non-confirmed sweep is never
-    // terminal — re-running recovers it. Map 'failed' (pruned) to 'uncertain'
-    // so it's surfaced + admin-resolvable, not dropped. 'pending' (timed-out)
-    // stays pending for reconcile to re-check.
-    const depositStatus = status === "failed" ? "uncertain" : status;
-    await db
-      .update(transactions)
-      .set({
-        queueSignature: settlement.queueSignature,
-        callbackSignature: settlement.callbackSignature ?? null,
-        callbackStatus: settlement.callbackStatus ?? null,
-        // No solanaSig: it's UNIQUE and an MPC callback sig could collide
-        // and throw. deposit_tx_signature is the dedup key.
-        status: depositStatus,
-        confirmedAt: depositStatus === "confirmed" ? new Date() : null,
-      })
-      .where(eq(transactions.id, pending.id));
-    console.info(
-      `[helius-webhook] deposit agent=${agent.id} sig=${signature.slice(0, 12)}… ` +
-        `fee=${feeMicros} status=${depositStatus}`,
-    );
-  } catch (err) {
-    // Sweep threw → funds remain in the agent ATA (recoverable by re-sweep:
-    // admin resolve / reconcile #108). 'uncertain', not 'failed', so it's
-    // surfaced and not treated as a terminal money drop.
-    await db
-      .update(transactions)
-      .set({
-        status: "uncertain",
-        memo: err instanceof Error ? err.message.slice(0, 500) : String(err),
-      })
-      .where(eq(transactions.id, pending.id));
-    console.error(
-      `[helius-webhook] deposit sweep failed agent=${agent.id} sig=${signature.slice(0, 12)}… ` +
-        "(funds remain in agent ATA; recoverable by re-sweep):",
-      err,
-    );
-  }
+  // DO NOT sweep here. The ATA→ETA sweep is a 30s–310s MPC op and Helius drops
+  // any webhook that doesn't return 200 within 1s (then retries 3× and disables
+  // the webhook — this is what silently killed deposit detection). So we only
+  // RECORD the deposit (pending, no queue sig) and ack fast; the reconcile cron
+  // initiates the sweep off the request path (`initiateDepositSweeps`), guarded
+  // by the on-chain ATA balance. feeMicros stays in the ATA if a fee is ever
+  // enabled (#108). netMicros is the amount reconcile will sweep.
+  void feeMicros;
+  console.info(
+    `[helius-webhook] deposit recorded agent=${agent.id} sig=${signature.slice(0, 12)}… ` +
+      `net=${netMicros} → pending sweep (reconcile owns it)`,
+  );
   return true;
 }
 

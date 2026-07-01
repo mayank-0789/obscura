@@ -30,6 +30,19 @@ export function decideReconcileAction(
   return opts.agedOut ? "dead_letter" : "leave_pending";
 }
 
+// The ATA→ETA sweep is a 30s–310s MPC op, far over Helius's 1s webhook deadline,
+// so it's NOT done in the webhook (which just records the deposit + acks fast).
+// A deposit awaiting its FIRST sweep is `pending` with no queue signature; that's
+// what reconcile picks up to initiate the sweep. Once the sweep is fired the row
+// gets a queue sig (still pending) and the normal confirm-off-queue-tx path takes
+// over; an errored sweep goes `uncertain` and recoverStrandedDeposits retries it.
+export function depositAwaitsInitialSweep(
+  status: string,
+  queueSignature: string | null,
+): boolean {
+  return status === "pending" && queueSignature === null;
+}
+
 export type DepositRecovery = "resweep" | "needs_review";
 
 // T0-5: re-sweep a stranded deposit only if its funds are still in the ATA; re-sweeping

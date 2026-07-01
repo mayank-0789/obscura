@@ -5,6 +5,7 @@ import {
   agents,
   budgets,
   agentApiKeys,
+  transactions,
   type Agent,
   type User,
 } from "@/lib/db";
@@ -157,6 +158,23 @@ async function maybeAirdropTestFunds(input: {
       input.etaAddress,
       amountMicros,
     );
+    // Record the deposit so reconcile sweeps it ATA→ETA. The Helius webhook can't
+    // do this: it skips treasury-sourced transfers (defensive), and the airdrop is
+    // treasury-sourced. So we record the pending deposit ourselves (no queue sig);
+    // `initiateDepositSweeps` in reconcile owns the actual sweep. dedup on the sig.
+    await db
+      .insert(transactions)
+      .values({
+        agentId: input.agentId,
+        kind: "deposit",
+        direction: "in",
+        amountUsdg: amountMicros,
+        counterparty: env.TREASURY_PUBLIC_KEY,
+        depositTxSignature: sig,
+        status: "pending",
+        memo: "test-fund airdrop (devnet/staging)",
+      })
+      .onConflictDoNothing({ target: transactions.depositTxSignature });
     // Guarded on NULL so a re-entry can't double-mark (transfer is one-shot per
     // creation anyway).
     await db
@@ -166,7 +184,7 @@ async function maybeAirdropTestFunds(input: {
         and(eq(agents.id, input.agentId), isNull(agents.testAirdropSignature)),
       );
     console.info(
-      `[agents/create] ✓ airdropped ${amountMicros} to agent=${input.agentId} sig=${sig}`,
+      `[agents/create] ✓ airdropped ${amountMicros} to agent=${input.agentId} sig=${sig} → pending deposit recorded (reconcile sweeps)`,
     );
     return env.AIRDROP_AMOUNT_USDC;
   } catch (err) {
