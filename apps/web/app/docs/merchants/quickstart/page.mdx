@@ -22,8 +22,7 @@ server holds no signing key — you only receive funds.
 3. Paste it into your server's environment:
 
 <CodeBlock lang="bash" filename="your-api/.env">
-{`MERCHANT_ETA_ADDRESS=7xK3r…NhGP
-HELIUS_RPC_URL=https://devnet.helius-rpc.com/?api-key=…`}
+{`MERCHANT_ETA_ADDRESS=7xK3r…NhGP`}
 </CodeBlock>
 
 <Callout kind="info" title="Your server holds no key">
@@ -46,9 +45,7 @@ import { obscura } from "@obscura-app/merchant-sdk";
 
 const pay = obscura({
   merchantEtaAddress: process.env.MERCHANT_ETA_ADDRESS!,
-  obscuraAttestationPublicKey: process.env.OBSCURA_ATTESTATION_PUBKEY!,
   network: "solana-devnet",
-  rpcUrl: process.env.HELIUS_RPC_URL,
 });
 
 const app = express();

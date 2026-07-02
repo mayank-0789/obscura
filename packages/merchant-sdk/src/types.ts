@@ -13,9 +13,10 @@ export interface ReplayStore {
 export type MerchantSdkConfig = {
   /** Merchant's Umbra ETA address (base58 pubkey). NOT a regular SPL wallet. */
   merchantEtaAddress: string;
-  /** Obscura's attestation pubkey (base58). Required — the SDK verifies every
-   *  payment against it since the mixer hides amount/recipient on-chain. */
-  obscuraAttestationPublicKey: string;
+  /** Obscura's attestation pubkey (base58). Optional — the SDK ships the hosted
+   *  Obscura's key per network and verifies every payment against it (the mixer
+   *  hides amount/recipient on-chain). Only set this if you self-host Obscura. */
+  obscuraAttestationPublicKey?: string;
   /** Max attestation age before rejection, ms. Default 10 min. */
   attestationMaxAgeMs?: number;
   /** "solana" (mainnet) or "solana-devnet". Defaults to devnet. */

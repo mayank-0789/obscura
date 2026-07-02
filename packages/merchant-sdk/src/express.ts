@@ -26,10 +26,18 @@ type Middleware = (
   next: NextFn,
 ) => void | Promise<void>;
 
-const DEFAULT_DEVNET_USDC = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU";
+// Obscura's devnet stablecoin is dUSDC (its mixer allowlist), NOT the standard
+// devnet USDC — default to it so devnet merchants never override `mint`.
+const DEFAULT_DEVNET_USDC = "4oG4sjmopf5MzvTHLE8rpVJ2uyczxfsw2K84SUTpNDx7";
 const DEFAULT_MAINNET_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const DEFAULT_DEVNET_RPC = "https://api.devnet.solana.com";
 const DEFAULT_MAINNET_RPC = "https://api.mainnet-beta.solana.com";
+// Obscura's hosted attestation pubkeys (public keys — safe to ship). Merchants
+// verifying against the hosted Obscura don't pass obscuraAttestationPublicKey;
+// self-hosters override it. The mainnet key is baked once that keyset exists.
+const DEFAULT_DEVNET_ATTESTATION_PUBKEY =
+  "2UGEMKepfksDSHQX7EZb6sLeZcdsMy3egz8WWunb9uVm";
+const DEFAULT_MAINNET_ATTESTATION_PUBKEY = "";
 const DEFAULT_REPLAY_WINDOW_MS = 5 * 60 * 1000;
 const DEFAULT_ATTESTATION_MAX_AGE_MS = 10 * 60 * 1000;
 const PAYMENT_SCHEME = "umbra-mixer-v1" as const;
@@ -107,17 +115,6 @@ export function obscura(config: MerchantSdkConfig): ObscuraMerchantClient {
       "@obscura-app/merchant-sdk: merchantEtaAddress is not a valid Solana pubkey",
     );
   }
-  if (!config.obscuraAttestationPublicKey) {
-    throw new Error(
-      "@obscura-app/merchant-sdk: obscuraAttestationPublicKey is required (get it from Obscura's docs) — it's how payments are verified",
-    );
-  }
-  if (!isValidPubkey(config.obscuraAttestationPublicKey)) {
-    throw new Error(
-      "@obscura-app/merchant-sdk: obscuraAttestationPublicKey is not a valid Solana pubkey",
-    );
-  }
-
   const network = config.network ?? "solana-devnet";
   const decimals = config.decimals ?? 6;
   const mint =
@@ -126,6 +123,21 @@ export function obscura(config: MerchantSdkConfig): ObscuraMerchantClient {
   const rpcUrl =
     config.rpcUrl ??
     (network === "solana" ? DEFAULT_MAINNET_RPC : DEFAULT_DEVNET_RPC);
+
+  // Baked per network so merchants don't supply Obscura's internal key. Override
+  // only if you self-host Obscura.
+  const attestationPublicKey =
+    config.obscuraAttestationPublicKey ??
+    (network === "solana"
+      ? DEFAULT_MAINNET_ATTESTATION_PUBKEY
+      : DEFAULT_DEVNET_ATTESTATION_PUBKEY);
+  if (!isValidPubkey(attestationPublicKey)) {
+    throw new Error(
+      network === "solana"
+        ? "@obscura-app/merchant-sdk: obscuraAttestationPublicKey is required on mainnet"
+        : "@obscura-app/merchant-sdk: obscuraAttestationPublicKey is not a valid Solana pubkey",
+    );
+  }
   const replayWindowMs = config.replayWindowMs ?? DEFAULT_REPLAY_WINDOW_MS;
   const trustProxy = config.trustProxy ?? false;
   const attestationMaxAgeMs =
@@ -176,7 +188,7 @@ export function obscura(config: MerchantSdkConfig): ObscuraMerchantClient {
             replayStore,
             replayWindowMs,
             connection,
-            obscuraAttestationPublicKey: config.obscuraAttestationPublicKey,
+            obscuraAttestationPublicKey: attestationPublicKey,
             attestationMaxAgeMs,
           });
 
