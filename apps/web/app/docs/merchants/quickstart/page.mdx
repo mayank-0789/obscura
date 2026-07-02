@@ -81,6 +81,14 @@ Run it:
   per-route prices and non-USDC stablecoins.
 </Callout>
 
+<Callout kind="info" title="No RPC key needed to start">
+  That's the whole config — the SDK bakes Obscura's attestation key and the
+  stablecoin mint per network. To verify payments it reads Solana directly and
+  defaults to the **public RPC**, so this runs as-is. The public RPC is
+  rate-limited, so for production pass your own `rpcUrl` (Helius, Triton, …) —
+  see [Custom RPC](/docs/merchants/pricing).
+</Callout>
+
 ## Watch payments land
 
 With the server running, point any x402 client — the [agent
