@@ -1,5 +1,5 @@
-import Link from "next/link";
 import { SectionMarker } from "@/components/ui/section-marker";
+import { DocLink, DocSlugLabel } from "@/components/docs/doc-link";
 
 type DocLink = { label: string; href: string };
 type DocSection = { title: string; links: DocLink[] };
@@ -90,7 +90,7 @@ export function DocArticle({
         <SectionMarker index={sectionIndex} label={sectionLabel} />
         {current ? (
           <p className="mt-6 font-mono text-[10px] uppercase tracking-wider text-muted">
-            {slug}
+            <DocSlugLabel slug={slug} />
           </p>
         ) : null}
       </header>
@@ -103,17 +103,17 @@ export function DocArticle({
           aria-label="Article navigation"
         >
           {prev ? (
-            <Link href={prev.href} className="block px-1 py-5 transition-colors hover:bg-surface">
+            <DocLink href={prev.href} className="block px-1 py-5 transition-colors hover:bg-surface">
               <span className="font-mono text-[10px] uppercase tracking-wider text-muted">
                 ← Previous
               </span>
               <span className="mt-2 block text-[14px] text-ink">{prev.label}</span>
-            </Link>
+            </DocLink>
           ) : (
             <span />
           )}
           {next ? (
-            <Link
+            <DocLink
               href={next.href}
               className="block px-1 py-5 text-right transition-colors hover:bg-surface sm:border-l sm:border-border"
             >
@@ -121,7 +121,7 @@ export function DocArticle({
                 Next →
               </span>
               <span className="mt-2 block text-[14px] text-ink">{next.label}</span>
-            </Link>
+            </DocLink>
           ) : (
             <span />
           )}

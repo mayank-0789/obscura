@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/components/ui/cn";
+import { toDocsHref } from "@/components/docs/doc-link";
 
 type DocLink = {
   label: string;
@@ -70,7 +71,10 @@ export function DocsSidebar() {
           </div>
           <ul className="space-y-0.5">
             {section.links.map((link) => {
-              const isActive = pathname === link.href;
+              // Canonical hrefs are /docs/*; render them clean on the subdomain
+              // and /docs-prefixed elsewhere, matching what usePathname reports.
+              const href = toDocsHref(link.href, pathname);
+              const isActive = pathname === href;
               if (link.soon) {
                 return (
                   <li key={link.href}>
@@ -86,7 +90,7 @@ export function DocsSidebar() {
               return (
                 <li key={link.href}>
                   <Link
-                    href={link.href}
+                    href={href}
                     aria-current={isActive ? "page" : undefined}
                     className={cn(
                       "block border-l-2 py-2 pl-3 pr-2 text-[13.5px] outline-none transition-colors focus-visible:text-accent",

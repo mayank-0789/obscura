@@ -1,4 +1,5 @@
 import { DocArticle } from "@/components/docs/doc-article";
+import { DocLink } from "@/components/docs/doc-link";
 
 export default function ({ children }) {
   return <DocArticle slug="/docs/merchants/deploy">{children}</DocArticle>;
@@ -33,7 +34,7 @@ persistent state, no webhooks. Anywhere Node runs, this runs.
 <DocTable
   headers={["Variable", "Required", "Notes"]}
   rows={[
-    [<code key="c">MERCHANT_ETA_ADDRESS</code>, "Yes", <>Copy from your <a href="/merchants/dashboard">merchant dashboard</a>. The Solana pubkey of your encrypted token account.</>],
+    [<code key="c">MERCHANT_ETA_ADDRESS</code>, "Yes", <>Copy from your <DocLink href="/merchants/dashboard">merchant dashboard</DocLink>. The Solana pubkey of your encrypted token account.</>],
     [<code key="c">OBSCURA_ATTESTATION_PUBKEY</code>, "Yes", <>Obscura's attestation public key — the SDK verifies each payment against it. Fetch from <code>GET /api/attestation-key</code>.</>],
     [<code key="c">HELIUS_RPC_URL</code>, "Recommended", <>Production-grade RPC endpoint. Default is the public Solana RPC, which is rate-limited. <a href="https://helius.dev">helius.dev</a> is generous on the free tier.</>],
   ]}

@@ -1,5 +1,5 @@
-import Link from "next/link";
 import { SectionMarker } from "@/components/ui/section-marker";
+import { DocLink } from "@/components/docs/doc-link";
 
 export default function DocsIndexPage() {
   return (
@@ -44,9 +44,9 @@ export default function DocsIndexPage() {
           </Bullet>
           <Bullet>
             <strong className="font-semibold text-ink">An Obscura account.</strong>{" "}
-            <Link href="/onboarding" className="text-accent underline decoration-accent/40 underline-offset-4">
+            <DocLink href="/onboarding" className="text-accent underline decoration-accent/40 underline-offset-4">
               Sign in
-            </Link>{" "}
+            </DocLink>{" "}
             with your Solana wallet and pick a role. Your login wallet proves
             identity — Obscura holds the spend keypair on the server.
           </Bullet>
@@ -62,9 +62,9 @@ export default function DocsIndexPage() {
         <SectionMarker label="Where things live" />
         <div className="mt-8 border border-border bg-surface px-5 py-7">
           <div className="font-mono text-[10px] uppercase tracking-wider text-muted">Dashboard</div>
-          <Link href="/dashboard" className="mt-3 block font-mono text-[14px] text-ink hover:text-accent">
+          <DocLink href="/dashboard" className="mt-3 block font-mono text-[14px] text-ink hover:text-accent">
             /dashboard
-          </Link>
+          </DocLink>
           <p className="mt-3 text-[13px] leading-snug text-muted">
             Create agents, fund them, grab API keys, watch spend.
           </p>
@@ -88,7 +88,7 @@ function QuickstartCard({
   cta: string;
 }) {
   return (
-    <Link
+    <DocLink
       href={href}
       className="group flex flex-col justify-between border border-border p-6 transition-colors hover:bg-surface"
     >
@@ -103,7 +103,7 @@ function QuickstartCard({
       <span className="mt-8 inline-flex items-center gap-2 self-start font-mono text-[11px] uppercase tracking-wider text-accent">
         {cta} →
       </span>
-    </Link>
+    </DocLink>
   );
 }
 

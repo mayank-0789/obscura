@@ -1,5 +1,5 @@
 import type { MDXComponents } from "mdx/types";
-import Link from "next/link";
+import { DocLink } from "@/components/docs/doc-link";
 import { CodeBlock } from "@/components/docs/code-block";
 import { Callout } from "@/components/docs/callout";
 import { DocTable } from "@/components/docs/doc-table";
@@ -42,7 +42,9 @@ export function useMDXComponents(components: MDXComponents): MDXComponents {
       if (external) {
         return <a href={href} target="_blank" rel="noopener noreferrer" className={className} {...props} />;
       }
-      return <Link href={href} className={className} {...props} />;
+      // DocLink rewrites canonical /docs/* links to clean URLs on the subdomain;
+      // anchors and other internal links pass through unchanged.
+      return <DocLink href={href} className={className} {...props} />;
     },
     code: (props) => (
       <code
