@@ -118,7 +118,12 @@ export function CreateAgentModal({ open, onClose, onCreated }: Props) {
           </div>
           <p className="text-[12px] leading-relaxed text-muted">
             At the cap, payments are rejected with a 402 until next cycle.{" "}
-            <Link href="/docs/concepts/spend-caps" className="text-ink underline hover:text-accent">
+            <Link
+              href="/docs/concepts/spend-caps"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-ink underline hover:text-accent"
+            >
               Learn more
             </Link>
           </p>

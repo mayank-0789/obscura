@@ -14,7 +14,12 @@ export function MarketingNav() {
           </span>
         </div>
         <nav className="flex items-center gap-4 font-mono text-[11px] uppercase tracking-wider sm:gap-6">
-          <Link href="/docs" className="text-ink hover:text-accent">
+          <Link
+            href="/docs"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-ink hover:text-accent"
+          >
             Docs
           </Link>
           <ConnectCta size="sm" />

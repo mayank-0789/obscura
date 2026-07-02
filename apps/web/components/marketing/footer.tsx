@@ -41,13 +41,23 @@ export function MarketingFooter() {
                 {group.title}
               </div>
               <ul className="space-y-2.5">
-                {group.links.map((l) => (
-                  <li key={l.label}>
-                    <Link href={l.href} className="text-[13px] text-ink hover:text-accent">
-                      {l.label}
-                    </Link>
-                  </li>
-                ))}
+                {group.links.map((l) => {
+                  // Docs live on a separate subdomain now — open them in a new tab.
+                  const docs = l.href.startsWith("/docs");
+                  return (
+                    <li key={l.label}>
+                      <Link
+                        href={l.href}
+                        className="text-[13px] text-ink hover:text-accent"
+                        {...(docs
+                          ? { target: "_blank", rel: "noopener noreferrer" }
+                          : {})}
+                      >
+                        {l.label}
+                      </Link>
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           ))}

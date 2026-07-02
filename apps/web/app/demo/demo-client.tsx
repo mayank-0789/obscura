@@ -146,7 +146,14 @@ export function DemoClient({ configured }: { configured: boolean }) {
         {result !== null && !running ? (
           <div className="flex flex-wrap items-center gap-4">
             <ConnectCta size="sm" />
-            <Button as="a" href="/docs/agents/quickstart" variant="ghost" size="sm">
+            <Button
+              as="a"
+              href="/docs/agents/quickstart"
+              target="_blank"
+              rel="noopener noreferrer"
+              variant="ghost"
+              size="sm"
+            >
               Read the docs →
             </Button>
           </div>

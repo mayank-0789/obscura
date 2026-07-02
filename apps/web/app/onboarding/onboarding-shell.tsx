@@ -187,7 +187,12 @@ export function OnboardingShell() {
 
             <p className="mt-12 font-mono text-[11px] uppercase tracking-wider text-muted">
               New here?{" "}
-              <Link href="/docs" className="text-ink hover:text-accent">
+              <Link
+                href="/docs"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-ink hover:text-accent"
+              >
                 Read the docs first →
               </Link>
             </p>

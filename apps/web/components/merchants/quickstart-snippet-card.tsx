@@ -38,7 +38,14 @@ app.listen(3001);`;
         <div id="quickstart-heading">
           <SectionMarker index="03" label="Quick integration" />
         </div>
-        <Button as="a" href="/docs/merchants/quickstart" variant="ghost" size="sm">
+        <Button
+          as="a"
+          href="/docs/merchants/quickstart"
+          target="_blank"
+          rel="noopener noreferrer"
+          variant="ghost"
+          size="sm"
+        >
           Open quickstart ↗
         </Button>
       </div>

@@ -94,10 +94,14 @@ function SidebarLink({ item, pathname }: { item: NavItem; pathname: string }) {
     ? pathname === item.href || pathname.startsWith(item.href + "/")
     : pathname === item.href;
 
+  // Docs live on a separate subdomain now — open them in a new tab.
+  const external = item.href.startsWith("/docs");
+
   return (
     <Link
       href={item.href}
       aria-current={isActive ? "page" : undefined}
+      {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
       className={cn(
         "group relative flex items-center gap-2.5 px-5 py-2.5 text-[13px] outline-none transition-colors focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent",
         isActive ? "bg-ink/[0.06] text-ink" : "text-ink hover:bg-ink/5",

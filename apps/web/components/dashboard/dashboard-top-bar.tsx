@@ -123,7 +123,9 @@ export function DashboardTopBar({ onOpenPalette, onToggleSidebar }: Props) {
               </div>
             </div>
             <MenuLink href="/">Marketing site</MenuLink>
-            <MenuLink href="/docs">Docs</MenuLink>
+            <MenuLink href="/docs" newTab>
+              Docs
+            </MenuLink>
             {canRegisterMerchant ? (
               <MenuLink href="/onboarding?upgrade=merchant">Add merchant →</MenuLink>
             ) : null}
@@ -138,11 +140,20 @@ export function DashboardTopBar({ onOpenPalette, onToggleSidebar }: Props) {
   );
 }
 
-function MenuLink({ href, children }: { href: string; children: React.ReactNode }) {
+function MenuLink({
+  href,
+  children,
+  newTab,
+}: {
+  href: string;
+  children: React.ReactNode;
+  newTab?: boolean;
+}) {
   return (
     <Link
       href={href}
       role="menuitem"
+      {...(newTab ? { target: "_blank", rel: "noopener noreferrer" } : {})}
       className="block border-t-[2px] border-ink px-4 py-2.5 font-mono text-[11px] uppercase tracking-wider text-ink outline-none hover:bg-ink/5 focus-visible:outline focus-visible:outline-[3px] focus-visible:-outline-offset-[3px] focus-visible:outline-accent"
     >
       {children}
