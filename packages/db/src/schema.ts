@@ -402,3 +402,36 @@ export type NewWebhookLog = typeof webhookLog.$inferInsert;
 
 export type Payout = typeof payouts.$inferSelect;
 export type NewPayout = typeof payouts.$inferInsert;
+
+export type ClaimedNote = typeof claimedNotes.$inferSelect;
+export type NewClaimedNote = typeof claimedNotes.$inferInsert;
+
+// Claim-daemon ledger: one row per merchant payment note we've already claimed,
+// so the daemon skips it before the ~22s burn proof (the storeless scanner
+// re-sees every note each tick). A note is recorded only after a relayer-
+// confirmed claim, so an unclaimed note is never skipped. We store only the
+// note's PUBLIC on-chain tree position (never amounts/senders/decrypted data);
+// treeIndex/insertionIndex are U32 — held as text so they round-trip exactly.
+export const claimedNotes = pgTable(
+  "claimed_notes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    merchantId: uuid("merchant_id")
+      .notNull()
+      .references(() => merchants.id, { onDelete: "cascade" }),
+    treeIndex: text("tree_index").notNull(),
+    insertionIndex: text("insertion_index").notNull(),
+    claimedAt: timestamp("claimed_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    // A note's identity is its (tree, insertion) position; one ledger row each.
+    // Unique so the record-on-claim write is an idempotent no-op on re-see.
+    uniqueIndex("claimed_notes_merchant_note_idx").on(
+      t.merchantId,
+      t.treeIndex,
+      t.insertionIndex,
+    ),
+  ],
+);

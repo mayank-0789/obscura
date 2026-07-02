@@ -5,11 +5,17 @@ import {
   getReceiverBurnableStealthPoolNoteIntoETABurnerFunction,
 } from "@umbra-privacy/sdk/burn";
 import { getClaimReceiverClaimableUtxoIntoEncryptedBalanceProver } from "@umbra-privacy/sdk/zk-prover";
-import { db, merchants } from "@/lib/db";
+import { db, merchants, claimedNotes } from "@/lib/db";
+import type { NewClaimedNote } from "@/lib/db";
 import { apiOk } from "@/lib/api";
 import { env } from "@/lib/env";
 import { cronAuthGuard } from "@/lib/cron-auth";
 import { buildSubjectUmbraClient } from "@/lib/umbra";
+import {
+  noteKey,
+  filterUnclaimedNotes,
+  isNullifierAlreadyBurnt,
+} from "@/lib/claim-ledger";
 import {
   tryAcquireLock,
   releaseLock,
@@ -22,34 +28,39 @@ const PER_INVOCATION_MERCHANT_LIMIT = 2;
 // many a single merchant drains per tick; the rest are claimed on the next visit
 // (the fairness cursor rotates merchants).
 const NOTES_PER_MERCHANT_PER_TICK = 8;
-// Per-merchant lock TTL — covers a slow claim, auto-expires if a run crashes.
-const CLAIM_LOCK_TTL_MS = 5 * 60 * 1000;
+// Per-merchant lock TTL. Must comfortably exceed a merchant's worst-case run —
+// NOTES_PER_MERCHANT_PER_TICK burns (~30s each) plus the tree scan — so the lock
+// can't expire mid-run and let an overlapping tick double-prove the same notes.
+// 8×30s + scan ≈ 5min, so 10min leaves margin. Auto-expires if a run crashes.
+const CLAIM_LOCK_TTL_MS = 10 * 60 * 1000;
 
 interface MerchantClaimSummary {
   merchantId: string;
   scanned: number;
+  // Notes the scanner re-saw but we skipped via the claimed-note ledger before
+  // proving — the whole point of the ledger. Expected to grow each tick.
+  alreadyClaimed: number;
   claimedBatches: number;
   failedBatches: number;
-  // Benign spent-nullifier rejects (notes we already claimed, re-seen because
-  // we keep no cursor). Tracked separately so they don't false-alarm.
+  // Notes the chain reports already-burnt that weren't yet in our ledger (a
+  // deploy-transition or crash-window orphan). Counted benign (not a failure)
+  // and recorded this tick, so each orphan self-heals after one re-prove.
   benignRejects: number;
   elapsedMs: number;
   error?: string;
 }
 
-// A burn rejected for an already-spent nullifier is a benign double-claim
-// (no cursor, so re-scans re-see burned notes). Unknown reasons fail safe —
-// counted as real failures so relayer problems still surface.
-function isSpentNullifierReject(reason: string | null | undefined): boolean {
-  if (!reason) return false;
-  const r = reason.toLowerCase();
-  return (
-    r.includes("nullifier") ||
-    r.includes("already") ||
-    r.includes("spent") ||
-    r.includes("double") ||
-    r.includes("duplicate")
-  );
+/** The set of note keys we've already claimed for a merchant, so the daemon can
+ *  skip them before the ~22s burn proof. */
+async function loadClaimedNoteKeys(merchantId: string): Promise<Set<string>> {
+  const rows = await db
+    .select({
+      treeIndex: claimedNotes.treeIndex,
+      insertionIndex: claimedNotes.insertionIndex,
+    })
+    .from(claimedNotes)
+    .where(eq(claimedNotes.merchantId, merchantId));
+  return new Set(rows.map(noteKey));
 }
 
 export async function GET(req: Request): Promise<Response> {
@@ -62,6 +73,21 @@ export async function GET(req: Request): Promise<Response> {
       reason:
         "UMBRA_INDEXER_URL and UMBRA_RELAYER_URL must be set for the claim daemon to run",
     });
+  }
+
+  // Refuse to run without Redis: the per-merchant lock degrades to a no-op when
+  // Redis is unset (tryAcquireLock returns a token unconditionally), so two
+  // overlapping ticks would both prove the same notes. Not fund-loss (the second
+  // burn hits NullifierAlreadyBurnt and is recorded benign) but wasteful, and it
+  // silently breaks the serialization the per-merchant lock is supposed to give.
+  if (!env.UPSTASH_REDIS_REST_URL || !env.UPSTASH_REDIS_REST_TOKEN) {
+    console.error(
+      "[claim-daemon] refusing to run: Redis unset, per-merchant lock would no-op",
+    );
+    return Response.json(
+      { ok: false, reason: "Redis required for the claim daemon lock" },
+      { status: 503 },
+    );
   }
 
   const startedAt = Date.now();
@@ -114,21 +140,27 @@ export async function GET(req: Request): Promise<Response> {
     }
   }
 
-  // Return non-200 on any failed batch so the scheduler retries/alerts instead of a
-  // silently-green 200. (Liveness heartbeat is stamped at the top of the run.)
+  // Return non-200 when work failed so the scheduler retries/alerts instead of a
+  // silently-green 200 — either a batch failed for a real reason, OR a merchant's
+  // whole run threw (caught below, so its notes went unclaimed this tick). Without
+  // counting the latter, a merchant that throws every tick would stall silently at
+  // 200. (Liveness heartbeat is stamped at the top of the run.)
   const failedBatches = summaries.reduce((n, s) => n + s.failedBatches, 0);
+  const erroredMerchants = summaries.filter((s) => s.error).length;
 
   const payload = {
-    ok: failedBatches === 0,
+    ok: failedBatches === 0 && erroredMerchants === 0,
     merchants: activeMerchants.length,
     skippedLocked,
     failedBatches,
+    erroredMerchants,
     summaries,
     elapsedMs: Date.now() - startedAt,
   };
-  if (failedBatches > 0) {
+  if (failedBatches > 0 || erroredMerchants > 0) {
     console.error(
-      `[claim-daemon] ${failedBatches} batch(es) failed across ${summaries.length} merchant(s)`,
+      `[claim-daemon] ${failedBatches} batch(es) failed, ${erroredMerchants} merchant(s) errored ` +
+        `across ${summaries.length} merchant(s)`,
     );
     return Response.json(payload, { status: 503 });
   }
@@ -142,9 +174,6 @@ async function claimForMerchant(
   try {
     const client = await buildSubjectUmbraClient("merchant", merchantId);
     const scan = getBurnableStealthPoolNoteScannerFunction({ client });
-    // We don't wire a progress store, so each run re-scans from scratch.
-    // Intentional: the relayer rejects spent-nullifier double-claims (benign
-    // below), so correctness holds; cost is at most one redundant prove per note.
     const scanResult = await scan();
     // Our pay flow only creates ETA-sourced receiver notes, so other receiver
     // buckets should be empty. Warn if not — those funds would sit unswept.
@@ -158,15 +187,26 @@ async function claimForMerchant(
           `in non-ETA buckets (ata/networkBalance) are NOT being swept — investigate`,
       );
     }
-    const notes = scanResult.etaToStealthPoolReceiverBurnable.map((n) => ({
+    const scanned = scanResult.etaToStealthPoolReceiverBurnable.map((n) => ({
       ...n,
       kind: "receiver-burnable" as const,
     }));
 
+    // Skip notes we've already claimed BEFORE the ~22s burn proof. The storeless
+    // scanner re-sees every note each tick (claimed + unclaimed), so without this
+    // the daemon re-proves every past claim; and since we slice to a per-tick cap
+    // below, a backlog of claimed notes at the front would starve new ones. The
+    // ledger records a note only after a relayer-confirmed burn, so filtering here
+    // can never skip a genuinely-unclaimed note.
+    const claimedKeys = await loadClaimedNoteKeys(merchantId);
+    const notes = filterUnclaimedNotes(scanned, claimedKeys);
+    const alreadyClaimed = scanned.length - notes.length;
+
     if (notes.length === 0) {
       return {
         merchantId,
-        scanned: 0,
+        scanned: scanned.length,
+        alreadyClaimed,
         claimedBatches: 0,
         failedBatches: 0,
         benignRejects: 0,
@@ -203,11 +243,20 @@ async function claimForMerchant(
     let benignRejects = 0;
     for (const note of toClaim) {
       const result = await burn([note]);
+      // Because we burn exactly ONE note per call, result.batches holds exactly
+      // one batch, so claimedOnChain and the ledger write below key off THIS note.
+      // (If this ever reverts to multi-note batches, a batch mixing completed and
+      // failed notes would need per-note status, not this OR-accumulate.)
+      let claimedOnChain = false;
       for (const batch of result.batches.values()) {
         if (batch.status === "completed") {
           claimedBatches += 1;
-        } else if (isSpentNullifierReject(batch.failureReason)) {
+          claimedOnChain = true;
+        } else if (isNullifierAlreadyBurnt(batch.failureReason)) {
+          // Authoritatively spent on-chain (see isNullifierAlreadyBurnt) → the
+          // merchant already has these funds. Record it so we stop re-proving it.
           benignRejects += 1;
+          claimedOnChain = true;
         } else {
           failedBatches += 1;
           console.warn(
@@ -216,10 +265,33 @@ async function claimForMerchant(
           );
         }
       }
+      // Record when the note is confirmed spent on-chain — either our burn just
+      // completed, or the chain reports its nullifier already burnt. Written
+      // per-note (not batched) so a crash strands at most this one note in the
+      // retry loop, and only ever on positive on-chain confirmation, so a
+      // genuinely-unclaimed note is never retired.
+      if (claimedOnChain) {
+        const entry: NewClaimedNote = {
+          merchantId,
+          treeIndex: String(note.treeIndex),
+          insertionIndex: String(note.insertionIndex),
+        };
+        await db
+          .insert(claimedNotes)
+          .values(entry)
+          .onConflictDoNothing({
+            target: [
+              claimedNotes.merchantId,
+              claimedNotes.treeIndex,
+              claimedNotes.insertionIndex,
+            ],
+          });
+      }
     }
     return {
       merchantId,
-      scanned: notes.length,
+      scanned: scanned.length,
+      alreadyClaimed,
       claimedBatches,
       failedBatches,
       benignRejects,
@@ -229,6 +301,7 @@ async function claimForMerchant(
     return {
       merchantId,
       scanned: 0,
+      alreadyClaimed: 0,
       claimedBatches: 0,
       failedBatches: 0,
       benignRejects: 0,

@@ -1,0 +1,1 @@
+DROP TABLE "umbra_kv" CASCADE;

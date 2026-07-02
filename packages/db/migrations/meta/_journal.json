@@ -106,6 +106,27 @@
       "when": 1782877016770,
       "tag": "0014_nappy_tempest",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1782991754158,
+      "tag": "0015_ancient_johnny_storm",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1782997703527,
+      "tag": "0016_breezy_firebird",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1782997726873,
+      "tag": "0017_gigantic_harpoon",
+      "breakpoints": true
     }
   ]
 }
