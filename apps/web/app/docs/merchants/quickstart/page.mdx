@@ -85,8 +85,10 @@ Run it:
   That's the whole config — the SDK bakes Obscura's attestation key and the
   stablecoin mint per network. To verify payments it reads Solana directly and
   defaults to the **public RPC**, so this runs as-is. The public RPC is
-  rate-limited, so for production pass your own `rpcUrl` (Helius, Triton, …) —
-  see [Custom RPC](/docs/merchants/pricing).
+  rate-limited, so a **high-traffic** API (many calls/sec) should pass its own
+  `rpcUrl` (Helius, Triton, …). The need is driven by request volume, not how
+  much you charge — a low-traffic API is fine on the default. See
+  [Custom RPC](/docs/merchants/pricing).
 </Callout>
 
 ## Watch payments land

@@ -92,10 +92,12 @@ network. See [Devnet vs mainnet](/docs/concepts/networks).
 ## Custom RPC
 
 The SDK hits Solana RPC only for chain reads during verification (two
-`getTransaction` calls per paid request). Default is
-`api.devnet.solana.com` / `api.mainnet-beta.solana.com`, both
-rate-limited public RPCs. Point at Helius / Triton / QuickNode for
-lower latency and higher throughput in production:
+`getTransaction` calls per paid request), so the need scales with **request
+volume — calls/sec, not revenue.** A low-traffic API is fine on the default
+public RPC even if each call is pricey; a high-traffic one should bring its own
+to avoid the public RPC's rate limits. Default is `api.devnet.solana.com` /
+`api.mainnet-beta.solana.com`. Point at Helius / Triton / QuickNode for lower
+latency and higher throughput:
 
 <CodeBlock lang="ts">
 {`const pay = obscura({

@@ -22,8 +22,10 @@ handler.
   merchant role to get a custodied ETA address — no crypto-native
   tooling required.
 - **A Solana RPC endpoint.** The middleware reads the queue + callback
-  transactions from chain to verify each payment. The default public
-  RPC is rate-limited; pass your own (Helius works well) for production.
+  transactions from chain to verify each payment. The default public RPC is
+  rate-limited; a high-traffic API (many calls/sec) should pass its own (Helius
+  works well). It's keyed to request volume, not revenue — low-traffic APIs are
+  fine on the default.
 
 ## Install the SDK
 

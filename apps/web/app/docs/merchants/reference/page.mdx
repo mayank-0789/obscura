@@ -29,7 +29,7 @@ const pay = obscura(config: MerchantSdkConfig);`}
     [<code key="c">obscuraAttestationPublicKey</code>, <code key="c">string</code>, "No", "baked per network", "Obscura's attestation pubkey. Baked into the SDK per network — only set it if you self-host Obscura."],
     [<code key="c">mint</code>, <code key="c">string</code>, "No", "dUSDC (devnet) / USDC (mainnet)", "SPL token mint to accept. Defaults to Obscura's stablecoin for the network — you don't need to set it."],
     [<code key="c">decimals</code>, <code key="c">number</code>, "No", <code key="c">6</code>, "Decimals for the mint. Default 6 (USDC / dUSDC)."],
-    [<code key="c">rpcUrl</code>, <code key="c">string</code>, "No", "Solana public RPC", "RPC endpoint for getTransaction reads during verification. Helius recommended for production."],
+    [<code key="c">rpcUrl</code>, <code key="c">string</code>, "No", "Solana public RPC", "RPC endpoint for getTransaction reads during verification (two per paid request). Default public RPC is fine for low traffic; bring your own (Helius) for high request volume — need scales with calls/sec, not revenue."],
     [<code key="c">replayWindowMs</code>, <code key="c">number</code>, "No", <code key="c">300000</code>, "Window during which a queueSignature is rejected on duplicate (default 5 min)."],
   ]}
 />
