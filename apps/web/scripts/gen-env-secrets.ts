@@ -24,7 +24,7 @@ console.log("\nUMBRA_AGENT_SEED_SECRET (backend env, 64 hex chars):");
 console.log(seed);
 console.log("\nOBSCURA_ATTESTATION_SECRET (backend env, base64):");
 console.log(attSecret);
-console.log("\nOBSCURA_ATTESTATION_PUBKEY (publish to this env's merchants, base58):");
+console.log("\nOBSCURA_ATTESTATION_PUBKEY (bake into merchant-sdk per network, base58):");
 console.log(attPubkey);
 console.log(
   `\n⚠  Never reuse these across environments. Put prod's set only in Railway's\n   production environment variables — never in a file, never in dev/staging.\n`,

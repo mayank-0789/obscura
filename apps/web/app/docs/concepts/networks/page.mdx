@@ -45,9 +45,8 @@ Flip the `network` config:
 <CodeBlock lang="ts">
 {`const pay = obscura({
   merchantEtaAddress: process.env.MERCHANT_ETA_ADDRESS!,
-  obscuraAttestationPublicKey: process.env.OBSCURA_ATTESTATION_PUBKEY!,
   network: "solana",   // was "solana-devnet"
-  rpcUrl: process.env.HELIUS_RPC_URL,
+  rpcUrl: process.env.HELIUS_RPC_URL,   // optional; recommended for prod load
 });`}
 </CodeBlock>
 
@@ -65,7 +64,6 @@ The merchant SDK's `mint` default switches based on `network`:
 > <CodeBlock lang="ts">
 > {`obscura({
 >   merchantEtaAddress: ...,
->   obscuraAttestationPublicKey: ...,
 >   network: "solana-devnet",
 >   mint: "So11111111111111111111111111111111111111112",
 >   decimals: 9,

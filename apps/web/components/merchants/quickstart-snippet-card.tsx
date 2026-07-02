@@ -19,7 +19,6 @@ import { obscura } from "@obscura-app/merchant-sdk";
 
 const pay = obscura({
   merchantEtaAddress: "${etaDisplay}",
-  obscuraAttestationPublicKey: process.env.OBSCURA_ATTESTATION_PUBKEY!,
   network: "${network}",
 });
 

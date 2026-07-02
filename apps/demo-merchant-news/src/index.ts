@@ -9,29 +9,13 @@ if (!merchantEtaAddress) {
   throw new Error("MERCHANT_ETA_ADDRESS env is required");
 }
 
-// Must match Obscura backend's STABLECOIN_MINT (devnet WSOL=9 decimals, mainnet USDC=6).
-const stablecoinMint = process.env.STABLECOIN_MINT;
-if (!stablecoinMint) {
-  throw new Error(
-    "STABLECOIN_MINT env is required (must match the Obscura backend's STABLECOIN_MINT)",
-  );
-}
-const stablecoinDecimals = Number(process.env.STABLECOIN_DECIMALS ?? "6");
-
-// Obscura's published attestation public key — how the SDK verifies payments.
-const obscuraAttestationPublicKey = process.env.OBSCURA_ATTESTATION_PUBKEY;
-if (!obscuraAttestationPublicKey) {
-  throw new Error("OBSCURA_ATTESTATION_PUBKEY env is required");
-}
-
+// The SDK bakes Obscura's attestation key + the devnet stablecoin (dUSDC) per
+// network, so we only supply our own ETA address + the network.
 const pay = obscura({
   merchantEtaAddress,
-  obscuraAttestationPublicKey,
   network: "solana-devnet",
-  mint: stablecoinMint,
-  decimals: stablecoinDecimals,
-  rpcUrl: process.env.HELIUS_RPC_URL,
-  trustProxy: true,
+  rpcUrl: process.env.HELIUS_RPC_URL, // optional — a real RPC for the deployed demo
+  trustProxy: true, // behind Railway's TLS-terminating proxy
 });
 
 const app = express();
@@ -133,7 +117,7 @@ app.listen(port, () => {
   console.log(`   URL:        http://localhost:${port}`);
   console.log(`   Merchant:   ${merchantEtaAddress}`);
   console.log(`   Pricing:    /headlines 0.005 · /article 0.010 · /digest 0.015`);
-  console.log(`   Mint:       ${stablecoinMint} (${stablecoinDecimals} decimals)`);
+  console.log(`   Network:    solana-devnet (dUSDC)`);
   console.log(`   Health:     http://localhost:${port}/health`);
   console.log("");
   console.log("Waiting for requests… (Ctrl-C to stop)\n");
