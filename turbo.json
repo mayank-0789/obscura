@@ -48,6 +48,7 @@
         "AB_TAG",
         "CLAIM_ATTEMPTS",
         "VARIANT",
+        "TRANSFER_MICROS",
         "WITHDRAW_MICROS",
         "PROBE_AGENT_ID",
         "PROBE_SUBJECT",

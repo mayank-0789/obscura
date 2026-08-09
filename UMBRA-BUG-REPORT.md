@@ -138,6 +138,30 @@ receiver notes, and the SDK offers exactly one destination for a receiver note �
 equivalent (self notes have one, receiver notes do not), so there is no workaround on our
 side: a received payment must pass through the broken path.
 
+## Related finding: the devnet MXE has no published utility pubkeys
+
+Attempting a **direct ETA→ETA transfer** (`getTransferorFunction`, a completely different
+instruction family from `ClaimInto*`) fails immediately — 319 ms, a client-side
+precondition, not a timeout:
+
+```
+ArciumAccountError: MXE account has no published utility pubkeys (utilityPubkeys is Unset).
+```
+
+That is `extractMxeX25519PublicKeyFromMxeAccount` reading MXE
+`9AutF4oqBAoV1AGXvtco4BJ9JUrA3q3gLMu5iSvWw1Pk` and finding `utilityPubkeys.__kind !== "Set"`,
+i.e. the MXE's x25519 public key was never published (or was cleared).
+
+We are **not** claiming this is the same defect as the claim timeout — transfers fail fast
+with an explicit reason, claims queue and hang silently. But an MXE missing published
+utility pubkeys is a concrete misconfiguration on the same Arcium deployment that was
+upgraded on 2026-07-29, and it is worth checking whether the upgrade left MXE state
+partially unpublished. If so it could plausibly explain both.
+
+It also matters to us directly: it removes the only fallback we had. With receiver notes
+claimable solely into an encrypted balance, and direct transfers blocked by this, there is
+no route by which a merchant can receive funds on devnet today.
+
 ## Environment note (unrelated, but worth fixing)
 
 The SDK's built-in default endpoints do not resolve:
