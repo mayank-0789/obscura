@@ -4,68 +4,52 @@
 
 Obscura turns the [x402](https://github.com/coinbase/x402) HTTP standard into a privacy-preserving rail: agents pay merchants per API call from an encrypted balance, the on-chain link between sender and receiver is broken by Umbra's mixer, and the transferred amount is hidden. Merchants integrate with one Express middleware; agent developers integrate with one fetch wrapper.
 
-> Submitted to the [Umbra Privacy track](https://umbraprivacy.com) of the **Colosseum Solana Frontier Hackathon, 2026**.
+**Companion documents**
+
+| Doc | What it covers |
+|---|---|
+| [`V2-MIGRATION.md`](./V2-MIGRATION.md) | The non-custodial v2 plan, and what the Umbra SDK actually supports (source-read) |
+| [`ENGINEERING-REVIEW.md`](./ENGINEERING-REVIEW.md) | Full code + architecture review, verified findings, remediation order |
+| [`STAGING-PROD-SETUP.md`](./STAGING-PROD-SETUP.md) | Environment matrix, boot guards, release/promote flow |
+| `docs.obscurapp.com` | User-facing docs (source in `apps/web/app/docs/`) |
 
 ---
 
 ## Table of contents
 
 1. [What problem this solves](#what-problem-this-solves)
-2. [Quick demo](#quick-demo)
+2. [Trust model](#trust-model--custodial-in-v1)
 3. [Architecture overview](#architecture-overview)
-4. [Umbra integration — deep dive](#umbra-integration--deep-dive)
-   - [Identity and key derivation](#1-identity-and-key-derivation)
-   - [Subject registration on Umbra](#2-subject-registration-on-umbra)
-   - [Direct deposits — treasury → encrypted balance](#3-direct-deposits--treasury--encrypted-balance)
-   - [Mixer transfers — agent → merchant (Path B)](#4-mixer-transfers--agent--merchant-path-b)
-   - [Receiver claim daemon](#5-receiver-claim-daemon)
-   - [Encrypted balance reads](#6-encrypted-balance-reads)
-   - [Withdrawals](#7-withdrawals)
-   - [Reconciliation](#8-reconciliation)
-5. [End-to-end flows](#end-to-end-flows)
+4. [The money flow, end to end](#the-money-flow-end-to-end)
+5. [Umbra integration](#umbra-integration)
 6. [The two SDKs](#the-two-sdks)
 7. [Repo structure](#repo-structure)
 8. [Running locally](#running-locally)
 9. [Security model](#security-model)
 10. [Known limitations](#known-limitations)
-11. [Hackathon submission](#hackathon-submission)
 
 ---
 
 ## What problem this solves
 
-x402 is a recently-popular HTTP standard for pay-per-call APIs: a merchant returns `402 Payment Required` with a payment challenge, the agent pays on-chain, retries with proof, gets the resource. It's a clean rail. But the on-chain settlement is a public SPL transfer — every observer sees who paid whom and how much.
+x402 is an HTTP standard for pay-per-call APIs: a merchant returns `402 Payment Required` with a payment challenge, the agent pays on-chain, retries with proof, gets the resource. Clean rail — but settlement is a public SPL transfer, so every observer sees who paid whom and how much.
 
-For agents that pay across hundreds of merchants per day (data feeds, LLM inference, MCP servers, paid scrapers), this leaks:
+For agents paying across hundreds of merchants a day (data feeds, LLM inference, MCP servers, paid scrapers), that leaks **strategy** (competitors can map API consumption), **volume** (amounts are public), and **counterparties** (the agent↔merchant graph is on-chain).
 
-- **Strategy** — competitors can map an agent's API consumption.
-- **Volume** — payment amounts are public.
-- **Counterparties** — the social graph of agent ↔ merchant relationships is on-chain.
+**Obscura replaces the public SPL transfer with a confidential Umbra mixer transfer.** Same x402 surface, same integration ergonomics. But:
 
-**Obscura replaces the public SPL transfer in x402 with a confidential Umbra mixer transfer.** Same x402 protocol surface, same merchant integration ergonomics. But:
-
-- The agent's actual wallet **is never on-chain** — payments come from its derived Umbra encrypted account (ETA).
-- The payment amount **is encrypted** — the on-chain UTXO commitment hides it.
-- The link between sender ETA and receiver ETA **goes through the mixer commitment tree** — even an observer who indexes Umbra accounts cannot pair sender and receiver.
-- Merchant earnings settle into **their own encrypted balance** — only the merchant can decrypt their books.
-
-The Obscura backend is the only party that ever sees plaintext amounts, and it's the agent operator's own backend. Third parties — including Umbra itself, the relayer, and the indexer — see only commitments and ZK proofs.
+- The agent's wallet **is never on-chain** — payments come from its derived Umbra encrypted account (ETA).
+- The amount **is encrypted** — the on-chain UTXO commitment hides it.
+- Sender and receiver are separated by the **mixer commitment tree** — even an observer indexing Umbra accounts cannot pair them.
+- Merchant earnings settle into **their own encrypted balance**.
 
 ### Trust model — custodial in v1
 
-Obscura is a **custodial wallet** in v1: the operator (this backend) holds the master seed from which every agent and merchant Umbra keypair is derived, decrypts encrypted balances locally, and signs every payment. The operator therefore *can* see plaintext amounts and the full agent↔merchant graph.
+Obscura is a **custodial wallet** in v1. The operator holds one master seed (`UMBRA_AGENT_SEED_SECRET`) from which every agent and merchant Umbra keypair is derived, decrypts encrypted balances locally, and signs every payment. The operator therefore *can* see plaintext amounts and the full agent↔merchant graph.
 
-The privacy guarantee is *against everyone else* — chain observers, Umbra itself, the relayer, the indexer, and other Obscura users — not against the operator. This is the right shape for a hosted SaaS where the operator is already trusted with the agent's API keys and budget caps; it is not the right shape for adversarial-operator threat models.
+**The privacy guarantee is against everyone else** — chain observers, Umbra itself, the relayer, the indexer, and other Obscura users — **not against the operator.**
 
-v2 splits this: clients hold their own Umbra keys client-side, and Obscura becomes a routing + scanning service that never sees plaintext. The current SDK surface is designed to make that migration a swap of where `deriveKeypair` runs, not a rewrite.
-
----
-
-## Quick demo
-
-- **Live demo:** [`https://obscurapp.com/demo`](https://obscurapp.com/demo) — judge clicks one button to fire a real x402 transaction on Solana devnet via the Umbra mixer, watches each step stream live, gets a Solscan link to verify on-chain.
-- **Agent SDK demo:** `apps/demo-agent/` — a small Node script that loops forever (Ctrl-C to stop), hitting `apps/demo-merchant-news/` once every ~25s with a mix of `/headlines` ($0.005), `/article/:id` ($0.010), and an occasional `/digest` ($0.015). Run end-to-end via `pnpm dev:demo` + `cd apps/demo-agent && pnpm start`.
-- **Demo video:** *(submitted alongside this README)*
+v2 removes that. Umbra derives its master seed from a *wallet signature*, so going non-custodial is fundamentally a signer swap, and a merchant holding its own key can decrypt the note and verify a payment without trusting anyone. See [`V2-MIGRATION.md`](./V2-MIGRATION.md).
 
 ---
 
@@ -74,560 +58,135 @@ v2 splits this: clients hold their own Umbra keys client-side, and Obscura becom
 ```
                          ┌─────────────────────────────────────┐
                          │            HUMANS                   │
-                         │                                     │
                          │  agent-developer ──┐                │
-                         │                    │                │
                          │              merchant ──┐           │
                          └────────────────────┼────┼───────────┘
-                                              │    │
                                               ▼    ▼
    ┌─────────────────────────────────────────────────────────────────┐
    │  OBSCURA WEB APP (apps/web — Next.js 16)                        │
    │                                                                 │
-   │   ─ /dashboard, /agents, /topup, /merchants/* (UI)              │
-   │   ─ /api/agents (provisioning), /api/merchants (provisioning)   │
-   │   ─ /api/topup/session, /api/webhooks/dodo (fiat in)            │
-   │   ─ /api/x402/sign  ◄── HOT PATH for confidential agent pay     │
-   │   ─ /api/cron/claim-daemon  (every 5 min, claims merchant UTXOs)│
-   │   ─ /api/cron/reconcile     (every 5 min, repairs stuck txs)    │
-   │   ─ Drizzle ORM + Neon Postgres (transactions table = audit log)│
+   │   ─ /dashboard, /agents/*, /merchants/* (UI, SIWS wallet auth)  │
+   │   ─ /api/agents, /api/merchants        (provisioning)           │
+   │   ─ /api/webhooks/helius               (direct deposit detect)  │
+   │   ─ /api/x402/sign          ◄── HOT PATH for confidential pay   │
+   │   ─ /api/merchants/me/cashout          (two-step withdrawal)    │
+   │   ─ /api/cron/claim-daemon             (claims merchant notes)  │
+   │   ─ /api/cron/reconcile                (settles + repairs)      │
+   │   ─ /api/cron/monitor                  (stuck-money alerts)     │
+   │   ─ Drizzle + Postgres (transactions table = audit log)         │
    └─────────┬──────────────────┬──────────────────┬─────────────────┘
-             │                  │                  │
              ▼                  ▼                  ▼
    ┌─────────────────┐  ┌────────────────┐  ┌────────────────────────┐
-   │  Solana devnet  │  │ Umbra Indexer  │  │  Umbra Relayer         │
-   │  (Helius RPC)   │  │ (UMBRA_INDEXER_│  │  (UMBRA_RELAYER_URL)   │
-   │   ─ ETA accts   │  │  URL)          │  │   ─ submits claims     │
-   │   ─ mixer tree  │  │  ─ scan UTXOs  │  │     on merchant's      │
-   │   ─ Arcium MPC  │  │  ─ Merkle      │  │     behalf (relayer    │
-   │     callbacks   │  │    proofs      │  │     pays gas, signs)   │
+   │  Solana         │  │ Umbra Indexer  │  │  Umbra Relayer         │
+   │  (Helius RPC)   │  │  ─ scan notes  │  │   ─ pays claim gas +   │
+   │   ─ ETA accts   │  │  ─ Merkle      │  │     signs, so the      │
+   │   ─ mixer tree  │  │    proofs      │  │     merchant key never │
+   │   ─ Arcium MPC  │  │                │  │     appears on-chain   │
    └─────────────────┘  └────────────────┘  └────────────────────────┘
-                                                        ▲
-                                                        │
-                                              ┌─────────┴─────────┐
-                                              │ AGENT SDK         │
-                                              │ (@obscura-app/sdk)│
-                                              │                   │
-                                              │ ─ wraps fetch     │
-                                              │ ─ handles 402     │
-                                              │ ─ posts to        │
-                                              │  /api/x402/sign   │
-                                              └───────────────────┘
-                                                        │
-                                                        ▼
-                                              ┌────────────────────────┐
-                                              │ MERCHANT SDK           │
-                                              │(@obscura-app/merchant- │
-                                              │  sdk)                  │
-                                              │                        │
-                                              │ ─ Express middleware   │
-                                              │ ─ issues 402 challenge │
-                                              │ ─ verifies on-chain    │
-                                              │   via Solana RPC       │
-                                              └────────────────────────┘
 ```
+
+**Scheduling:** a Railway cron service (`services/cron`) pings `/api/cron/*` on a 3-minute tick with a shared Bearer secret.
 
 ---
 
-## Umbra integration — deep dive
+## The money flow, end to end
 
-This is the section the privacy-track judges should read carefully. Every Umbra SDK function we call, where it's called from, and why.
+The vocabulary that makes the rest readable:
 
-The bulk of the Umbra integration lives in **`apps/web/lib/umbra.ts`** (~390 lines). Two carve-outs intentionally import the SDK directly: `apps/web/app/api/cron/claim-daemon/route.ts` (scanner + burner + relayer + claim prover, kept self-contained so the cron has no extra module graph) and `apps/web/app/api/webhooks/dodo/route.ts` (`assertU64` for the deposit amount brand). Anywhere else, fold imports back through `lib/umbra.ts`.
+- **ETA** = Encrypted Token Account. Its *address* is an ordinary Solana pubkey; its *balance* is encrypted on-chain and readable only with the subject's key.
+- **Every subject also has a normal ATA at that same pubkey.** This is the crux: **ATA = the public doormat, ETA = the private vault, same derived keypair.** Money always enters and leaves through the ATA; it is only private while it sits in the ETA.
+- **Treasury** is *not* an Umbra participant. It is a **gas faucet** (and, on devnet only, a test-token faucet). It never holds a user's balance.
+- **Indexer** = read side (scan the tree, fetch Merkle proofs). **Relayer** = write side (pays gas for and signs *claim* transactions). Neither can steal; a hostile relayer can only stall.
 
-### 1. Identity and key derivation
+### Flow 1 — Deposit (public by design)
 
-Umbra requires every participant — agent, merchant, treasury — to have its own keypair. Storing N keypairs alongside N database rows would be a single point of compromise. Instead, we derive every Umbra keypair on demand from a single env-stored master secret.
+1. The user sends USDC to the agent's deposit address. It lands in the agent's **ATA** — visible on-chain.
+2. The Helius webhook (`/api/webhooks/helius`) authenticates, rate-limits, **re-verifies the signature on-chain** (a leaked webhook token still cannot forge a Solana transaction), confirms the balance delta, claims the event in `webhook_log` (unique index = idempotency), and inserts a `pending` deposit row.
+3. **It deliberately does not sweep.** ATA→ETA is a 30s–310s MPC operation and Helius drops any webhook not answered within 1s, then retries and disables the webhook.
+4. `/api/cron/reconcile` owns the sweep (`initiateDepositSweeps`), gated on the real on-chain ATA balance and per-transaction locked.
 
-**File: `apps/web/lib/umbra.ts:81-113`**
+Only the *resulting balance* is private; the deposit itself is public, which is fine — the funding source is public anyway.
+
+### Flow 2 — Payment (the privacy-critical path)
+
+`/api/x402/sign`, called by `@obscura-app/sdk` after a merchant returns 402:
+
+1. Agent API key → agent + budget.
+2. Decode and validate the challenge (canonical-decimal amount, mint must match, network must match the cluster).
+3. Redis in-flight guard: fingerprint dedup + max 3 concurrent per agent.
+4. **`payTo` must be an active registered merchant** — otherwise funds leave into a note nobody can claim.
+5. Lazy monthly budget reset (atomic `UPDATE … WHERE due`, no cron).
+6. Encrypted-balance pre-check (saves a ~20s prove when the agent is broke).
+7. Reserve the idempotency key, then **one DB transaction**: atomic `debitCap` + insert the `pending` spend row.
+8. **The mixer hop** — decrypt the sender balance locally, Groth16 prove, submit the queue transaction, await the Arcium MPC callback. ~10–25s.
+9. Sign an ed25519 **attestation** and return the `umbra-mixer-v1` envelope.
+
+**Settlement classification is the heart of it.** `finalized` → confirmed. `pruned` → nothing moved, refund the cap. Anything else → in flight; **never refund**, because the debit may still land.
+
+**Why the merchant cannot verify on-chain:** because the mixer is doing its job. The queue transaction proves *something* happened, but the amount and recipient are sealed inside the commitment, so there is nothing on-chain to match against. The merchant therefore checks the queue transaction exists and did not error, guards against replay, and verifies **Obscura's signature over the fields the chain cannot show it**. In v1 the attestation *is* the payment proof — which is exactly what makes the design custodial.
+
+### Flow 3 — Claim (how merchants actually get paid)
+
+A note sitting in the mixer tree credits nobody. `/api/cron/claim-daemon` scans per merchant, skips notes already recorded in the claim ledger, and burns the rest **one at a time** (a batch fails wholesale if any nullifier is already spent, so isolating each note stops one spent note poisoning the others), submitted through the relayer so the merchant never appears as fee payer. A fairness cursor (`last_claim_swept_at`, NULLS FIRST) rotates merchants. It refuses to run without Redis, because the per-merchant lock would silently no-op.
+
+### Flow 4 — Cash-out (two steps, and why)
+
+Umbra's direct ETA→ATA withdrawer **can only ever pay the signer's own ATA** — the `destinationAddress` parameter is non-functional in SDK rc.6 and was removed in rc.9. So cash-out is:
+
+- **Step A** — ETA → self-burnable note → scan → burn into the merchant's **own ATA**.
+- **Step B** — ordinary SPL transfer from that ATA → the merchant's payout wallet.
+
+Money is **safe in the own-ATA between the two**, so a step-B failure leaves the payout `pending` (not failed) and reconcile retries it. Two partial unique indexes guard it: same-key dedupe, and **at most one open payout per merchant**.
+
+> Under v2 non-custody, step B disappears entirely — the signer's own ATA *is* the merchant's wallet ATA.
+
+---
+
+## Umbra integration
+
+All `@umbra-privacy/sdk` calls live in **`apps/web/lib/umbra.ts`**, with two deliberate carve-outs: the claim daemon (kept self-contained) and the Helius webhook.
+
+### Identity and key derivation
 
 ```ts
 const DOMAIN_SEPARATOR_PREFIX = "umbra/v1/" as const;
 
-function buildDomainSeparator(subject: "agent" | "merchant"): string {
-  return `${DOMAIN_SEPARATOR_PREFIX}${subject}-signing-key|`;
-}
-
-function deriveSeed(subject, subjectId): Uint8Array {
+function deriveSeed(subject: "agent" | "merchant", subjectId: string): Uint8Array {
   const mac = createHmac("sha256", env.UMBRA_AGENT_SEED_SECRET);
-  mac.update(buildDomainSeparator(subject));
+  mac.update(`${DOMAIN_SEPARATOR_PREFIX}${subject}-signing-key|`);
   mac.update(subjectId);
-  return mac.digest();  // 32 bytes
-}
-
-function deriveKeypair(subject, subjectId): Keypair {
-  return Keypair.fromSeed(deriveSeed(subject, subjectId));
-}
-
-export const deriveAgentEtaAddress = (agentId: string) =>
-  deriveKeypair("agent", agentId).publicKey.toBase58();
-export const deriveMerchantEtaAddress = (merchantId: string) =>
-  deriveKeypair("merchant", merchantId).publicKey.toBase58();
-```
-
-**Why HMAC, not direct hash?** HMAC's key-input separation makes "given subject+ID, produce seed" non-invertible without the master secret. An attacker who breaches our DB and gets every `agentId` cannot reconstruct any keypair without `UMBRA_AGENT_SEED_SECRET`.
-
-**Why domain separation by subject type?** `agents.id` and `merchants.id` are both UUIDs from independent generators. Without domain separation, a deliberate-collision attack (engineer two records that hash to the same seed) would let one party spend from another's encrypted balance. The `umbra/v1/agent-signing-key|` vs `umbra/v1/merchant-signing-key|` prefix prevents collision.
-
-**Why version `v1`?** Bumping to `v2` rotates every key. We never plan to do this in production, but the migration plan exists.
-
-The derived `etaAddress` is the **on-chain Solana pubkey** of the subject's Umbra account. It's persisted in the `agents.eta_address` and `merchants.eta_address` columns, but only as a cache — the truth is always re-derivable.
-
-### 2. Subject registration on Umbra
-
-Before a subject can deposit, send, or receive anything, it must be registered on Umbra in **two simultaneous modes**:
-
-- **`confidential: true`** — creates the X25519 key needed for direct deposits and decryption of the subject's own encrypted balance.
-- **`anonymous: true`** — registers the user commitment used by the mixer. **Required on both sender AND receiver** before any ETA→ETA mixer transfer.
-
-We discovered the dual-mode requirement empirically — the SDK throws Umbra error `18003` (`ENCRYPTED_USER_ACCOUNT_IS_ACTIVE_FOR_ANONYMOUS_USAGE_BIT_MUST_BE_SET`) without `anonymous: true` set on both ends.
-
-**File: `apps/web/lib/umbra.ts:218-236`**
-
-```ts
-import {
-  getUserRegistrationFunction,
-} from "@umbra-privacy/sdk/registration";
-import {
-  getUserRegistrationProver,
-} from "@umbra-privacy/sdk/zk-prover";
-
-export async function registerSubjectOnUmbra(
-  subject: UmbraSubject,
-  subjectId: string,
-): Promise<string[]> {
-  const client = await buildSubjectUmbraClient(subject, subjectId);
-  const register = getUserRegistrationFunction(
-    { client },
-    { zkProver: getUserRegistrationProver() },
-  );
-  const signatures = await register({ confidential: true, anonymous: true });
-  return signatures.map((s) => String(s));
+  return mac.digest(); // 32 bytes
 }
 ```
 
-The anonymous step requires a Groth16 ZK proof — supplied by `getUserRegistrationProver()` from `@umbra-privacy/sdk/zk-prover`. Cold-cache prove time on a laptop: ~30s. Warm: ~5s. Idempotent on re-call: the SDK reads the on-chain status bits per step and skips work that's already done.
+**Why HMAC, not a plain hash?** Key/input separation makes "given subject+ID, produce seed" non-invertible without the master secret. An attacker with the whole database still cannot reconstruct a keypair.
 
-**Where this is called from:**
+**Why domain separation by subject type?** `agents.id` and `merchants.id` are UUIDs from independent generators; the prefix prevents a deliberate-collision attack from letting one party spend from another's balance.
 
-- `apps/web/app/api/agents/route.ts` — agent creation flow
-- `apps/web/lib/merchants.ts` — merchant provisioning (`createMerchantWallet`)
+> **INVARIANT:** Umbra derives all decryption keys from this signer's **ed25519 signature**. Signing must stay deterministic forever, or every encrypted balance is lost. This is also why the seed is effectively un-rotatable.
 
-Before registering, we lazy-fund the subject's derived address with ~0.05 SOL from the treasury so it can pay its own three registration transactions. See `fundSubjectAddressIfNeeded` (`apps/web/lib/umbra.ts:251-273`).
+### Registration
 
-### 3. Direct deposits — treasury → encrypted balance
+Every subject registers in **two modes at once** — `confidential: true` (X25519 key for deposits and balance decryption) and `anonymous: true` (the user commitment the mixer needs). Both are required on sender *and* receiver; without `anonymous` the SDK throws Umbra error `18003`. The anonymous step needs a Groth16 proof (~30s cold, ~5s warm) and is idempotent on re-call.
 
-When a user tops up their agent via Dodo (fiat → INR → USDC equivalent), the Dodo webhook handler receives `payment.succeeded`, parses the metadata, and calls our deposit helper to credit the agent's encrypted balance.
+Before registering, the subject is lazily funded with ~0.05 SOL from the treasury so it can pay for its own registration transactions. A reserve floor stops that faucet being an unbounded sybil drain.
 
-**Why this changed under v5:** the treasury is no longer used as the Umbra depositor. The treasury's encrypted account was registered under SDK v4, and v5's `assertUserAccountKeyConsistency` rejects v4-registered subjects with a `KeyConsistencyError`. So the deposit is now split into two ordinary moves:
+### Path A vs Path B
 
-1. A **plain SPL token transfer** of the stablecoin from the treasury's ATA to the **subject's** ATA. This is an ordinary token move — no Umbra key check is involved.
-2. The **subject self-deposits** ATA → its own ETA via `getATAIntoETADirectDepositorFunction`, using the subject's *own* Umbra client. The subject is registered under v5, so its key-consistency check passes.
-
-**File: `apps/web/lib/umbra.ts` (`depositTreasuryToEncryptedAccount`)**
-
-```ts
-import {
-  getATAIntoETADirectDepositorFunction,
-} from "@umbra-privacy/sdk/deposit";
-
-export async function depositTreasuryToEncryptedAccount(input: {
-  subject: UmbraSubject;
-  subjectId: string;
-  amountMicros: bigint;
-}): Promise<DepositResult> {
-  // 1. Plain SPL transfer: treasury ATA → subject ATA (no Umbra key check).
-  await transferStablecoinToSubjectAta(input.subject, input.subjectId, input.amountMicros);
-
-  // 2. Subject self-deposits ATA → its own ETA (subject is v5-registered).
-  const client = await buildSubjectUmbraClient(input.subject, input.subjectId);
-  const deposit = getATAIntoETADirectDepositorFunction({ client });
-  const result = await deposit(
-    address(getStablecoinMint().toBase58()),
-    input.amountMicros as U64,
-  );
-  return result;
-}
-```
-
-This is still a **direct deposit** — the deposit event is publicly visible on chain (sender, recipient, mint, gross amount), but the resulting encrypted balance value is hidden. The trade-off: the top-up source (Dodo → treasury) is naturally public anyway because it touches fiat-to-crypto rails; only the agent's *spending pattern* needs hiding. (The dead `getTreasuryUmbraClient`/`buildTreasuryUmbraClient` helpers were removed in the v5 migration, since the treasury is no longer an Umbra depositor.)
-
-**Caller:** `apps/web/app/api/webhooks/dodo/route.ts` (the Dodo `payment.succeeded` handler).
-
-The returned `DepositResult` carries:
-- `queueSignature` — the Solana tx that submitted the deposit
-- `callbackSignature` — Arcium MPC's confirmation tx (when finalized)
-- `callbackStatus` — `"finalized"` is the only success state
-
-We persist all three on the corresponding `transactions` row (`kind='topup'`).
-
-> **v4 → v5 key incompatibility.** Any Umbra subject registered under SDK v4 — old agents, the treasury's own encrypted account, old merchants — cannot be operated on by v5: v5's `assertUserAccountKeyConsistency` rejects them with a `KeyConsistencyError`, and existing v4 encrypted balances are not readable by v5. Such subjects must be re-provisioned (freshly registered) under v5. Two devnet helper scripts support this: `apps/web/scripts/deposit-to-agent.ts` (fund an agent: treasury SPL-transfer → agent self-deposit) and `apps/web/scripts/provision-merchant.ts` (register a fresh v5 merchant + insert its DB row).
-
-### 4. Mixer transfers — agent → merchant (Path B)
-
-This is the **hot path** — what runs every time an agent pays a merchant via x402.
-
-There are two paths Umbra exposes for ETA → ETA confidential transfer:
-
-| Path | What | Privacy | Why we picked Path B |
+| Path | What | Privacy | Verdict |
 |---|---|---|---|
-| **A** | Direct ETA → ETA via codama-level instruction | Tier-2 (sender / recipient pubkeys still linkable on-chain) | 24-account manual wiring; SDK does not expose a high-level helper |
-| **B** | Sender → mixer commitment tree → recipient claims | **Tier-1** (sender + recipient unlinkable through the mixer) | Cleanest helpers; strictly stronger privacy; aligns with the privacy-track thesis |
+| **A** | Direct ETA→ETA transfer (`getTransferorFunction`) | Tier-2 — sender/recipient remain linkable | Rejected: linkable defeats the thesis |
+| **B** | Sender → mixer commitment tree → recipient claims | **Tier-1** — unlinkable through the mixer | **Chosen** |
 
-Latency cost of Path B: ~10–25s per transfer (Groth16 prove + Arcium MPC callback). Acceptable for x402 single-call payments (which typically deliver multi-second-of-LLM-work APIs anyway), unsuitable for sub-cent streaming.
+Path B costs ~10–25s per transfer (Groth16 + Arcium MPC) plus an async claim. Acceptable for x402 calls that already deliver multi-second work; unsuitable for sub-cent streaming.
 
-**File: `apps/web/lib/umbra.ts:462-504`**
-
-```ts
-import {
-  getETAIntoReceiverBurnableStealthPoolNoteCreatorFunction,
-} from "@umbra-privacy/sdk/deposit";
-import {
-  getETAIntoStealthPoolNoteCreatorProver,
-} from "@umbra-privacy/sdk/zk-prover";
-
-export async function createReceiverClaimableUtxo(input: {
-  fromSubject: UmbraSubject;
-  fromSubjectId: string;
-  recipientEtaAddress: string;
-  amountMicros: bigint;
-}): Promise<CreateUtxoFromEncryptedBalanceResult> {
-  const client = await buildSubjectUmbraClient(
-    input.fromSubject,
-    input.fromSubjectId,
-  );
-  const zkProver = getETAIntoStealthPoolNoteCreatorProver();
-  const createUtxo = getETAIntoReceiverBurnableStealthPoolNoteCreatorFunction(
-    { client },
-    { zkProver },
-  );
-  const result = await createUtxo({
-    amount: input.amountMicros as U64,
-    destinationAddress: address(input.recipientEtaAddress),
-    mint: address(getStablecoinMint().toBase58()),
-  });
-  return result;
-}
-```
-
-The function:
-1. Decrypts the sender's encrypted balance locally (X25519 key, no MPC).
-2. Generates a Groth16 proof that the sender has enough balance and the new commitment is well-formed (~10s warm, ~30s cold).
-3. Submits the queue transaction — encrypted balance debit + UTXO insertion.
-4. Waits for Arcium MPC to validate and emit a callback transaction.
-5. Returns `{ proofSignature, queueSignature, callbackSignature, callbackStatus }`.
-
-**Caller:** `apps/web/app/api/x402/sign/route.ts:259` — the x402 payment-signing route.
-
-**Critical contract:** we refuse to issue the agent's `umbra-mixer-v1` payment header unless `callbackStatus === "finalized"` (`apps/web/app/api/x402/sign/route.ts:290-305`). A non-finalized callback means the encrypted balance debit may have landed but Arcium hasn't confirmed; the cap is left incremented (so the agent can't double-spend), the row stays `pending`, and the reconciler later resolves it.
-
-### 5. Receiver claim daemon
-
-UTXOs sitting in the mixer tree don't automatically credit the recipient — the recipient must scan and claim them. The Obscura backend runs this on the merchant's behalf via a scheduled cron service.
-
-**Files involved:**
-- `apps/web/lib/umbra.ts:518-605` — scan + claim helpers
-- `apps/web/app/api/cron/claim-daemon/route.ts` — the cron entrypoint
-
-#### Scan: walk the mixer tree, find UTXOs addressed to this merchant
-
-**`apps/web/lib/umbra.ts:518-553`**
-
-```ts
-import { getBurnableStealthPoolNoteScannerFunction } from "@umbra-privacy/sdk/burn";
-
-export async function scanReceiverClaimableUtxos(input: {
-  subject: UmbraSubject;
-  subjectId: string;
-}) {
-  const client = await buildSubjectUmbraClient(input.subject, input.subjectId);
-  const scan = getBurnableStealthPoolNoteScannerFunction({ client });
-  const result = await scan();   // zero-arg in v5: scans the whole tree
-  return {
-    received: result.etaToStealthPoolReceiverBurnable,
-    scannedTrees: result.scannedTrees,
-  };
-}
-```
-
-The scanner walks the on-chain mixer tree, decrypting commitment leaves with the merchant's key. In v5 `scan()` is **zero-arg** — it scans the full tree and returns categorized notes: `etaToStealthPoolReceiverBurnable`, `ataToStealthPoolReceiverBurnable`, `etaToStealthPoolSelfBurnable`, `ataToStealthPoolSelfBurnable`, a `networkBalance…` summary, and `scannedTrees`. We use only `etaToStealthPoolReceiverBurnable` — notes addressed to this merchant via the receiver-burnable path. The self-burnable and ATA variants are ignored.
-
-#### Claim: produce ZK proof and submit through the relayer
-
-**`apps/web/lib/umbra.ts:564-605`**
-
-```ts
-import { getUmbraRelayer } from "@umbra-privacy/sdk";
-import {
-  getReceiverBurnableStealthPoolNoteIntoETABurnerFunction,
-} from "@umbra-privacy/sdk/burn";
-import {
-  getClaimReceiverClaimableUtxoIntoEncryptedBalanceProver,
-} from "@umbra-privacy/sdk/zk-prover";
-
-export async function claimReceiverClaimableUtxos(input: {
-  subject: UmbraSubject;
-  subjectId: string;
-  utxos: readonly ScannedUtxoData[];
-}): Promise<ClaimUtxoIntoEncryptedBalanceResult> {
-  const client = await buildSubjectUmbraClient(input.subject, input.subjectId);
-  const relayer = getUmbraRelayer({ apiEndpoint: env.UMBRA_RELAYER_URL });
-  const zkProver = getClaimReceiverClaimableUtxoIntoEncryptedBalanceProver();
-  const claim = getReceiverBurnableStealthPoolNoteIntoETABurnerFunction(
-    { client },
-    {
-      fetchBatchMerkleProof: client.fetchBatchMerkleProof,
-      zkProver,
-      relayer: {
-        submitBurn: relayer.submitClaim,
-        pollBurnStatus: relayer.pollClaimStatus,
-        getRelayerAddress: relayer.getRelayerAddress,
-      },
-    },
-  );
-  const result = await claim(input.utxos);
-  return result;
-}
-```
-
-The relayer is critical here: **it pays the on-chain claim fee + signs the claim transaction.** The merchant's wallet never appears as fee payer on chain. This keeps the merchant's actual wallet off the on-chain trail entirely — only the encrypted balance accumulates, and only the merchant can decrypt it.
-
-The Groth16 prove time per claim is ~30s. The cron runs every 5 minutes and processes up to 2 merchants per invocation (bounded so a single claim run stays well under the deadline cap). On-demand `curl` against the same endpoint with `Authorization: Bearer $CRON_SECRET` is how we make the merchant dashboard tick instantly during a live demo.
-
-#### The cron service
-
-**`apps/web/app/api/cron/claim-daemon/route.ts`** — gated by `cronAuthGuard` (Bearer token), runs every 5 minutes. Pseudocode:
-
-```ts
-const merchants = await db.select().from(merchants)
-  .where(eq(merchants.umbraStatus, "active"))
-  .limit(2);
-
-for (const m of merchants) {
-  const client = await buildSubjectUmbraClient("merchant", m.id);
-  const scanResult = await scan();  // zero-arg: scans whole tree; nullifier check filters spent notes
-  const received = scanResult.etaToStealthPoolReceiverBurnable;
-  if (received.length === 0) continue;
-  await burn(received);
-}
-```
-
-Notes on this implementation:
-
-- **No persistent scan cursor (v1).** The v5 scanner is zero-arg and scans the whole tree every run; the relayer's nullifier check rejects double-claims, so correctness holds and we trade a few redundant seconds for zero infra. A persistent cursor is listed in Known limitations.
-- **Idempotency.** Submitting the same UTXO claim twice fails on-circuit at the second submission. Safe under cold-start retries.
-
-### 6. Encrypted balance reads
-
-For the agent dashboard, the agent's encrypted balance is decrypted **locally in the Obscura process** using the X25519 key. No MPC round-trip — fast.
-
-**File: `apps/web/lib/umbra.ts:376-390`**
-
-```ts
-import { getEncryptedBalanceQuerierFunction } from "@umbra-privacy/sdk/query";
-
-export async function getEncryptedBalance(
-  subject: UmbraSubject,
-  subjectId: string,
-): Promise<bigint | null> {
-  const client = await buildSubjectUmbraClient(subject, subjectId);
-  const query = getEncryptedBalanceQuerierFunction({ client });
-  const mintAddr = address(getStablecoinMint().toBase58());
-  const result = await query([mintAddr]);
-  const entry = result.get(mintAddr);
-  if (!entry) return null;
-  if (entry.state === "shared") return BigInt(entry.balance);
-  return null;
-}
-```
-
-The `state === "shared"` check is the SDK's signal that the per-mint encrypted balance account exists, has been funded, and is in a state we can decrypt locally. Other states (`"mxe"`, `"uninitialized"`, `"non_existent"`) all map to "treat as zero" from the dashboard's perspective.
-
-**Callers:**
-
-- `apps/web/app/api/x402/sign/route.ts:180` — pre-flight balance check before the expensive mixer prove. Saves ~20s when the agent simply doesn't have funds.
-- `apps/web/app/api/agents/[id]/balance/route.ts` — dashboard live-balance polling.
-
-### 7. Withdrawals
-
-Withdrawals move funds from a subject's encrypted balance back to a public SPL token account, via Umbra's `getEncryptedBalanceToPublicBalanceDirectWithdrawerFunction`. Like deposits, this is a *direct* (non-mixer) operation — the withdrawal event is publicly visible on chain, only the prior encrypted balance state stays hidden. That trade-off is fine for end-of-day cash-out: by the time the merchant withdraws, the per-call payment graph is already protected.
-
-**Status: not wired in v1.** When merchant cash-out ships, this becomes a ~15-line wrapper around `getEncryptedBalanceToPublicBalanceDirectWithdrawerFunction` following the same `(client, address, mint, amountMicros)` shape as deposits. Operator emergency drains today use a one-off script against the SDK directly.
-
-### 8. Reconciliation
-
-Some Umbra mixer transfers will resolve in an indeterminate state — queue tx landed, MPC callback didn't fire within the SDK's monitor window. We can't tell from inside the SDK whether the encrypted balance debit happened. We CAN check the queue tx's success on-chain via Helius RPC.
-
-**File: `apps/web/app/api/cron/reconcile/route.ts`** — runs every 5 minutes.
-
-```ts
-// Pull pending spend rows older than 120s but younger than 24h
-const candidates = await db.select(...).from(transactions).where(
-  status='pending' AND kind='spend' AND queue_signature IS NOT NULL
-  AND callback_signature IS NULL
-);
-
-for (const row of candidates) {
-  const txInfo = await connection.getTransaction(row.queueSignature);
-  if (!txInfo) continue;  // not yet visible — try next tick
-  if (txInfo.meta?.err) {
-    // queue tx failed → mark failed + revert cap
-  } else {
-    // queue tx succeeded → mark confirmed
-  }
-}
-```
-
-This is **not** an Umbra SDK call — it's a Solana RPC call to verify the queue tx — but it's part of how we keep the off-chain audit log (`transactions` table) consistent with Umbra's on-chain state.
-
----
-
-## End-to-end flows
-
-### Flow 1 — User onboarding (one-time, per agent)
-
-```
-USER                    OBSCURA WEB                SOLANA / UMBRA
-  │                          │                            │
-  │  1. Sign in (NextAuth)   │                            │
-  │ ────────────────────────►│                            │
-  │                          │                            │
-  │  2. Create agent         │                            │
-  │ ────────────────────────►│                            │
-  │                          │  3. deriveAgentEtaAddress  │
-  │                          │     (HMAC + master seed)   │
-  │                          │                            │
-  │                          │  4. fundSubjectAddress     │
-  │                          │ ──────────────────────────►│  (treasury sends ~0.05 SOL)
-  │                          │                            │
-  │                          │  5. registerSubjectOnUmbra │
-  │                          │     {confidential, anon}   │
-  │                          │ ──────────────────────────►│  (Groth16 prove + 3 txs)
-  │                          │                            │
-  │                          │  6. INSERT agents +        │
-  │                          │     budgets + api_keys     │
-  │  7. API key revealed once│                            │
-  │◄─────────────────────────│                            │
-  │                          │                            │
-```
-
-### Flow 2 — Top-up (fiat → encrypted balance)
-
-```
-USER         OBSCURA WEB           DODO              SOLANA / UMBRA
-  │              │                  │                      │
-  │  1. /topup   │                  │                      │
-  │ ────────────►│                  │                      │
-  │              │  2. Create Dodo  │                      │
-  │              │  checkout session│                      │
-  │              │ ────────────────►│                      │
-  │              │ ◄────checkout url│                      │
-  │ ◄────────────│                  │                      │
-  │              │                  │                      │
-  │ ── pays in UPI/card via Dodo ──►│                      │
-  │              │                  │                      │
-  │              │ ◄─ payment.succeeded webhook            │
-  │              │  3. depositTreasuryToEncryptedAccount   │
-  │              │ ──────────────────────────────────────►│
-  │              │                            (queue tx + Arcium callback)
-  │              │ ◄───── DepositResult (queueSig + callbackSig + status) ───
-  │              │                  │                      │
-  │              │  4. INSERT transactions(kind='topup',   │
-  │              │       status='confirmed', sigs)         │
-  │              │                  │                      │
-  │  5. Dashboard reads encrypted balance                  │
-  │     via getEncryptedBalance → shows new amount         │
-  │ ◄────────────│                  │                      │
-```
-
-### Flow 3 — Agent pays merchant (the privacy-critical path)
-
-```
-AGENT CODE      AGENT SDK    OBSCURA WEB    UMBRA / SOLANA    MERCHANT API
-                                                              (with merchant SDK)
-    │                │             │              │              │
-    │ agent.fetch    │             │              │              │
-    │  (merchantUrl) │             │              │              │
-    │ ──────────────►│             │              │              │
-    │                │  1. GET (merchantUrl)                    │
-    │                │ ────────────────────────────────────────►│
-    │                │                            ┌────────────│
-    │                │                            │ no payment │
-    │                │                            │ → 402 +    │
-    │                │ ◄──────────────────────────│ x402       │
-    │                │                            │ challenge  │
-    │                │                                          │
-    │                │  2. POST /api/x402/sign                  │
-    │                │     (Bearer api-key)                     │
-    │                │ ───────────►│              │              │
-    │                │             │ ─ atomic cap-check         │
-    │                │             │ ─ getEncryptedBalance      │
-    │                │             │   (precheck)               │
-    │                │             │ ─ insert pending tx        │
-    │                │             │ ─ createReceiverClaimable  │
-    │                │             │   Utxo:                    │
-    │                │             │ ────────────►│ Groth16     │
-    │                │             │              │ prove ~10s  │
-    │                │             │              │ → queue tx  │
-    │                │             │              │ → MPC       │
-    │                │             │              │   callback  │
-    │                │             │ ◄────────────│ finalized   │
-    │                │             │ ─ update tx confirmed       │
-    │                │             │ ─ encode umbra-mixer-v1    │
-    │                │             │   envelope                 │
-    │                │ ◄paymentSig │              │              │
-    │                │                                          │
-    │                │  3. GET (merchantUrl)                    │
-    │                │     PAYMENT-SIGNATURE: <umbra-mixer-v1 envelope>│
-    │                │ ────────────────────────────────────────►│
-    │                │                            ┌────────────│
-    │                │                            │ verify     │
-    │                │                            │ envelope   │
-    │                │                            │ on-chain   │
-    │                │                            │ via RPC:   │
-    │                │                            │  ─ queueSig│
-    │                │                            │  ─ payTo== │
-    │                │                            │    self    │
-    │                │                            │  ─ asset   │
-    │                │                            │  ─ replay  │
-    │                │                            │    window  │
-    │                │ ◄──────────────────────────│ 200 + body │
-    │ ◄ Response ────│                                          │
-    │  (json)        │                                          │
-```
-
-Some time later (within 5 minutes, or on-demand via authenticated `curl` for live demos):
-
-```
-CRON                      OBSCURA WEB            UMBRA INDEXER         UMBRA RELAYER
-                                                                       (devnet relayer)
-     │                          │                       │                    │
-     │ ─ every 5 min ───────────►/api/cron/claim-daemon │                    │
-     │                          │                       │                    │
-     │                          │ for active merchants: │                    │
-     │                          │  scanReceiverClaimable│                    │
-     │                          │ ──────────────────────►                    │
-     │                          │ ◄──────  UTXOs received                    │
-     │                          │  claimReceiverClaimable                    │
-     │                          │ ─ Groth16 claim proof ~30s                 │
-     │                          │ ─ submit batch ─────────────────────────►  │
-     │                          │ ◄────────────────────── relayer pays gas + │
-     │                          │                         signs claim tx     │
-     │                          │     ↳ merchant's encrypted balance         │
-     │                          │       credited on chain                    │
-```
-
-### Flow 4 — Merchant withdraws (planned)
-
-Not implemented in v1. The flow will call Umbra's `getEncryptedBalanceToPublicBalanceDirectWithdrawerFunction` to move from the merchant's encrypted balance to a public SPL ATA, then a separate fiat off-ramp handles local-currency delivery.
+> Note: the SDK *does* expose a high-level Path A helper. Path B is chosen on privacy grounds, not for lack of an alternative.
 
 ---
 
 ## The two SDKs
 
 ### `@obscura-app/sdk` — for agent developers
-
-5-line integration. Wraps `fetch`, handles 402 transparently.
 
 ```ts
 import { Obscura } from "@obscura-app/sdk";
@@ -638,21 +197,11 @@ const agent = new Obscura({
 });
 
 const res = await agent.fetch("https://news-api.com/headlines");
-const json = await res.json();
 ```
 
-What it does internally:
-1. First fetch — if response isn't 402, return as-is.
-2. On 402, read `PAYMENT-REQUIRED` header.
-3. POST to `${baseUrl}/api/x402/sign` with the challenge + Bearer api-key.
-4. Receive base64 `umbra-mixer-v1` envelope.
-5. Retry the original fetch with `PAYMENT-SIGNATURE: <envelope>`.
-
-Public surface: `Obscura`, `ObscuraError`, `ObscuraErrorCode`, `ObscuraOptions`. Errors carry typed codes (`over_cap`, `insufficient_funds`, `signing_failed`, `network_error`, `timeout`, etc.). Auto-retry policy: exponential backoff on transient errors only; terminal errors (`over_cap`, `conflict`, `invalid_token`, `signing_failed`, `timeout`) fail fast — the last two are terminal because the in-flight request may have already initiated an on-chain transfer and a retry would risk a second debit.
+Wraps `fetch`. On 402 it reads `PAYMENT-REQUIRED`, posts to `/api/x402/sign` with a per-payment idempotency key, and retries with `PAYMENT-SIGNATURE`. Errors carry typed codes; terminal codes (`over_cap`, `conflict`, `signing_failed`, `timeout`, `network_error`, …) fail fast, because the in-flight request may already have moved money.
 
 ### `@obscura-app/merchant-sdk` — for API sellers
-
-3-line integration with Express:
 
 ```ts
 import express from "express";
@@ -660,9 +209,7 @@ import { obscura } from "@obscura-app/merchant-sdk";
 
 const pay = obscura({
   merchantEtaAddress: process.env.MERCHANT_ETA_ADDRESS!,
-  obscuraAttestationPublicKey: process.env.OBSCURA_ATTESTATION_PUBKEY!,
   network: "solana-devnet",
-  rpcUrl: process.env.HELIUS_RPC_URL,
 });
 
 const app = express();
@@ -671,17 +218,9 @@ app.get("/article/:id", pay.charge({ amount: "10000" }), (req, res) => {
 });
 ```
 
-What it does internally:
-1. **No payment header** → respond with 402 + `PAYMENT-REQUIRED` containing the merchant's ETA address as `payTo`.
-2. **Payment header present** → decode the `umbra-mixer-v1` envelope, fetch `queueSignature` via Solana RPC, verify:
-   - The tx came from a registered Umbra subject.
-   - It targets this merchant's ETA address.
-   - The mint matches.
-   - The replay window (5 min default) hasn't elapsed.
-3. On success: attach `X-Payment-Response` settlement header, call `next()`.
-4. On verification fail: 402 + reason.
+The SDK bakes Obscura's attestation public key and the devnet mint per network, so merchants supply only their own ETA address. It issues the 402, then verifies the envelope: field match, attestation signature, replay window, and the queue transaction on-chain. Verification failures answer **400** for a bad envelope and **503** for a transient one (RPC lag, replay store down) — never 402, which would wrongly tell the agent to pay again.
 
-**No facilitator dependency.** Classic x402-solana brokers settlement through a third-party facilitator service that broadcasts the agent's signed SPL transfer. Obscura skips that — by the time the agent presents the envelope, the queue tx is already on chain (the agent's backend awaited Arcium MPC). The merchant verifies the prior settlement; nothing remains to broadcast.
+**No facilitator dependency.** By the time the agent presents the envelope, the queue transaction is already on chain; the merchant verifies prior settlement rather than broadcasting anything.
 
 ---
 
@@ -690,37 +229,26 @@ What it does internally:
 ```
 obscura/
 ├── apps/
-│   ├── web/                          ← main Next.js 16 app (the Obscura backend + UI)
-│   │   ├── app/
-│   │   │   ├── api/
-│   │   │   │   ├── x402/sign/route.ts        ← agent-pay HOT PATH
-│   │   │   │   ├── agents/                   ← agent CRUD
-│   │   │   │   ├── merchants/                ← merchant CRUD
-│   │   │   │   ├── topup/                    ← Dodo checkout flow
-│   │   │   │   ├── webhooks/dodo/route.ts    ← fiat-in webhook
-│   │   │   │   └── cron/
-│   │   │   │       ├── claim-daemon/route.ts ← Umbra mixer claim daemon
-│   │   │   │       └── reconcile/route.ts    ← stuck-tx repair
-│   │   │   ├── (user)/                       ← agent-developer UI
-│   │   │   ├── (merchant)/                   ← merchant UI
-│   │   │   └── demo/                         ← live judge-facing demo
-│   │   ├── lib/
-│   │   │   ├── umbra.ts                      ← all @umbra-privacy/sdk calls
-│   │   │   ├── solana.ts                     ← Helius RPC + treasury helpers
-│   │   │   ├── db.ts + drizzle schema        ← Postgres
-│   │   │   └── ...
-│   │   └── components/                       ← React UI
-│   ├── demo-merchant-news/           ← reference merchant (Express + merchant-sdk)
-│   └── demo-agent/                   ← reference agent (Node + agent-sdk)
+│   ├── web/                       ← Next.js 16 app (backend + UI + docs)
+│   │   ├── app/api/
+│   │   │   ├── x402/sign/         ← agent-pay HOT PATH
+│   │   │   ├── agents/ merchants/ ← provisioning + self-service
+│   │   │   ├── auth/siws/         ← Sign-In-With-Solana
+│   │   │   ├── webhooks/helius/   ← direct-deposit detection
+│   │   │   ├── admin/             ← uncertain-row resolution
+│   │   │   └── cron/              ← claim-daemon · reconcile · monitor
+│   │   ├── app/docs/              ← MDX docs served on docs.obscurapp.com
+│   │   ├── lib/umbra.ts           ← all @umbra-privacy/sdk calls
+│   │   └── tests/                 ← pure cores + pglite integration
+│   ├── demo-merchant-news/        ← reference merchant (Express)
+│   └── demo-agent/                ← reference agent (Node)
 ├── packages/
-│   ├── sdk/                          ← @obscura-app/sdk (agent SDK)
-│   ├── merchant-sdk/                 ← @obscura-app/merchant-sdk (Express middleware)
-│   ├── db/                           ← @obscura-app/db (Drizzle schema + queries)
-│   └── solana/                       ← @obscura-app/solana (web3.js helpers)
-├── scripts/
-│   └── wrap-treasury-sol.ts          ← devnet helper (wrap SOL → WSOL for the test asset)
-├── UMBRA-DEPS.md                     ← peer-dependency pinning notes for @umbra-privacy/*
-└── README.md                         ← this file
+│   ├── sdk/                       ← @obscura-app/sdk
+│   ├── merchant-sdk/              ← @obscura-app/merchant-sdk
+│   ├── db/                        ← Drizzle schema + migrations
+│   └── solana/                    ← web3.js helpers
+├── services/cron/                 ← Railway cron trigger (3-min tick)
+└── scripts/                       ← devnet helpers
 ```
 
 ---
@@ -729,42 +257,37 @@ obscura/
 
 ### Prerequisites
 
-- Node 22+ (`nvm use` reads `.nvmrc`)
-- pnpm 10+
-- A Neon Postgres database (or any Postgres reachable via `DATABASE_URL`)
+- Node 22+ (`nvm use` reads `.nvmrc`), pnpm 10+
+- Postgres (`DATABASE_URL`) — Supabase or any reachable instance
 - A Helius API key (devnet RPC)
-- An Umbra Indexer + Relayer URL (devnet endpoints — request from Umbra Discord)
-- A funded Solana devnet keypair (the "treasury")
+- Umbra indexer + relayer URLs (devnet)
+- A funded Solana devnet keypair (the treasury)
 
 ### Setup
 
 ```bash
-# 1. Install
 pnpm install
+cp .env.example .env      # fill in the values; every var is documented inline
+pnpm db:push              # apply the schema
 
-# 2. Configure
-cp .env.example .env
-# Fill in DATABASE_URL, HELIUS_RPC_URL, TREASURY_SECRET_KEY, UMBRA_*,
-# AUTH_SECRET, AUTH_GOOGLE_ID/SECRET, etc.
-
-# 3. Push schema to your DB
-pnpm db:push
-
-# 4. Wrap some treasury SOL into WSOL (Umbra devnet test asset)
-pnpm umbra:wrap-treasury-sol 1
-
-# 5. Run web + demo merchant in parallel
-pnpm dev:demo
-# → web on :3000, demo-merchant-news on :3001
-
-# 6. In a second terminal, run the demo agent
-cd apps/demo-agent && pnpm start
-# → loops until Ctrl-C, ~25s/cycle, 2-4 paid x402 calls per cycle on devnet
+pnpm dev:demo             # web on :3000, demo merchant on :3001
+cd apps/demo-agent && pnpm start   # loops until Ctrl-C
 ```
 
-### Why WSOL as the demo asset
+Sign-in is **wallet-based (SIWS)** — there is no email/OAuth login. On devnet, creating an agent also drops test dUSDC into it (`AIRDROP_AMOUNT_USDC`, hard-blocked on mainnet in code) so you can exercise deposit → spend → cash-out without a faucet.
 
-Umbra's devnet doesn't currently support arbitrary SPL mints, only WSOL. On mainnet flip the env var `STABLECOIN_MINT` flips back to USDC and `STABLECOIN_DECIMALS` from 9 to 6. The pricing math in `lib/rates.ts` is decimal-naive (assumes 6 decimals) — on mainnet this is correct; on devnet WSOL there's a known cosmetic mismatch ("$5.55 USDC" in UI = `0.00555 WSOL` on chain, both numbers are accurate, just labeled differently). Documented; not a bug.
+### The devnet asset
+
+Devnet uses **dUSDC** (`4oG4sjmopf5MzvTHLE8rpVJ2uyczxfsw2K84SUTpNDx7`), mainnet uses **USDC**. Both are **6-decimal**, so staging rehearses the exact production decimal math. A boot guard refuses to start if the network, cluster and mint disagree.
+
+### Checks
+
+```bash
+pnpm check-types     # tsc across every package
+pnpm lint            # eslint, web + both published SDKs
+pnpm -r test         # 155 tests
+pnpm build           # needs a full env — see .github/workflows/ci.yml
+```
 
 ---
 
@@ -772,58 +295,41 @@ Umbra's devnet doesn't currently support arbitrary SPL mints, only WSOL. On main
 
 ### What we trust
 
-- **The Obscura backend** — we have the master seed, we sign every payment, we write the audit log. This is the operator's own backend, not a third party.
-- **Solana validators** — we trust the chain to deliver the queue + callback transactions.
-- **Arcium MPC** — Umbra's MPC layer validates encrypted state transitions. This is foundational to the mixer's correctness.
-- **`UMBRA_AGENT_SEED_SECRET`** — single critical secret. Lose it and every encrypted balance becomes unrecoverable. Rotate via the `umbra/v1` → `umbra/v2` domain-separator path with a migration job (planned, not built).
+- **The Obscura backend** — holds the master seed, signs every payment, writes the audit log.
+- **Solana validators** and **Arcium MPC** — foundational to the mixer's correctness.
+- **`UMBRA_AGENT_SEED_SECRET`** — the single apex secret. Lose it and every encrypted balance is unrecoverable.
 
 ### What we do NOT trust
 
-- **The Umbra indexer** — used for scanning UTXOs, but we verify Merkle proofs against on-chain state before claiming. A malicious indexer can't credit a UTXO to us that doesn't exist.
-- **The Umbra relayer** — pays gas on the merchant's behalf. Worst case: relayer refuses to submit our claims, claims pile up unclaimed (we re-claim after the relayer recovers). Cannot steal funds.
-- **Helius RPC** — we read state from it, but the merchant SDK independently re-verifies the queue tx via its own RPC connection. RPC failover doesn't compromise correctness.
-- **The agent** — has only an API key, can only spend from its own assigned encrypted balance, can never exceed its monthly cap (atomic Postgres UPDATE).
-- **The merchant** — can only verify that a payment landed for *its own* ETA address. Cannot impersonate other merchants.
+- **The Umbra indexer** — used for scanning, but Merkle proofs are verified against on-chain state.
+- **The Umbra relayer** — pays claim gas. Worst case it refuses and claims pile up. It cannot steal.
+- **Helius RPC** — the merchant SDK independently re-verifies via its own RPC connection.
+- **The agent** — holds only an API key, spends only from its own balance, cannot exceed its cap (atomic Postgres UPDATE).
+- **The merchant** — can only verify payments to its own ETA. Cannot impersonate others.
+- **The webhook sender** — every Helius event is re-verified on-chain before it credits anything.
 
-### Treasury controls (mainnet plan, not on devnet)
+### Boot guards
 
-For mainnet launch the single-keypair treasury splits into:
+The app refuses to start on a mis-wired environment: mainnet with a devnet cluster or mint (and vice versa), production without Redis, production without an alert webhook, or `SKIP_ENV_VALIDATION` set in production.
 
-- **Cold treasury** — Squads 3-of-5 multi-sig, holds most USDC.
-- **Hot operator** — single key, ~1 day of liquidity, signs per-top-up deposits.
+### Treasury controls
 
-Devnet uses a single keypair; test funds, test risk.
+Devnet runs a single keypair with a hard reserve floor. Mainnet splits into a Squads multi-sig cold treasury plus a small hot operator key.
 
 ---
 
 ## Known limitations
 
-These are deliberate v1 trade-offs — implementation paths are clear, deferred to keep the hackathon scope honest.
+Current, verified limitations. The full ranked list with file:line references is in [`ENGINEERING-REVIEW.md`](./ENGINEERING-REVIEW.md).
 
-- **Operator can see plaintext.** Custodial architecture; v2 moves to client-held keys (see [Trust model](#trust-model--custodial-in-v1)).
-- **Merchant withdrawals not wired.** ~15-line wrapper around the Umbra direct-withdraw helper; ships with the post-hackathon cash-out flow.
-- **No persistent scan cursor.** The claim daemon re-scans the mixer tree from `(0, 0)` every run — the relayer's nullifier check guarantees correctness, but each run does redundant work. A Redis cursor closes this.
-- **No claim-daemon distributed lock.** Single-instance runtime keeps concurrent claim attempts from racing; a multi-instance deploy needs a Postgres advisory lock.
-- **Idempotency on the agent-pay endpoint relies on cap counters + uniqueness constraints.** A dedicated client-supplied idempotency-key header would be cleaner than reasoning about `(agent_id, queue_signature)` collisions.
-- **Prover version is implicit.** We pin the SDK, which transitively pins the prover; an explicit prover-version assertion in the `umbra-mixer-v1` envelope would harden against silent drift.
-- **Reconciliation is reactive.** The reconcile cron repairs stuck txs after the fact; a proactive watchdog with metric alerting is post-hackathon.
-- **Treasury is single-keypair on devnet.** Mainnet plan splits into Squads 3-of-5 cold + small hot wallet (see [Security model](#security-model)).
-
----
-
-## Hackathon submission
-
-- **Track:** Umbra Privacy track, Colosseum Solana Frontier Hackathon 2026.
-- **Team:** Solo.
-- **Live demo:** [`https://obscurapp.com/demo`](https://obscurapp.com/demo) — one-button live x402 transaction on Solana devnet via the Umbra mixer. The site root [`obscurapp.com`](https://obscurapp.com) is the marketing landing.
-- **Demo video:** *(linked in the submission form)*.
-- **License:** MIT (`LICENSE`).
-
-### Why this fits the privacy track
-
-Obscura is a vertical application of Umbra to a real, growing rail (x402). Where Umbra ships the cryptographic primitives (encrypted balances + mixer + MPC), Obscura wraps them in two SDKs that turn one HTTP standard (`402 Payment Required`) into a privacy-preserving payment layer for autonomous AI agents. Every Umbra primitive — direct deposits, encrypted balance reads, mixer transfers, receiver claims, withdrawals — is exercised in the agent + merchant flow.
-
-The ETA→ETA mixer path (Path B) is the privacy-critical contribution: x402 by default leaks the agent's spending graph; replacing the public SPL transfer with an Umbra mixer commitment hides it.
+- **Operator can see plaintext.** Custodial by construction; v2 moves to client-held keys.
+- **Payment latency is 10–25s**, dominated by Groth16 + Arcium MPC. This is Umbra's floor, not ours.
+- **No persistent scan cursor.** The claim daemon re-scans the tree each run and relies on a ledger table to avoid re-proving. The SDK ships a store that fixes this properly — see `V2-MIGRATION.md` §4 Stage 1.
+- **Realtime is single-instance.** The SSE event broker is in-process; a second replica would split it.
+- **Helius address registration is O(N) per signup** and not atomic, so it degrades as agent count grows.
+- **Registration runs inline in the HTTP request** (~30s cold Groth16). No job queue yet.
+- **`merchant_apis` is catalog metadata only** — it is not read by the charging path; price comes from `pay.charge({amount})` in the merchant's own code.
+- **Mainnet attestation keyset does not exist yet** — `DEFAULT_MAINNET_ATTESTATION_PUBKEY` is empty in the published merchant SDK.
 
 ---
 

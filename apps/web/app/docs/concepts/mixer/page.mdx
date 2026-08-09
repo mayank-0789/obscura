@@ -97,7 +97,7 @@ program enforced that on-chain.
 | Passive on-chain (Solscan, RPC)  | An mixer program tx exists; its accounts list                        | Sender ETA, recipient ETA, mint, amount    |
 | Indexer access                   | Tree state (commitments, nullifiers as opaque hashes)                | What any commitment decrypts to            |
 | Relayer access                   | Claim batches it processes (proof + nullifier + ciphertext deltas)   | Owner of the destination ETA, amount       |
-| Obscura backend operator         | Plaintext amounts in transient logs (deferred-hardening; see UMBRA-DEPS §7.4) | Same on-chain protections apply otherwise |
+| Obscura backend operator         | Plaintext amounts and the full payer↔merchant graph — it derives every key and signs every payment | Nothing; the operator is trusted in v1 |
 | Subject's own encrypted balance  | Their own balance after decryption with their X25519 key             | Other subjects' balances                   |
 
 The mixer breaks the **sender→recipient on-chain link**. It does not

@@ -11,7 +11,6 @@ const ALLOW = [
   /umbra-mixer-v1/i,
   /@umbra-privacy/i,
   /lib\/umbra/i,
-  /UMBRA-DEPS/i,
   /UMBRA_[A-Z_]+/,
   /umbraStatus/i,
   /etaAddress/i,
