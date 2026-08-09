@@ -108,6 +108,11 @@ export async function GET(req: Request): Promise<Response> {
   let resweepable = 0;
 
   for (const row of candidates) {
+   // Per-row isolation: one bad row must not abort the whole tick. Without this a
+   // single DB error throws out of GET and also skips the payout recovery, deposit
+   // sweeps and re-sweeps that run after this loop. (reconcilePayouts and the sweep
+   // helpers already guard per row; this brings the main loop in line.)
+   try {
     // Orphan pending: inserted but no queue signature, so no on-chain handle.
     // Once aged out, dead-letter to uncertain. Never revert — the mixer call may have fired.
     if (!row.queueSignature) {
@@ -267,6 +272,14 @@ export async function GET(req: Request): Promise<Response> {
       `[cron/reconcile] tx=${row.id} kind=${row.kind} sig=${row.queueSignature.slice(0, 8)}… failed → marked failed + cap reverted`,
     );
     failed += 1;
+   } catch (err) {
+     // Leave the row untouched; the next tick retries it.
+     console.error(
+       `[cron/reconcile] tx=${row.id} recovery threw — left as-is, retries next tick:`,
+       err instanceof Error ? err.message : err,
+     );
+     skipped += 1;
+   }
   }
 
   // Payouts: a crash between the ETA debit and the row update strands 'pending',
