@@ -1,6 +1,6 @@
 # Stage 3 — Merchant non-custody, and the migration of existing balances
 
-> **Status:** design. Nothing built.
+> **Status:** step 1 built and on `staging` (commit `9ec24e9`). Steps 2-6 open.
 > **Written:** 2026-08-09.
 > **Why this is next:** Stage 2 (merchant self-verification) cannot ship before it — a
 > merchant has no key of its own to verify with until this lands. See the stage-order
@@ -194,7 +194,12 @@ All four need devnet, which needs Railway restored.
 
 ## 8. Build order
 
-1. `merchants.legacy_eta_address` + migration status — schema only, no behaviour change
+1. ~~`merchants.legacy_eta_address` + migration status — schema only, no behaviour change~~
+   **DONE** (`9ec24e9`): columns + migration 0020, `lib/merchant-identity.ts` with the union
+   rules, and earnings/history/payment-matching unioned over both addresses. No behaviour
+   change today — `legacy_eta_address` is NULL for every existing merchant. 18 tests.
+   Verified on a real Postgres: keyed on the new address alone a migrated merchant with 5
+   confirmed spends showed 2 calls and 40% of earnings; unioned, correct.
 2. Wallet-derived client construction in the browser, behind a flag, read-only at first
    (derive, display the address, do not move funds)
 3. Route new payments to the wallet identity for migrated merchants
@@ -214,3 +219,19 @@ Steps 1-2 are safe to build now and are testable locally. Steps 3-5 need devnet 
   unresolved double-charge issue recorded in `V2-MIGRATION.md`.
 - **Whether to build Stage 2 at all** — the optimistic-serve alternative in
   `V2-MIGRATION.md` §5b remains undecided and should be argued before Stage 2 starts.
+
+---
+
+## 10. Found while building step 1: `db:migrate` could not bootstrap a fresh database
+
+Not a Stage 3 issue, but it blocked verifying Stage 3 and would have blocked restoring
+staging on Railway. drizzle-orm applies **every pending migration in one transaction**, and
+Postgres rejects use of an enum value added by `ALTER TYPE ... ADD VALUE` in that same
+transaction. Three enums tripped it. Splitting a migration into its own file — which 0011
+explicitly relied on — does not help; it only ever worked because production applies
+migrations one deploy at a time, so the value was already committed.
+
+Fixed in `9ec24e9` by declaring the values at `CREATE TYPE` and making the `ADD VALUE`
+statements idempotent. Both paths verified to produce byte-identical schema (249 lines,
+9 enums, same sort order). `packages/db/tests/migrations-bootstrap.test.ts` prevents
+regression without needing a database.
