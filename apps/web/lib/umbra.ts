@@ -57,6 +57,7 @@ import {
   createPostgresStorageBackend,
   storeNamespace,
 } from "@/lib/umbra-store";
+import { assertMasterSeedSchemeUnchanged } from "@/lib/umbra-master-seed-scheme";
 
 export type UmbraSubject = "agent" | "merchant";
 
@@ -123,6 +124,10 @@ export async function buildSubjectUmbraClient(
   subjectId: string,
   opts: { withStore?: boolean } = {},
 ): Promise<IUmbraClient> {
+  // Fail loudly if an SDK bump changed the consent message: the master seed, and so every
+  // viewing key, derives from a signature over it. Drift leaves the ETA address identical
+  // and every balance reading as EMPTY instead of erroring. Memoised, so ~free per call.
+  assertMasterSeedSchemeUnchanged();
   const signer = await getSubjectSigner(subject, subjectId);
   const args = {
     signer,
