@@ -28,7 +28,6 @@ import {
   getETAIntoSelfBurnableStealthPoolNoteCreatorFunction,
 } from "@umbra-privacy/sdk/deposit";
 import { getEncryptedBalanceQuerierFunction } from "@umbra-privacy/sdk/query";
-import { getETAIntoATAWithdrawerFunction } from "@umbra-privacy/sdk/withdrawal";
 import {
   getBurnableStealthPoolNoteScannerFunction,
   getSelfBurnableStealthPoolNoteIntoATABurnerFunction,
@@ -377,6 +376,21 @@ export async function getEncryptedBalance(
   const entry = result.get(mintAddr);
   if (!entry) return null;
   if (entry.state === "shared") return BigInt(entry.balance);
+  // Every other state returns null, which callers render as "no balance". For
+  // non_existent/uninitialized that is honest — there genuinely is nothing yet. For
+  // "mxe" it is NOT: the funds exist but are under Arcium MPC encryption and cannot be
+  // decrypted client-side, so a subject WITH money would be shown zero with no error.
+  // Nothing in this codebase calls @umbra-privacy/sdk/conversion
+  // (prepareConvertToShared / getNetworkEncryptionToSharedEncryptionConverterFunction),
+  // so an account that ever lands in mxe mode has no recovery path here. Log loudly
+  // rather than let it read as an empty wallet.
+  if (entry.state === "mxe") {
+    console.error(
+      `[umbra/balance] ${subject}=${subjectId} account is in MXE mode — balance exists ` +
+        "but is NOT client-decryptable, and is being reported as null. This needs an " +
+        "MXE→shared conversion (sdk/conversion), which is not implemented.",
+    );
+  }
   return null;
 }
 
@@ -458,39 +472,6 @@ export async function ensureDestinationAta(destinationOwner: string): Promise<vo
     getStablecoinMint(),
     new PublicKey(destinationOwner),
   );
-}
-
-/**
- * Cash-out STEP A: Umbra withdraw ETA → the subject's OWN ATA. The SDK's withdrawer
- * can only pay the signer's own ATA (the `destinationAddress` param is non-functional
- * in rc.6 and removed in rc.9 — devnet-verified). Step B (`sweepOwnAtaToPayout`)
- * delivers to the external payout wallet. Signer pays gas; only `finalized` confirms.
- */
-export async function withdrawEtaIntoOwnAta(input: {
-  subject: UmbraSubject;
-  subjectId: string;
-  amountMicros: bigint;
-}): Promise<MixerSettlement> {
-  const mint = getStablecoinMint();
-  const ownPubkey = deriveKeypair(input.subject, input.subjectId).publicKey;
-  const startedAt = Date.now();
-
-  const client = await buildSubjectUmbraClient(input.subject, input.subjectId);
-  const withdraw = getETAIntoATAWithdrawerFunction({ client });
-  // rc.6 ignores the first arg (funds always go to the signer's ATA); pass the
-  // subject's own address so it's a valid, honest value.
-  const result = await withdraw(
-    address(ownPubkey.toBase58()),
-    address(mint.toBase58()),
-    input.amountMicros as U64,
-  );
-  const settlement = adaptSettlement(result);
-  console.info(
-    `[umbra/withdraw-A] ${input.subject}=${input.subjectId} → own ATA ` +
-      `took=${Date.now() - startedAt}ms queueSig=${settlement.queueSignature} ` +
-      `callbackStatus=${settlement.callbackStatus ?? "(none)"}`,
-  );
-  return settlement;
 }
 
 /**

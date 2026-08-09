@@ -27,7 +27,9 @@ import {
   getETAIntoReceiverBurnableStealthPoolNoteCreatorFunction,
 } from "@umbra-privacy/sdk/deposit";
 import { getEncryptedBalanceQuerierFunction } from "@umbra-privacy/sdk/query";
-import { getETAIntoATAWithdrawerFunction } from "@umbra-privacy/sdk/withdrawal";
+import { getETAIntoSelfBurnableStealthPoolNoteCreatorFunction } from "@umbra-privacy/sdk/deposit";
+import { getClaimSelfClaimableUtxoIntoPublicBalanceProver } from "@umbra-privacy/sdk/zk-prover";
+import { getSelfBurnableStealthPoolNoteIntoATABurnerFunction } from "@umbra-privacy/sdk/burn";
 import {
   getBurnableStealthPoolNoteScannerFunction,
   getReceiverBurnableStealthPoolNoteIntoETABurnerFunction,
@@ -293,15 +295,59 @@ async function main() {
   const merchantEtaBeforeWd = await etaBalance(merchant);
   const merchantSolBeforeWd = await conn.getBalance(merchant.publicKey);
 
-  // STEP A: Umbra withdraw ETA → merchant's OWN ATA (destinationAddress is ignored
-  // by the SDK; funds always land in the signer's ATA — this is the bug we fixed).
-  const withdraw = getETAIntoATAWithdrawerFunction({ client: mc });
-  t = Date.now();
-  const wdRes = await withdraw(
-    address(merchant.publicKey.toBase58()),
-    address(MINT),
-    createU64({ value: WITHDRAW }),
+  // STEP A: ETA → self-burnable note → scan → burn into the merchant's OWN ATA.
+  //
+  // This mirrors lib/umbra.ts:withdrawEtaIntoOwnAtaViaNote, which is what
+  // app/api/merchants/me/cashout actually calls. This probe used to call
+  // getETAIntoATAWithdrawerFunction directly — a path production ABANDONED on
+  // 2026-06-29 (commit 73121e0) because it "finalizes as an Arcium ClaimFailure on
+  // devnet rc.6 and never debits". The probe was last touched 2026-06-26 and was never
+  // brought along, so for six weeks it reported a red herring (#19004) that had nothing
+  // to do with the product. Keep this in step with production.
+  const wdCreateNote = getETAIntoSelfBurnableStealthPoolNoteCreatorFunction(
+    { client: mc },
+    { zkProver: getETAIntoStealthPoolNoteCreatorProver() },
   );
+  const wdRes = await wdCreateNote({
+    amount: createU64({ value: WITHDRAW }),
+    destinationAddress: address(merchant.publicKey.toBase58()),
+    mint: address(MINT),
+  });
+  // A2) scan for that self-note (indexer lag → retry), A3) burn it into the OWN ATA.
+  const wdScan = getBurnableStealthPoolNoteScannerFunction({ client: mc });
+  let selfNotes: unknown[] = [];
+  for (let i = 0; i < 12 && selfNotes.length === 0; i++) {
+    const sc = await wdScan();
+    selfNotes = (sc.etaToStealthPoolSelfBurnable ?? []).map((n) => ({
+      ...n,
+      kind: "self-burnable" as const,
+    }));
+    if (selfNotes.length === 0) await new Promise((r) => setTimeout(r, 5_000));
+  }
+  row("step-A self-notes found", String(selfNotes.length));
+  if (selfNotes.length > 0) {
+    if (!mc.fetchBatchMerkleProof) throw new Error("indexer unreachable");
+    const wdRelayer = getUmbraRelayer({ apiEndpoint: RELAYER });
+    const burnToAta = getSelfBurnableStealthPoolNoteIntoATABurnerFunction(
+      { client: mc },
+      {
+        fetchBatchMerkleProof: mc.fetchBatchMerkleProof,
+        zkProver: getClaimSelfClaimableUtxoIntoPublicBalanceProver(),
+        relayer: {
+          submitBurn: wdRelayer.submitClaim,
+          pollBurnStatus: wdRelayer.pollClaimStatus,
+          getRelayerAddress: wdRelayer.getRelayerAddress,
+        },
+      },
+    );
+    for (const note of selfNotes) {
+      const r = await burnToAta([note] as never);
+      for (const b of r.batches.values()) {
+        row("step-A burn status", `${b.status}${b.failureReason ? ` (${b.failureReason})` : ""}`);
+      }
+    }
+  }
+
   const merchantAta = await getAssociatedTokenAddress(mintPk, merchant.publicKey, false, TOKEN_PROGRAM_ID);
   const ownAtaAfterA = await ataBalance(merchant.publicKey);
   const merchantEtaAfterWd = await etaBalance(merchant);
