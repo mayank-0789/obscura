@@ -56,8 +56,8 @@ export async function registerAgentDepositAddress(
   await appendWatchedAddress(pubkey, "agent deposit");
 }
 
-/** Reconcile webhook drift by adding any missing addresses. Never removes —
- *  a missing wallet is more likely a stale read than an intentional delete. */
+/** Reconcile webhook drift by adding any missing addresses (agents AND merchants).
+ *  Never removes — a missing entry is more likely a stale read than a delete. */
 export type HeliusReconcileResult =
   | { ok: false; reason: "not_configured" }
   | {
@@ -68,7 +68,7 @@ export type HeliusReconcileResult =
       addressesAlreadyPresent: number;
     };
 
-export async function reconcileMerchantPayoutAddresses(
+export async function reconcileWatchedAddresses(
   dbWallets: string[],
 ): Promise<HeliusReconcileResult> {
   if (!env.HELIUS_API_KEY || !env.HELIUS_WEBHOOK_ID) {

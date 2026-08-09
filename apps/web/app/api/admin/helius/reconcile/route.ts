@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { db, merchants } from "@/lib/db";
 import { env } from "@/lib/env";
-import { reconcileMerchantPayoutAddresses } from "@/lib/helius";
+import { reconcileWatchedAddresses } from "@/lib/helius";
 import { constantTimeEqual } from "@/lib/secure-compare";
 
 export async function POST(req: Request) {
@@ -26,7 +26,7 @@ export async function POST(req: Request) {
   const wallets = rows.map((r) => r.etaAddress);
 
   try {
-    const result = await reconcileMerchantPayoutAddresses(wallets);
+    const result = await reconcileWatchedAddresses(wallets);
     if (!result.ok) {
       return NextResponse.json(
         { error: "helius_not_configured" },

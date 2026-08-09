@@ -22,6 +22,8 @@ import {
 } from "@/lib/umbra";
 import { classifyCallback } from "@/lib/settlement";
 import { tryAcquireLock, releaseLock } from "@/lib/ratelimit";
+import { resumeStrandedAgentProvisioning } from "@/lib/agent-provisioning";
+import { reconcileWatchedAddresses } from "@/lib/helius";
 
 const MIN_AGE_SECONDS = 120;
 // Past this age still-unprovable, a pending row is dead-lettered to `uncertain`
@@ -293,6 +295,16 @@ export async function GET(req: Request): Promise<Response> {
   // T0-5: recover stranded deposits (sweep that errored, funds still in ATA).
   const resweepSummary = await recoverStrandedDeposits();
 
+  // Finish agents stranded in 'registering' — creation now hands off here rather
+  // than blocking the request on a ~30s Groth16.
+  const provisionSummary = await resumeStrandedAgentProvisioning();
+
+  // Heal Helius watched-address drift. The per-signup GET/PUT is not atomic, so
+  // concurrent signups clobber each other's additions and a dropped address means
+  // that agent's deposits are never detected. This used to need a manual admin
+  // POST; now it self-heals every tick.
+  const heliusSummary = await healHeliusWatchList();
+
   return apiOk({
     ok: true,
     processed: candidates.length,
@@ -304,6 +316,8 @@ export async function GET(req: Request): Promise<Response> {
     ...payoutSummary,
     ...sweepSummary,
     ...resweepSummary,
+    ...provisionSummary,
+    ...heliusSummary,
     elapsedMs: Date.now() - startedAt,
   });
 }
@@ -684,4 +698,46 @@ async function reconcilePayouts(connection: Connection): Promise<{
     payoutsDeadLettered,
     payoutsSkipped,
   };
+}
+
+// Re-add any agent/merchant address missing from the Helius webhook. Never
+// removes: a missing entry is far more likely a stale read than a deletion.
+async function healHeliusWatchList(): Promise<{
+  heliusAdded: number;
+  heliusChecked: number;
+}> {
+  try {
+    const [agentRows, merchantRows] = await Promise.all([
+      db
+        .select({ addr: agents.etaAddress })
+        .from(agents)
+        .where(eq(agents.umbraStatus, "active")),
+      db
+        .select({ addr: merchants.etaAddress })
+        .from(merchants)
+        .where(eq(merchants.umbraStatus, "active")),
+    ]);
+    const wanted = [
+      ...agentRows.map((r) => r.addr),
+      ...merchantRows.map((r) => r.addr),
+    ];
+    if (wanted.length === 0) return { heliusAdded: 0, heliusChecked: 0 };
+
+    const result = await reconcileWatchedAddresses(wanted);
+    if (!result.ok) return { heliusAdded: 0, heliusChecked: wanted.length };
+    if (result.addressesAdded.length > 0) {
+      console.warn(
+        `[cron/reconcile] helius drift healed: re-added ${result.addressesAdded.length} ` +
+          `address(es) of ${wanted.length} watched`,
+      );
+    }
+    return {
+      heliusAdded: result.addressesAdded.length,
+      heliusChecked: wanted.length,
+    };
+  } catch (err) {
+    // Never let webhook bookkeeping fail the tick.
+    console.error("[cron/reconcile] helius drift heal failed:", err);
+    return { heliusAdded: 0, heliusChecked: 0 };
+  }
 }

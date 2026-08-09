@@ -3,6 +3,9 @@
 // This file is intentionally not server-only — client hooks import it too.
 
 export type AgentStatus = "active" | "paused" | "cancelled";
+/** Umbra-side readiness. Separate axis from AgentStatus: an agent can be
+ *  operator-active but not yet registered on Umbra, and cannot spend until it is. */
+export type UmbraStatus = "registering" | "active" | "deregistered";
 export type BudgetPeriod = "monthly" | "daily";
 
 export type AgentDTO = {
@@ -12,6 +15,7 @@ export type AgentDTO = {
   // token account (ETA) lives at a PDA derived from this address + the mint.
   etaAddress: string;
   status: AgentStatus;
+  umbraStatus: UmbraStatus;
   createdAt: string;
   budget: {
     period: BudgetPeriod;

@@ -14,6 +14,7 @@ export function serializeAgent(
     name: agent.name,
     etaAddress: agent.etaAddress,
     status: agent.status,
+    umbraStatus: agent.umbraStatus,
     createdAt: agent.createdAt.toISOString(),
     budget: budget
       ? {

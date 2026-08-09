@@ -17,8 +17,12 @@ export type AgentAuthErrorCode =
   | "agent_inactive";
 
 export class AgentAuthError extends Error {
-  constructor(public readonly code: AgentAuthErrorCode) {
-    super(code);
+  constructor(
+    public readonly code: AgentAuthErrorCode,
+    /** Optional human-readable detail surfaced to the SDK alongside the code. */
+    public readonly detail?: string,
+  ) {
+    super(detail ?? code);
     this.name = "AgentAuthError";
   }
 }
@@ -57,6 +61,17 @@ export async function requireAgentApiKey(
     throw new AgentAuthError("agent_inactive");
   }
 
+  // Umbra-side readiness is a SEPARATE axis from the operator-facing status, and
+  // it was never checked: a key issued at creation worked immediately, so a spend
+  // could reach the mixer before the agent was registered and burn ~10s before
+  // failing. Merchants were already gated this way in x402/sign; agents were not.
+  if (row.agent.umbraStatus !== "active") {
+    throw new AgentAuthError(
+      "agent_inactive",
+      "agent is still being provisioned — retry in a moment",
+    );
+  }
+
   return { agent: row.agent, budget: row.budget };
 }
 
@@ -66,7 +81,7 @@ export async function agentAuthGuard(
   try {
     return await requireAgentApiKey(req);
   } catch (err) {
-    if (err instanceof AgentAuthError) return apiError(err.code);
+    if (err instanceof AgentAuthError) return apiError(err.code, err.detail);
     throw err;
   }
 }

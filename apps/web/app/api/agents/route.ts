@@ -1,30 +1,27 @@
 import { z } from "zod";
-import { and, count, desc, eq, isNull, sql } from "drizzle-orm";
+import { count, desc, eq } from "drizzle-orm";
 import {
   db,
   agents,
   budgets,
   agentApiKeys,
-  transactions,
   type Agent,
   type User,
 } from "@/lib/db";
 import { authGuard } from "@/lib/auth";
 import { apiError, apiOk } from "@/lib/api";
-import { env } from "@/lib/env";
 import { generateAgentApiKey } from "@/lib/agent-keys";
 import { serializeAgent } from "@/lib/agent-serialize";
 import { checkLimit } from "@/lib/ratelimit";
-import { decideAirdrop } from "@/lib/airdrop";
-import {
-  airdropStablecoinToAgentAta,
-  deriveAgentEtaAddress,
-  fundSubjectAddressIfNeeded,
-  registerSubjectOnUmbra,
-} from "@/lib/umbra";
-import { registerAgentDepositAddress } from "@/lib/helius";
+import { deriveAgentEtaAddress } from "@/lib/umbra";
+import { finishAgentProvisioning } from "@/lib/agent-provisioning";
 
 const AGENTS_PER_USER_LIMIT = 50;
+
+// How long creation waits for Umbra registration before handing off to the cron.
+// Comfortably covers a warm registration (~5s) without risking a proxy timeout on
+// a cold one (~30s).
+const PROVISION_WAIT_MS = 12_000;
 
 const CreateAgentBody = z.object({
   name: z.string().trim().min(1).max(60),
@@ -91,109 +88,51 @@ export async function POST(req: Request) {
     return apiError("server_error");
   }
 
-  const setup = await setupAgentWallet({ agentId, etaAddress });
-  if (setup instanceof Response) {
-    // Row persists as 'registering' for a later resume/cleanup; funding is
-    // idempotent so a retry recovers instead of re-funding a fresh address.
-    return setup;
+  // Umbra registration is a ~30s cold Groth16. Wait for it, but only up to a
+  // bound: past that we return the agent as `registering` and the reconcile cron
+  // finishes the job. Previously an unbounded await meant a proxy timeout stranded
+  // the row forever with no resume path. The work keeps running either way — the
+  // lock inside finishAgentProvisioning stops the cron duplicating it.
+  const provisioning = finishAgentProvisioning({ agentId, etaAddress });
+  const outcome = await Promise.race([
+    provisioning,
+    new Promise<"timeout">((resolve) =>
+      setTimeout(() => resolve("timeout"), PROVISION_WAIT_MS),
+    ),
+  ]);
+  if (outcome === "timeout") {
+    console.warn(
+      `[agents/create] agent=${agentId} still provisioning after ${PROVISION_WAIT_MS}ms — ` +
+        "returning early; cron will finish it",
+    );
   }
+  // Don't let an unobserved rejection crash the process once we've stopped waiting.
+  void provisioning.catch(() => {});
 
-  const [activated] = await db
-    .update(agents)
-    .set({ umbraStatus: "active", umbraRegisteredAt: new Date() })
+  const [current] = await db
+    .select()
+    .from(agents)
     .where(eq(agents.id, agentId))
-    .returning();
-  console.info(
-    `[agents/create] ✓ agent=${agentId} eta=${etaAddress.slice(0, 6)}… active`,
-  );
-
-  // Best-effort devnet/staging test funding so the new agent can immediately run
-  // the top-up → spend → cash-out loop (no public dUSDC faucet). Hard-blocked on
-  // mainnet by the guard; never fails agent creation. Returns the funded dollar
-  // amount (or null) so the client can confirm it to the user.
-  const fundedUsdc = await maybeAirdropTestFunds({ agentId, etaAddress });
+    .limit(1);
+  const row = current ?? agent;
 
   return apiOk(
     {
-      agent: serializeAgent(activated ?? agent, {
+      agent: serializeAgent(row, {
         period: "monthly",
         capUsdg,
         spentUsdg: 0n,
       }),
       apiKey: apiKey.plaintext,
-      airdrop: fundedUsdc != null ? { fundedUsdc } : null,
+      // Null while provisioning is still in flight; the dashboard polls and picks
+      // the airdrop up once the agent goes active.
+      airdrop:
+        row.testAirdropUsdg != null
+          ? { fundedUsdc: Number(row.testAirdropUsdg / 1_000_000n) }
+          : null,
     },
     { status: 201 },
   );
-}
-
-/** Returns the funded amount in whole USDC dollars, or null if nothing was
- *  handed out (mainnet, disabled, cap-exhausted, or a non-fatal transfer error). */
-async function maybeAirdropTestFunds(input: {
-  agentId: string;
-  etaAddress: string;
-}): Promise<number | null> {
-  const amountMicros = BigInt(env.AIRDROP_AMOUNT_USDC) * 1_000_000n;
-  const capMicros = BigInt(env.AIRDROP_CAP_USDC) * 1_000_000n;
-  try {
-    const [{ total } = { total: "0" }] = await db
-      .select({
-        total: sql<string>`coalesce(sum(${agents.testAirdropUsdg}), 0)`,
-      })
-      .from(agents);
-    const decision = decideAirdrop({
-      network: env.UMBRA_NETWORK,
-      amountMicros,
-      alreadyAirdropped: false, // freshly-created row → marker is null
-      totalAirdroppedMicros: BigInt(total),
-      capMicros,
-    });
-    if (!decision.airdrop) {
-      console.info(
-        `[agents/create] airdrop skipped agent=${input.agentId} reason=${decision.reason}`,
-      );
-      return null;
-    }
-    const sig = await airdropStablecoinToAgentAta(
-      input.etaAddress,
-      amountMicros,
-    );
-    // Record the deposit so reconcile sweeps it ATA→ETA. The Helius webhook can't
-    // do this: it skips treasury-sourced transfers (defensive), and the airdrop is
-    // treasury-sourced. So we record the pending deposit ourselves (no queue sig);
-    // `initiateDepositSweeps` in reconcile owns the actual sweep. dedup on the sig.
-    await db
-      .insert(transactions)
-      .values({
-        agentId: input.agentId,
-        kind: "deposit",
-        direction: "in",
-        amountUsdg: amountMicros,
-        counterparty: env.TREASURY_PUBLIC_KEY,
-        depositTxSignature: sig,
-        status: "pending",
-        memo: "test-fund airdrop (devnet/staging)",
-      })
-      .onConflictDoNothing({ target: transactions.depositTxSignature });
-    // Guarded on NULL so a re-entry can't double-mark (transfer is one-shot per
-    // creation anyway).
-    await db
-      .update(agents)
-      .set({ testAirdropSignature: sig, testAirdropUsdg: amountMicros })
-      .where(
-        and(eq(agents.id, input.agentId), isNull(agents.testAirdropSignature)),
-      );
-    console.info(
-      `[agents/create] ✓ airdropped ${amountMicros} to agent=${input.agentId} sig=${sig} → pending deposit recorded (reconcile sweeps)`,
-    );
-    return env.AIRDROP_AMOUNT_USDC;
-  } catch (err) {
-    console.error(
-      `[agents/create] airdrop failed for agent=${input.agentId} (non-fatal):`,
-      err,
-    );
-    return null;
-  }
 }
 
 async function parseBody(req: Request) {
@@ -201,26 +140,6 @@ async function parseBody(req: Request) {
     return CreateAgentBody.parse(await req.json());
   } catch {
     return apiError("bad_request");
-  }
-}
-
-async function setupAgentWallet(input: {
-  agentId: string;
-  etaAddress: string;
-}): Promise<void | Response> {
-  try {
-    await fundSubjectAddressIfNeeded(input.etaAddress);
-    // Register on Umbra up front so later deposits/transfers don't fail.
-    await registerSubjectOnUmbra("agent", input.agentId);
-    // Watch the deposit address so direct USDC deposits trigger the ATA→ETA
-    // sweep (best-effort; the helius reconciler re-adds on drift).
-    await registerAgentDepositAddress(input.etaAddress);
-  } catch (err) {
-    console.error(
-      `[agents/create] umbra setup failed for agent=${input.agentId} (left 'registering'):`,
-      err,
-    );
-    return apiError("server_error");
   }
 }
 
