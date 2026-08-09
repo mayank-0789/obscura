@@ -10,7 +10,7 @@ import {
   fundSubjectAddressIfNeeded,
 } from "@/lib/umbra";
 import { signAttestation } from "@/lib/attestation";
-import { debitCap } from "@/lib/budget-ops";
+import { debitCap, revertCapForPeriod } from "@/lib/budget-ops";
 import { classifyCallback } from "@/lib/settlement";
 import { acquireInFlight, releaseInFlight } from "@/lib/inflight";
 import { getInFlightStore, tryAcquireLock, releaseLock } from "@/lib/ratelimit";
@@ -62,7 +62,7 @@ function signFingerprint(
 export async function POST(req: Request) {
   const ctx = await agentAuthGuard(req);
   if (ctx instanceof Response) return ctx;
-  const { agent, budget } = ctx;
+  const { agent } = ctx;
 
   let body: z.infer<typeof SignBody>;
   try {
@@ -89,7 +89,7 @@ export async function POST(req: Request) {
   });
   if (!acquired.ok) return apiError(acquired.code, acquired.message);
   try {
-    return await performSign({ agent, budget, body, requirements, amount });
+    return await performSign({ agent, body, requirements, amount });
   } finally {
     await releaseInFlight(store, { fingerprint, agentId: agent.id });
   }
@@ -97,12 +97,11 @@ export async function POST(req: Request) {
 
 async function performSign(input: {
   agent: { id: string; etaAddress: string };
-  budget: { id: string };
   body: z.infer<typeof SignBody>;
   requirements: PaymentRequirements;
   amount: bigint;
 }): Promise<Response> {
-  const { agent, budget, body, requirements, amount } = input;
+  const { agent, body, requirements, amount } = input;
   const t0 = Date.now(); // hot-path timing
   const idemLockKey = `idem:${agent.id}:${body.idempotencyKey}`;
 
@@ -167,6 +166,11 @@ async function performSign(input: {
   // cap with no row. Mixer call stays outside (slow). Duplicate throws to roll back.
   const DUPLICATE = Symbol("duplicate");
   let pendingTxId: string;
+  // The period the cap was actually debited in. Any later revert MUST be scoped to
+  // it — the mixer call below takes 10-25s, and a concurrent request can roll the
+  // monthly period in that window (see the lazy reset above). Reverting without the
+  // scope would credit a period that never held this charge.
+  let chargePeriodStart: Date;
   try {
     const result = await db.transaction(async (tx) => {
       const period = await debitCap(tx, { agentId: agent.id, amount });
@@ -200,6 +204,7 @@ async function performSign(input: {
       return apiError("over_cap", `amount ${amount} would exceed monthly cap`);
     }
     pendingTxId = result.id;
+    chargePeriodStart = result.period;
   } catch (err) {
     if (err === DUPLICATE) {
       // Original charge stands; our debit rolled back. Keep the lock (real dupe).
@@ -216,28 +221,86 @@ async function performSign(input: {
     return apiError("server_error");
   }
 
+  // Spends are gas-paid but (unlike deposits) don't refill, so top up here too.
+  // Best-effort: a refill hiccup must never fail a call the agent could pay for.
   try {
-    // Spends are gas-paid but (unlike deposits) don't refill, so top up here too.
-    // Best-effort: a refill hiccup must never fail a call the agent could pay for.
-    try {
-      await fundSubjectAddressIfNeeded(agent.etaAddress);
-    } catch (err) {
-      console.warn(
-        `[x402/sign] agent=${agent.id} pre-spend SOL top-up failed (continuing):`,
-        err instanceof Error ? err.message : err,
-      );
-    }
+    await fundSubjectAddressIfNeeded(agent.etaAddress);
+  } catch (err) {
+    console.warn(
+      `[x402/sign] agent=${agent.id} pre-spend SOL top-up failed (continuing):`,
+      err instanceof Error ? err.message : err,
+    );
+  }
 
-    const tBeforeMixer = Date.now();
-    const result = await createReceiverClaimableUtxo({
+  // ────────────────────────────────────────────────────────────────────────────
+  // PHASE 1 — the irreversible external effect.
+  // A throw here is ambiguous, so `onQueueSubmitted` disambiguates it: once the
+  // queue tx is on-chain the encrypted-balance debit may already have landed, and
+  // rolling back would let a retry issue a SECOND real transfer.
+  // ────────────────────────────────────────────────────────────────────────────
+  const tBeforeMixer = Date.now();
+  let submittedQueueSig: string | null = null;
+  let result: Awaited<ReturnType<typeof createReceiverClaimableUtxo>>;
+  try {
+    result = await createReceiverClaimableUtxo({
       fromSubject: "agent",
       fromSubjectId: agent.id,
       recipientEtaAddress: requirements.payTo,
       amountMicros: amount,
+      onQueueSubmitted: (sig) => {
+        submittedQueueSig = sig;
+      },
     });
-    const mixerMs = Date.now() - tBeforeMixer;
+  } catch (err) {
+    console.error(
+      `[x402/sign] umbra mixer threw for agent=${agent.id} tx=${pendingTxId} ` +
+        `queueSubmitted=${submittedQueueSig ?? "(no)"}:`,
+      err,
+    );
+    if (submittedQueueSig) {
+      // The queue tx reached the cluster — the debit MAY have landed. Hold the cap,
+      // hold the idempotency key, keep the row pending with its signature so
+      // reconcile can settle it off-chain. Never roll back.
+      await safeMarkTxInFlight(pendingTxId, submittedQueueSig, err);
+      return apiError(
+        "signing_failed",
+        "payment is in flight and could not be confirmed; do NOT retry — check its status first",
+      );
+    }
+    // Nothing was submitted, so nothing moved. Safe to roll back completely.
+    await safeRevertCapForPeriod(agent.id, amount, chargePeriodStart);
+    await safeMarkTxFailed(pendingTxId, err);
+    await releaseLock(idemLockKey, idemToken);
+    return apiError("signing_failed");
+  }
+  const mixerMs = Date.now() - tBeforeMixer;
 
-    const settlement = classifyCallback(result.callbackStatus);
+  // `classifyCallback` is pure and cannot throw.
+  const settlement = classifyCallback(result.callbackStatus);
+
+  if (settlement === "failed") {
+    // pruned: the MPC dropped the computation before the callback, so the credit
+    // definitively did NOT land. This is the one safe rollback after a mixer call —
+    // it is driven by the SDK's own verdict, not by an error handler.
+    await safeMarkTxSettled(pendingTxId, result, "failed");
+    await safeRevertCapForPeriod(agent.id, amount, chargePeriodStart);
+    await safeReleaseLock(idemLockKey, idemToken);
+    console.warn(
+      `[x402/sign] tx=${pendingTxId} agent=${agent.id} callbackStatus=pruned ` +
+        `— credit did not land; cap reverted`,
+    );
+    return apiError(
+      "signing_failed",
+      "payment did not go through; you were not charged — safe to retry",
+    );
+  }
+
+  // ────────────────────────────────────────────────────────────────────────────
+  // PHASE 2 — the transfer is real (confirmed, or in flight and unrefundable).
+  // NOTHING below may revert the cap, mark the row failed, or release the
+  // idempotency key. A failure here costs a receipt, never a double charge.
+  // ────────────────────────────────────────────────────────────────────────────
+  try {
     await db
       .update(transactions)
       .set({
@@ -249,21 +312,6 @@ async function performSign(input: {
         confirmedAt: settlement === "confirmed" ? sql`now()` : null,
       })
       .where(eq(transactions.id, pendingTxId));
-
-    if (settlement === "failed") {
-      // pruned: MPC dropped before callback, so the credit did NOT land.
-      // Refund the cap — the agent wasn't charged.
-      await safeRevertCap(budget.id, amount);
-      await releaseLock(idemLockKey, idemToken); // credit didn't land → allow a retry
-      console.warn(
-        `[x402/sign] tx=${pendingTxId} agent=${agent.id} callbackStatus=pruned ` +
-          `— credit did not land; cap reverted`,
-      );
-      return apiError(
-        "signing_failed",
-        "payment did not go through; you were not charged — safe to retry",
-      );
-    }
 
     if (settlement === "pending") {
       // T0-2: queue tx is on-chain (merchant SDK can verify it) and the cap is held,
@@ -311,14 +359,19 @@ async function performSign(input: {
     );
     return apiOk({ paymentSignatureHeader });
   } catch (err) {
+    // The money moved but we couldn't record it or issue the receipt. Leave the cap
+    // debited and the idempotency key held so a retry can't re-charge; annotate the
+    // row for the reconciler / manual review.
     console.error(
-      `[x402/sign] umbra mixer failed for agent=${agent.id} tx=${pendingTxId}:`,
+      `[x402/sign] CRITICAL: settled but receipt failed for agent=${agent.id} ` +
+        `tx=${pendingTxId} queueSig=${result.queueSignature}:`,
       err,
     );
-    await safeRevertCap(budget.id, amount);
-    await safeMarkTxFailed(pendingTxId, err);
-    await releaseLock(idemLockKey, idemToken); // exception before settlement → allow a retry
-    return apiError("signing_failed");
+    await safeMarkTxInFlight(pendingTxId, result.queueSignature, err);
+    return apiError(
+      "server_error",
+      "payment settled but the receipt could not be issued; do NOT retry — check its status first",
+    );
   }
 }
 
@@ -395,22 +448,87 @@ function encodePaymentHeader(envelope: UmbraPaymentEnvelope): string {
   return Buffer.from(JSON.stringify(envelope), "utf8").toString("base64");
 }
 
-async function safeRevertCap(
-  budgetId: string,
+/**
+ * Refund a cap debit, scoped to the period it was charged in. The mixer call takes
+ * 10-25s and a concurrent request can roll the monthly period inside that window;
+ * an unscoped revert would credit a period that never held the charge.
+ */
+async function safeRevertCapForPeriod(
+  agentId: string,
   amount: bigint,
+  chargePeriodStart: Date,
 ): Promise<void> {
   try {
-    // GREATEST(…, 0): naive subtraction can drive spent_usdg negative under contention.
-    await db
-      .update(budgets)
-      .set({
-        spentUsdg: sql`GREATEST(${budgets.spentUsdg} - ${amount}, 0)`,
-      })
-      .where(eq(budgets.id, budgetId));
+    await revertCapForPeriod(db, {
+      agentId,
+      amount,
+      chargePeriodStart,
+      chargedAt: chargePeriodStart,
+    });
   } catch (err) {
     console.error(
-      `[x402/sign] CRITICAL: revertCap failed for budget=${budgetId} amount=${amount}:`,
+      `[x402/sign] CRITICAL: revertCap failed for agent=${agentId} amount=${amount}:`,
       err,
+    );
+  }
+}
+
+/** Release the idempotency key without letting a Redis blip escape into a handler. */
+async function safeReleaseLock(key: string, token: string): Promise<void> {
+  try {
+    await releaseLock(key, token);
+  } catch (err) {
+    console.error(`[x402/sign] releaseLock failed for ${key} (non-critical):`, err);
+  }
+}
+
+/**
+ * Record a settlement verdict the SDK gave us (currently only the `pruned` path).
+ * Guarded on status='pending' so a concurrent reconciler can't be clobbered.
+ */
+async function safeMarkTxSettled(
+  txId: string,
+  result: { queueSignature: string; callbackSignature: string | null; callbackStatus: string | null },
+  status: "failed",
+): Promise<void> {
+  try {
+    await db
+      .update(transactions)
+      .set({
+        queueSignature: result.queueSignature,
+        callbackSignature: result.callbackSignature ?? null,
+        callbackStatus: result.callbackStatus ?? null,
+        status,
+      })
+      .where(and(eq(transactions.id, txId), eq(transactions.status, "pending")));
+  } catch (err) {
+    console.error(`[x402/sign] failed to mark tx=${txId} ${status}:`, err);
+  }
+}
+
+/**
+ * The money may have moved but we can't prove it. Keep the row `pending` WITH its
+ * queue signature so the reconciler can settle it from on-chain state, and record
+ * why. Never touches the cap or the idempotency key — that's the whole point.
+ */
+async function safeMarkTxInFlight(
+  txId: string,
+  queueSignature: string,
+  err: unknown,
+): Promise<void> {
+  try {
+    const message = err instanceof Error ? err.message : String(err);
+    await db
+      .update(transactions)
+      .set({
+        queueSignature,
+        memo: sql`COALESCE(${transactions.memo}, ${`in flight, unconfirmed at sign time: ${message}`.slice(0, 500)})`,
+      })
+      .where(and(eq(transactions.id, txId), eq(transactions.status, "pending")));
+  } catch (dbErr) {
+    console.error(
+      `[x402/sign] CRITICAL: could not record in-flight tx=${txId} sig=${queueSignature}:`,
+      dbErr,
     );
   }
 }

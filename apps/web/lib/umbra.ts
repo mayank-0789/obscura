@@ -143,6 +143,27 @@ export async function registerSubjectOnUmbra(
 const SUBJECT_SOL_REFILL_TARGET = 0.05 * LAMPORTS_PER_SOL; // fill up to here
 const SUBJECT_SOL_REFILL_THRESHOLD = 0.02 * LAMPORTS_PER_SOL; // only refill below here
 
+/**
+ * Hard floor on treasury SOL. Sign-in is free and unlimited (any wallet is an
+ * identity) and every new subject costs a refill, so without a floor the faucet is
+ * an unbounded sybil drain — and an empty treasury breaks onboarding, gas AND
+ * cash-out for everyone. Set below the monitor's 0.5 SOL alert threshold so the
+ * page fires before funding hard-stops. The dUSDC airdrop has AIRDROP_CAP_USDC;
+ * this is its SOL counterpart.
+ */
+const TREASURY_MIN_RESERVE_LAMPORTS = 0.25 * LAMPORTS_PER_SOL;
+
+/** Thrown when funding would take the treasury below its reserve floor. */
+export class TreasuryReserveError extends Error {
+  constructor(balance: number, requested: number) {
+    super(
+      `treasury reserve floor reached: balance=${balance} requested=${requested} ` +
+        `floor=${TREASURY_MIN_RESERVE_LAMPORTS} — refill the treasury`,
+    );
+    this.name = "TreasuryReserveError";
+  }
+}
+
 /** Top up subject from treasury so it can pay its own gas. Idempotent; only acts
  *  when the balance falls below the low watermark. */
 export async function fundSubjectAddressIfNeeded(
@@ -157,6 +178,18 @@ export async function fundSubjectAddressIfNeeded(
 
   const treasury = getTreasury();
   const lamports = SUBJECT_SOL_REFILL_TARGET - balance;
+
+  // Global drain guard — see TREASURY_MIN_RESERVE_LAMPORTS. Fail loudly rather than
+  // half-provisioning: every caller either surfaces this or treats it as best-effort.
+  const treasuryBalance = await connection.getBalance(treasury.publicKey);
+  if (treasuryBalance - lamports < TREASURY_MIN_RESERVE_LAMPORTS) {
+    console.error(
+      `[umbra/sol-fund] REFUSING to fund ${shortAddr(etaAddress)}: treasury=${treasuryBalance} ` +
+        `- ${lamports} would breach the ${TREASURY_MIN_RESERVE_LAMPORTS} reserve floor`,
+    );
+    throw new TreasuryReserveError(treasuryBalance, lamports);
+  }
+
   console.info(
     `[umbra/sol-fund] address=${shortAddr(etaAddress)} balance=${balance} ` +
       `< threshold=${SUBJECT_SOL_REFILL_THRESHOLD} → topping to ${SUBJECT_SOL_REFILL_TARGET} ` +
@@ -322,6 +355,14 @@ export async function createReceiverClaimableUtxo(input: {
   fromSubjectId: string;
   recipientEtaAddress: string;
   amountMicros: bigint;
+  /**
+   * Fired the moment the queue transaction is accepted by the cluster, BEFORE the
+   * MPC callback is awaited. Callers use it to tell a thrown error apart from a
+   * silent settlement: if this fired, the encrypted-balance debit may already have
+   * landed, so the caller must NOT roll back (revert the cap / free the idempotency
+   * key). Without it, a throw is indistinguishable from "nothing happened".
+   */
+  onQueueSubmitted?: (queueSignature: string) => void;
 }): Promise<MixerSettlement & { createProofAccountSignature: string }> {
   const mintBase58 = getStablecoinMint().toBase58();
   // Privacy: never log the full recipient or the amount.
@@ -337,7 +378,18 @@ export async function createReceiverClaimableUtxo(input: {
   const zkProver = getETAIntoStealthPoolNoteCreatorProver();
   const createNote = getETAIntoReceiverBurnableStealthPoolNoteCreatorFunction(
     { client },
-    { zkProver },
+    {
+      zkProver,
+      hooks: {
+        queueComputation: {
+          // Fires the moment the queue tx is accepted, before the MPC callback is
+          // awaited — see `onQueueSubmitted`.
+          onPostSend: async ({ signature }) => {
+            input.onQueueSubmitted?.(String(signature));
+          },
+        },
+      },
+    },
   );
   const result = await createNote({
     amount: input.amountMicros as U64,
@@ -489,6 +541,19 @@ export async function withdrawEtaIntoOwnAtaViaNote(input: {
       },
     },
   );
+  // NOTE: this burns every self-burnable note the scan returns, not only the one
+  // created above — the SDK's result carries no tree/insertion index to match on.
+  // That is deliberate recovery (they are all this subject's own funds heading to
+  // its own ATA, and stranding them would be worse), but it means the swept amount
+  // can exceed the requested gross. The cash-out route reconciles that; see the
+  // `overshoot` branch there. Isolating a single note would need deterministic
+  // `generationIndex` matching at create time.
+  if (notes.length > 1) {
+    console.warn(
+      `[umbra/withdraw-A-note] ${input.subject}=${input.subjectId} found ${notes.length} ` +
+        "self-burnable notes — sweeping residuals from an earlier interrupted cash-out",
+    );
+  }
   let completed = false;
   for (const note of notes) {
     const res = await burn([note]);
