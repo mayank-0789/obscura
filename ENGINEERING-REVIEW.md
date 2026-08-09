@@ -345,7 +345,7 @@ Strictly by risk-per-hour. Items 1-4 are all small.
 | 2 | **C-2** `/demo` `idempotencyKey` | ✅ **FIXED** |
 | 3 | **G-1** CI dummy env + `pnpm build` step | ✅ **FIXED** — env block verified to build green verbatim |
 | 4 | **H-4** period-scoped revert on the hot path | ✅ **FIXED** — hot path now uses `revertCapForPeriod` |
-| 5 | **§7** settle the XFF hop count with one curl | ⬜ **OPEN** — needs a live request; cannot be settled from source |
+| 5 | **§7** settle the XFF hop count | ✅ **FIXED** — topology measured (2 proxies); fix no longer depends on the count |
 | 6 | **H-2** merchant SDK `retryable` on tx-not-found | ✅ **FIXED** — now 503, not 400; test updated to assert it |
 | 7 | **H-1** cash-out note selection + negative fee | ✅ **FIXED** — overshoot recorded truthfully, fee clamped at 0 |
 | 8 | **H-5** global treasury SOL cap | ✅ **FIXED** — `TREASURY_MIN_RESERVE_LAMPORTS` floor |
@@ -353,16 +353,39 @@ Strictly by risk-per-hour. Items 1-4 are all small.
 | 10 | **M-1** per-row guard in the reconcile main loop | ✅ **FIXED** |
 | 11 | Store injection (see `V2-MIGRATION.md` §4 Stage 1) | ⬜ **OPEN** — v2 Stage 1 |
 
+Also fixed after the first pass:
+
+- **M-2** 30s Groth16 inline — creation now waits a bounded 12s then hands off to the
+  reconcile cron, using the existing `registering` state and a lock. No new infrastructure.
+- **M-3** `merchant_apis` — the catalog now generates the dashboard integration snippet,
+  so prices reach production at copy time with **no runtime hop**.
+- **H-3** Helius drift — now self-heals every cron tick instead of needing a manual admin POST.
+- **NEW** agents were never gated on Umbra readiness (merchants were). Now they are.
+
 ### Remaining open items
 
-- **§7 XFF hop count** — one `curl` against the deployed app.
-- **M-2** 30s Groth16 inline in HTTP requests (needs a job queue).
-- **M-3** `merchant_apis` is decorative (product decision: wire it, or drop the UI).
-- **M-4** in-process `eventBroker` (needs Redis pub/sub for multi-replica).
-- **H-3** Helius O(N) address registration (rework as a per-address call or batched reconcile).
-- Vestigial schema columns (`dodo_payment_id`, `amount_inr`, `rate_snapshot`, `cap_inr`,
+- **M-4** in-process `eventBroker` — only bites on a second replica, and polling already
+  covers it. Deliberately deferred: a fix needs a pub/sub transport.
+- **Vestigial schema columns** (`dodo_payment_id`, `amount_inr`, `rate_snapshot`, `cap_inr`,
   `users.email/phone`, `tx_kind='topup'`). **Deliberately not dropped** — removing money-table
-  columns is a data migration, not file cleanup, and legacy rows may still reference them.
+  columns is a data migration with legacy rows at stake, not file cleanup.
+- **Store injection** — `V2-MIGRATION.md` §4 Stage 1.
+
+### Operational findings (measured 2026-08-09, not code)
+
+- **Production and staging serve the SAME attestation public key**
+  (`2UGEMKepfksDSHQX7EZb6sLeZcdsMy3egz8WWunb9uVm`, which is also the value hardcoded as
+  `DEFAULT_DEVNET_ATTESTATION_PUBKEY` in the published merchant SDK). `STAGING-PROD-SETUP.md`
+  requires a **distinct** `OBSCURA_ATTESTATION_SECRET` per context precisely so a staging
+  attestation cannot be replayed at a production merchant. Cross-network replay is separately
+  blocked because `network` is a signed field — but the blast radius is real: whoever can
+  read staging's environment holds production's signing key.
+- **Both hosts report `chainId=devnet`**, so mainnet has not launched. Consistent with grant
+  M1 still being open.
+- **staging.obscurapp.com did not deploy the `staging` branch** within 15+ minutes of a push
+  (`cf-cache-status: DYNAMIC` confirms the stale content came from the origin, not a CDN
+  cache). The documented promote flow — `staging` branch → staging env → devnet smoke test →
+  `main` — appears not to be wired. This also blocks any server-side header probe.
 
 Everything above is TypeScript. Nothing here needs a Solana program.
 
