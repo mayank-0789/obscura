@@ -222,29 +222,71 @@ digits could coincide — is replaced by reading the on-chain nullifier treap.
 Performance: the claim daemon goes from **O(whole tree) per merchant per tick** to
 **O(new notes)**. The gap widens as the tree grows.
 
-### Stage 2 — Merchant self-verification (no Rust, ~3 days, gated by §5)
+> ### ⚠ STAGE ORDER CORRECTED 2026-08-09 — read this before the stages below
+>
+> An engineering review (`/plan-eng-review` + an independent second reviewer) found
+> that **Stage 2 cannot deliver its property before Stage 3**, and several claims in
+> the original stage text were wrong. Verified against the shipped SDK types:
+>
+> 1. **The merchant has no key to self-verify with.** `GetUmbraClientArgs.signer` is
+>    REQUIRED, and the master seed is documented as *"equivalent in sensitivity to a
+>    root private key."* There is **no viewing-only client construction**. Today a
+>    merchant's key is `HMAC(UMBRA_AGENT_SEED_SECRET, "umbra/v1/merchant-signing-key|"+id)`
+>    — held by us. Shipping "merchant self-verification" today would mean putting a
+>    **spend-capable secret into every merchant's Express process** while we keep our
+>    copy. §2.4's MVK+Poseidon delegation covers *claiming*, not note decryption.
+> 2. **`UtxoDataItem` carries no `optionalData` field**, so the indexer path can never
+>    carry the request binding. Transaction parsing is mandatory, not optional.
+> 3. **Self-verification is SLOWER, not faster.** The AES ciphertext is in the queue
+>    tx's args, but the depositor X25519 key needed for ECDH is in a *different*
+>    transaction (`populateProofAccountSignature`) — which `x402/sign` currently drops
+>    from the envelope. That is 2-3 RPC round trips, not fewer.
+>
+> **New order: 0 → 1 → 3 → 2.** Once the merchant self-custodies, Stage 2 costs almost
+> nothing. Account migration (§6) is entangled with Stage 3 and must be designed with it.
+
+### Stage 2 — Merchant self-verification (no Rust, ~3 days) — BLOCKED ON STAGE 3
 
 Add a verification mode to the merchant SDK; keep attestation for hosted mode.
 
 ```ts
-obscura({ merchantEtaAddress, verify: "attestation" | "self" | "either" })
+obscura({ merchantEtaAddress, verify: "attestation" | "self" })
 ```
 
 - `"attestation"` — today's behaviour. Unchanged, still correct for hosted agents.
-- `"self"` — decrypt the note with the merchant's own key; assert amount, destination and
-  the `optionalData` binding.
-- `"either"` — transition default, so hosted and self-custody agents can hit the same
-  merchant.
+- `"self"` — decrypt the note with the merchant's **own** key (requires Stage 3);
+  assert amount, destination, mint and the `optionalData` binding.
+- **`"either"` was rejected.** Accept-if-either sets security at the weaker path, so a
+  stolen attestation key still forges payments everywhere and the stage buys nothing.
+  It was proposed to bridge a transition that does not exist: the binding is written at
+  note creation in our backend, so **hosted agents' notes carry it too**.
 
-`lib/attestation.ts`, `packages/merchant-sdk/src/attestation.ts` and the golden test
-vectors all stay.
+**Design decisions taken in review:**
 
-**Latency:** the merchant SDK already calls `getTransaction(queueSignature)`. If the AES
-blob is recoverable from that transaction (§5), self-verification is a drop-in swap for
-`checkAttestation` at **zero added latency** — and we can drop the second
-`getTransaction(callbackSignature)` call, making it *faster*.
+- **The merchant issues the binding nonce**, not the agent. If the agent picks it, the
+  merchant verifies a value the agent chose against a hash the agent built — it always
+  matches. Carry it in the x402 standard's `extra` field, not a private format.
+- **Prefer a STATELESS nonce**: `HMAC(merchantSecret, resource‖amount‖timeBucket)`.
+  A stored nonce makes 402 issuance an unauthenticated write (anyone can loop-GET a paid
+  route and force unbounded allocation) and adds a second shared store on top of
+  `ReplayStore` — fatal for serverless merchants where the 402 and the retry land on
+  different instances.
+- **Bind mint and recipient into the preimage.** The 68-byte note plaintext has **no
+  mint**, and `ChargeConfig.asset` lets a merchant override the mint per route — so
+  without this, a payment in a different allowlisted mint with the same integer amount
+  passes every check.
+- **Reserve a version byte**: `[1B scheme][31B hash]`. `OptionalData32` is exactly 32
+  bytes with no length prefix, and the value is baked into on-chain notes forever.
+  Retrofitting a version is a flag day across all history.
 
-### Stage 3 — Merchant non-custody (no Rust, ~1 week)
+**UNRESOLVED — strict `"self"` + nonce is a double-charge path.** The agent SDK issues
+exactly ONE retry of the resource request (`packages/sdk/src/index.ts`). A 503
+"not visible yet" returns to the caller **already debited**; a fresh `.fetch()` gets a new
+402 with a new nonce, so the paid note's binding no longer matches and the only way to get
+the resource is to pay again. Fixing this needs a nonce **redemption state machine**
+(not a set) plus an agent-SDK release. Do not ship strict-503 without it.
+
+### Stage 3 — Merchant non-custody (no Rust, ~1 week) — DO THIS FIRST
 
 - Merchant's Umbra signer becomes their own wallet
   (`createSignerFromWalletAccount`). SIWS, wallet-adapter and `useSignout` already exist.
@@ -254,7 +296,32 @@ blob is recoverable from that transaction (§5), self-verification is a drop-in 
   downstream in `umbra.ts` is already signer-agnostic.
 
 Merchants first, because that is where money accumulates (agents hold small float) and the
-wallet UX is already built.
+wallet UX is already built. **This is also the prerequisite for Stage 2** — see the stage
+order note above.
+
+**What it actually costs (verified, and more than the original text implied).** Cash-out
+becomes real cryptography in the browser: the merchant must create a self-note, scan for
+it, and burn it — all signed by their wallet. That needs, in the browser:
+
+- `@umbra-privacy/web-zk-prover` (published, v2.0.1, 112 KB unpacked; proving artifacts
+  fetched at runtime, not bundled)
+- `createBrowserStorageBackend()` (IndexedDB) so the scan has a persistent cursor instead
+  of re-walking the tree on every visit
+- the Umbra SDK itself, code-split so it only loads on the cash-out page
+
+Both pieces exist, so this is viable — but it is not the "one added parameter" the
+original text suggested.
+
+**Failure mode is strictly SAFER than today, and that is the point.** If the merchant
+closes the tab mid-flow, the funds are either still in their ETA or already in their own
+ATA — both accounts *they* control. Today the equivalent stall leaves money under a key
+**we** derive. Cash-out must therefore be resumable: on next visit, detect a non-empty own-ATA
+and offer to finish.
+
+**Blocked on:** account migration (§6). Existing merchant balances sit under
+`HMAC(seed, merchantId)` keys; a wallet-derived identity is a **different Umbra account**,
+so migrating means physically moving funds while retaining the old seed until every
+merchant has moved. Design this WITH Stage 3, not after it.
 
 ### Stage 4 — Agent self-custody (no Rust, ~1 week)
 
@@ -290,28 +357,56 @@ through is the only way "enforced" stays a true word.
 
 ## 5. The devnet probe (gates Stage 2, and may simplify cash-out)
 
-A short script that creates one receiver note and answers:
+**Mostly answered from source 2026-08-09 — the probe is much smaller than stated.**
 
-1. Is the AES ciphertext recoverable from the **queue transaction**, or only via the
-   indexer? **[TO VERIFY]**
-2. Can `treeIndex` / `insertionIndex` be recovered from the queue tx?
-   `CreateUtxoFromEncryptedBalanceResult` returns only
-   `{populateProofAccountSignature, queueSignature, callback?, rentClaim?}` — **it does not
-   return them**. [VERIFIED] So the sender cannot directly tell the merchant where the note
-   landed. **[TO VERIFY]** whether the tx exposes it.
-3. Does `optionalData` survive the **proof-account auto-close** (rent reclaimed), i.e. is it
-   readable from tx instruction data? **[TO VERIFY]**
+1. ~~Is the AES ciphertext recoverable from the queue transaction?~~ **ANSWERED: yes.**
+   `interfaces-BU20MsEx.d.ts:1584-1590` — the five callback-only fields
+   (`aesEncryptedData`, `optionalData`, …) *"moved to `queue.args` … they never
+   participated in proof verification."* They are literal instruction arguments, and
+   `@umbra-privacy/umbra-codama` ships a parser for the instruction.
+2. Can `treeIndex` / `insertionIndex` be recovered? The result object returns only
+   `{populateProofAccountSignature, queueSignature, callback?, rentClaim?}` [VERIFIED],
+   but this no longer matters — verification parses the transaction, not the tree.
+3. ~~Does `optionalData` survive the proof-account auto-close?~~ **ANSWERED: irrelevant.**
+   Nothing reads that account; the value is in the instruction args, which are permanent.
 4. Does the rc.9 **direct** `getETAIntoATAWithdrawerFunction` actually debit, or still
-   finalize as an Arcium `ClaimFailure`? **[TO VERIFY]** — behaviour, invisible in the type
-   diff. If fixed, cash-out collapses to a single step and
+   finalize as an Arcium `ClaimFailure`? **[STILL TO VERIFY]** — behaviour, invisible in
+   the type diff. If fixed, cash-out collapses to a single step and
    `withdrawEtaIntoOwnAtaViaNote` (~85 lines + a 12×5s scan-retry loop) is deleted.
 
-**All of 1–3 "yes"** ⇒ merchant self-verification is synchronous and zero-latency.
-**Any "no"** ⇒ verification becomes asynchronous: the merchant serves optimistically and
-reconciles. That is a materially different product and must be decided consciously.
+**Corrections this forces:**
+
+- **The indexer path can NEVER carry the binding.** `UtxoDataItem` has no `optionalData`
+  field at all [VERIFIED: `absoluteIndex, treeIndex, insertionIndex, finalCommitment,
+  aesEncryptedData, timestamp, slot, eventType`]. Transaction parsing is mandatory.
+- **Self-verification is slower, not faster.** The ciphertext is in the queue tx, but the
+  depositor X25519 key needed for ECDH is in the *populate-buffer* transaction. The
+  envelope currently drops `populateProofAccountSignature`, so it must be added — and
+  verification becomes 2-3 RPC calls, not one. The earlier "zero added latency … *faster*"
+  claim was wrong.
+- **Parsing couples us to a program version.** The instruction parser is
+  `…V18Instruction`. A program upgrade to v19 breaks every merchant-sdk already installed,
+  with no push path. Attestation has zero program-version coupling. Accept this knowingly.
 
 Indexer lag is real — our own code retries 12× over 60s for self-notes
-(`umbra.ts:455-463`).
+(`umbra.ts:539`).
+
+## 5b. The strategic alternative, recorded rather than dismissed
+
+The review's sharpest challenge: **the demo merchant charges 0.5–1.5 cents**
+(`apps/demo-merchant-news/src/index.ts`). Fraud in a pay-per-call rail is bounded by a
+single request. Stage 2 proposes cross-transaction parsing, a nonce protocol, a large new
+dependency and a program-version coupling — to prevent a one-cent lie.
+
+The cheaper construction: **serve optimistically, reconcile asynchronously** against the
+balance the claim daemon already credits, and cut off agents that fail reconciliation. It
+needs no nonce, no `optionalData`, no transaction parsing and no merchant key. A
+transparency log of signed attestations would make any operator lie publicly detectable
+after the fact.
+
+At cent scale, **detection may be the right bar and prevention the wrong one.** The
+earlier text dismissed this as "a materially different product"; that dismissal was not
+argued, and it should be, before Stage 2 is built.
 
 ---
 
@@ -368,17 +463,33 @@ anything about attestation changes.
 
 ## 9. Effort summary
 
-| Stage | Rust? | Est. | Depends on |
-|---|---|---|---|
-| 0 — prerequisites | No | ~2 d | — |
-| 1 — store injection | No | ~2 d | — |
-| 2 — merchant self-verify | No | ~3 d | probe (§5) |
-| 3 — merchant non-custody | No | ~1 w | stage 2 |
-| 4 — agent self-custody | No | ~1 w | stage 3 |
-| 5 — on-chain caps | **Yes** | ~2-3 w | optional, last |
-| 6 — account migration | No | **unscoped** | stages 3-4 |
+Order corrected 2026-08-09 — 3 now precedes 2.
 
-**The Rust is not on the critical path.** Stages 0–4 are all TypeScript.
+| Stage | Rust? | Est. | Depends on | State |
+|---|---|---|---|---|
+| 0 — prerequisites | No | ~2 d | — | ✅ done |
+| 1 — store injection | No | ~2 d | — | ✅ done |
+| **3 — merchant non-custody** | No | ~1 w | **6 (migration design)** | next |
+| **6 — account migration** | No | **unscoped** | designed WITH 3 | **money at risk** |
+| 2 — merchant self-verify | No | ~3 d | **3** | blocked |
+| 4 — agent self-custody | No | ~1 w | 3 | optional |
+| 5 — on-chain caps | **Yes** | ~2-3 w | **4** | optional |
+
+**The Rust is not on the critical path.** Stages 0–4 are all TypeScript, and Stage 5 is
+only needed once agents hold their own keys (Stage 4) — skip 4 and 5 is unnecessary.
+
+**Stage 4 buys trust and availability, not performance.** Measured: it removes one HTTP
+round trip to Obscura and hands the agent ~4 RPC calls Obscura was making for it, while
+moving Groth16 from a warm shared prover to a usually-cold local one. Per-payment latency
+is neutral-to-worse. The genuine wins are that Obscura can no longer see or spend, that
+Obscura being down no longer stops payments, and that the `PER_AGENT_INFLIGHT_LIMIT = 3`
+concurrency cap disappears. If those are not what you are buying, do not build it.
+
+**SDK weight, measured.** `@obscura-app/sdk` is 5.8 KB with zero runtime deps;
+`@obscura-app/merchant-sdk` is 11.9 KB with one. Only Stage 2 makes the merchant SDK
+heavier, and only Stage 4 makes the agent SDK heavier — they do not compound onto one
+package. Ship self-custody as a **separate package or optional peer dependency** so hosted
+users download nothing extra.
 
 ---
 
@@ -395,3 +506,58 @@ anything about attestation changes.
 - [ ] 4 agent SDK dual mode
 - [ ] 6 account migration designed **before** any cutover
 - [ ] mainnet attestation keyset generated (grant M1)
+
+---
+
+## GSTACK REVIEW REPORT
+
+| Review | Trigger | Why | Runs | Status | Findings |
+|--------|---------|-----|------|--------|----------|
+| CEO Review | `/plan-ceo-review` | Scope & strategy | 0 | — | — |
+| Codex Review | `/codex review` | Independent 2nd opinion | 0 | not installed | fell back to Claude subagent |
+| Eng Review | `/plan-eng-review` | Architecture & tests (required) | 1 | issues_open | 5 issues, 1 critical gap, scope reduced |
+| Design Review | `/plan-design-review` | UI/UX gaps | 0 | — | — |
+| DX Review | `/plan-devex-review` | Developer experience gaps | 0 | — | — |
+
+**Scope:** reduced. Stages 2-4 tripped the complexity gate (~23 files, 3 packages, 2 new
+modules). Cut to Stage 2 + a shared protocol package — then the review invalidated even
+that ordering (see below).
+
+**Architecture findings (2 raised, both decided):**
+1. The request binding was decorative — no nonce issuer specified. → merchant issues it,
+   carried in the x402 `extra` field. Also closes stolen-envelope replay.
+2. `verify: "either"` would leave the attestation forgeable everywhere. → strict modes
+   only; inconclusive returns 503 retryable.
+
+**OUTSIDE VOICE (Claude subagent — Codex not installed):** 22 findings. Three were
+verified independently against the shipped SDK types and are load-bearing:
+
+- **P0 — Stage 2 cannot ship before Stage 3.** `GetUmbraClientArgs.signer` is required and
+  there is no viewing-only construction; the merchant has no key of its own to decrypt
+  with. Self-verification today would mean shipping a spend-capable secret to every
+  merchant. **Stage order corrected to 0 → 1 → 3 → 2.**
+- **P1 — the indexer can never carry the binding.** `UtxoDataItem` has no `optionalData`
+  field. Transaction parsing is mandatory, and self-verification is 2-3 RPC calls —
+  SLOWER than attestation, not faster as the plan claimed.
+- **P1 — the probe was over-stated.** Three of its four questions are answered by the
+  shipped `.d.ts`; only the rc.9 direct-withdraw behaviour still needs devnet.
+
+**CRITICAL GAP (1):** strict `"self"` + merchant nonce is a **double-charge path**. The
+agent SDK issues one retry; a 503 returns to the caller already debited, and a fresh fetch
+gets a new nonce the paid note cannot match. Needs a nonce redemption state machine plus
+an agent-SDK release. Recorded in the Stage 2 section; **do not ship strict-503 without it.**
+
+**CROSS-MODEL TENSION:** the review recommended building Stage 2 next; the outside voice
+argues Stage 2 is the wrong next thing entirely — at 0.5-1.5 cents per call, optimistic
+serve plus asynchronous reconciliation (plus a transparency log) achieves "don't trust the
+operator" with no nonce, no transaction parsing and no merchant key. Recorded in §5b,
+undecided.
+
+**VERDICT:** ENG REVIEW COMPLETE — plan corrected, NOT cleared to implement as written.
+Stage 3 + account migration is the next buildable unit.
+
+**UNRESOLVED DECISIONS:**
+- Whether to build Stage 2 at all, or adopt optimistic-serve + async reconciliation (§5b).
+- The double-charge path in strict `"self"` + nonce — design not chosen.
+- Merchant SDK weight: light path (noble primitives + conformance test) vs heavy path
+  (`@umbra-privacy/sdk`, ~23 MB installed). Moot until Stage 3 lands.
