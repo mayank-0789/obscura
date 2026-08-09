@@ -14,7 +14,7 @@ import { checkLimit } from "@/lib/ratelimit";
 import { getConnection } from "@/lib/solana";
 import { splitDeposit } from "@/lib/deposit-fee";
 import { shortAddr } from "@/lib/log-redact";
-import { clientIp } from "@/lib/client-ip";
+import { clientIpFromHeaders } from "@/lib/client-ip";
 
 // Pin to nodejs — the eventBroker singleton is process-local, so edge
 // would break realtime SSE updates.
@@ -61,10 +61,7 @@ export async function POST(req: Request) {
     return new Response(null, { status: 401 });
   }
 
-  const sourceIp = clientIp(
-    req.headers.get("x-forwarded-for"),
-    req.headers.get("x-real-ip"),
-  );
+  const sourceIp = clientIpFromHeaders(req.headers);
   const ok = await checkLimit("helius-webhook", sourceIp, 600, "1 m");
   if (!ok) {
     console.warn(`[helius-webhook] rate-limited source=${sourceIp}`);

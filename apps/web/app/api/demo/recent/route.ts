@@ -8,7 +8,7 @@ import {
 } from "@/lib/db";
 import { hashAgentApiKey } from "@/lib/agent-keys";
 import { env } from "@/lib/env";
-import { clientIp } from "@/lib/client-ip";
+import { clientIpFromHeaders } from "@/lib/client-ip";
 import {
   DEMO_RUNS_TOPIC,
   eventBroker,
@@ -38,10 +38,7 @@ export async function GET(req: Request) {
     );
   }
 
-  const ip = clientIp(
-    req.headers.get("x-forwarded-for"),
-    req.headers.get("x-real-ip"),
-  );
+  const ip = clientIpFromHeaders(req.headers);
   const ipCount = perIpConnectionCounts.get(ip) ?? 0;
   if (
     globalConnectionCount >= MAX_GLOBAL_CONNECTIONS ||

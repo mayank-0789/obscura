@@ -1,17 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { issueNonce, checkLimit } from "@/lib/ratelimit";
-import { clientIp } from "@/lib/client-ip";
+import { clientIpFromHeaders } from "@/lib/client-ip";
 import { env } from "@/lib/env";
 
 // Nonce is server-issued and single-use (consumed at /verify) — replay defense.
 const NONCE_TTL_MS = 5 * 60 * 1000;
 
 export async function GET(req: Request) {
-  const ip = clientIp(
-    req.headers.get("x-forwarded-for"),
-    req.headers.get("x-real-ip"),
-  );
+  const ip = clientIpFromHeaders(req.headers);
   if (!(await checkLimit("siws-nonce", ip, 60, "1 m"))) {
     return NextResponse.json({ error: "rate_limited" }, { status: 429 });
   }

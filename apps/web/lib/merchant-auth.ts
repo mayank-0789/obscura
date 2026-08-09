@@ -10,7 +10,7 @@ import {
 import { apiError } from "@/lib/api";
 import { AuthError, loadUserByAuthId, requireAuth } from "@/lib/auth";
 import { checkLimit } from "@/lib/ratelimit";
-import { clientIp } from "@/lib/client-ip";
+import { clientIpFromHeaders } from "@/lib/client-ip";
 import {
   hashMerchantApiKey,
   MERCHANT_KEY_PREFIX,
@@ -46,10 +46,7 @@ export async function requireMerchant(req: Request): Promise<MerchantContext> {
 
   if (token && token.startsWith(MERCHANT_KEY_PREFIX)) {
     // Throttle key auth per IP to bound DB load. Generous — mk_ is low-QPS.
-    const ip = clientIp(
-      req.headers.get("x-forwarded-for"),
-      req.headers.get("x-real-ip"),
-    );
+    const ip = clientIpFromHeaders(req.headers);
     if (!(await checkLimit("merchant-api-key-auth", ip, 300, "1 m"))) {
       throw new MerchantAuthError("rate_limited");
     }
