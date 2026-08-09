@@ -45,6 +45,8 @@
         "UMBRA_AGENT_SEED_SECRET",
         "UMBRA_NETWORK",
         "UMBRA_RPC_SUBSCRIPTIONS_URL",
+        "PROBE_AGENT_ID",
+        "PROBE_MERCHANT_ID",
         "UMBRA_INDEXER_URL",
         "UMBRA_RELAYER_URL",
         "CRON_SECRET",
