@@ -72,10 +72,12 @@ export function MerchantApisShell() {
 
         <div className="mb-8 bg-hazard p-4 brut-border-thin">
           <p className="text-[13px] leading-relaxed text-ink">
-            <span className="font-display uppercase">Display-only.</span> Prices
-            here label your dashboard — your SDK charges the amount you pass to{" "}
-            <code className="font-mono">pay.charge()</code>. Obscura doesn&apos;t
-            enforce these.
+            <span className="font-display uppercase">Not enforced at runtime.</span>{" "}
+            Obscura never sits between your server and a caller, so the amount that
+            actually gets charged is the one you pass to{" "}
+            <code className="font-mono">pay.charge()</code>. What you set here
+            generates the integration code on your dashboard — copy it across and
+            the two stay in step.
           </p>
         </div>
 
