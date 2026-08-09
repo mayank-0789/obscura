@@ -145,8 +145,10 @@ function row(label: string, v: string) {
 }
 
 async function main() {
-  const agentId = randomUUID();
-  const merchantId = randomUUID();
+  // Stable ids make a failed run re-inspectable: randomUUID() throws the identity away,
+  // so when a step fails you can never query the account again to see what state it is in.
+  const agentId = process.env.PROBE_AGENT_ID ?? randomUUID();
+  const merchantId = process.env.PROBE_MERCHANT_ID ?? randomUUID();
   const agent = derive("agent", agentId);
   const merchant = derive("merchant", merchantId);
   const payout = Keypair.generate(); // fresh cash-out destination

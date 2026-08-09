@@ -16,12 +16,20 @@ An earlier version of this file claimed Umbra's indexer and relayer were "not pu
 
 | Service | Host | Status |
 |---|---|---|
-| UTXO indexer | `https://utxo-indexer.api.umbraprivacy.com` | **live**, `/health` → `{"status":"ok"}` |
-| Nullifier indexer | `https://nullifier-indexer.api.umbraprivacy.com` | **live**, `/health` → `ok` |
-| ZK artifact CDN | `https://zk.api.umbraprivacy.com/v5/manifest.json` | **live**, 200 (root 403 is just no listing) |
-| Relayer | `https://relayer.api.umbraprivacy.com/v1/relayer/info` | live, but serves **mainnet** mints |
-| Solana devnet RPC | `https://api.devnet.solana.com` | live |
+| **Devnet UTXO indexer** | `https://utxo-indexer.api-devnet.umbraprivacy.com` | **live**, `/health` → 200 |
+| **Devnet relayer** | `https://relayer.api-devnet.umbraprivacy.com` | **live**, supports our exact mint |
+| Mainnet UTXO indexer | `https://utxo-indexer.api.umbraprivacy.com` | live |
+| Mainnet relayer | `https://relayer.api.umbraprivacy.com` | live (mainnet mints) |
+| ZK artifact CDN | `https://zk.api.umbraprivacy.com/v5/manifest.json` | live, 200 (root 403 is just no listing) |
 | Umbra devnet program | `DSuKkyqGVGgo4QtPABfxKJKygUDACbUhirnuv63mEpAJ` | deployed, executable |
+
+**The devnet hosts use an `api-devnet` infix, not a `devnet.` prefix** — that is the whole
+trick, and guessing subdomain shapes will not find them. They are in the staging env as
+`UMBRA_INDEXER_URL` / `UMBRA_RELAYER_URL`; take them from there rather than re-deriving.
+
+The devnet relayer's `/v1/relayer/info` advertises `4oG4sjmopf5MzvTHLE8rpVJ2uyczxfsw2K84SUTpNDx7`
+— our `STABLECOIN_MINT`. **Umbra's published docs claim "Devnet: wSOL only". That is stale;
+do not trust it over the live relayer.** dUSDC works on devnet.
 
 **The URLs baked into the SDK as defaults are dead** — `indexer.umbra.finance`,
 `relayer.umbra.finance` and `nullifier-indexer.umbra.cash` are all NXDOMAIN. The live hosts
@@ -32,29 +40,33 @@ Beware `*.api.umbraprivacy.com` is a **wildcard DNS record** — every subdomain
 `54.89.80.13`, including nonsense ones. DNS resolution proves nothing; check that the host
 actually serves a route.
 
-### Verified working locally against devnet
+`getUmbraClient({network:"devnet"})` builds with no indexer at all, and a balance query
+works without one — but a note scan does not, so set `UMBRA_INDEXER_URL` regardless.
 
-- `getUmbraClient({network:"devnet"})` — builds with no indexer at all
-- **encrypted balance query** — 341 ms, no indexer required
-- **note scan** (`getBurnableStealthPoolNoteScannerFunction`) — 18.7 s with the live
-  indexer, from a cold start with no store attached. That number is why `withStore` and
-  (in the browser) IndexedDB matter: it is a full tree walk every time otherwise.
+A cold scan is a full tree walk with no persisted cursor (6.4 s on devnet, 18.7 s against
+the larger mainnet tree). That is why `withStore` — and IndexedDB in the browser — matter.
 
 ### Still blocked, and by what exactly
 
-- **Anything that spends gas** — the local treasury
-  (`3MQ2HdaD6bBvn2VixgT4Wz6g97qsMVyFBtuDENvbQKA8`) has **0 SOL** and the public faucet is
-  rate-limited/dry (`api.devnet.solana.com` airdrop fails, 6 attempts). Needs
-  faucet.solana.com (browser + GitHub auth) or a Helius devnet key.
-- **dUSDC** — mint `4oG4sjmopf5MzvTHLE8rpVJ2uyczxfsw2K84SUTpNDx7` exists on devnet
-  (6 decimals) but its mint authority is `5sJBKz2RKMXdxKyoYhKZYBKfqC8E96JXdo39aDCkTAJH`,
-  which we do not hold — so we cannot mint test funds ourselves.
-- **A devnet relayer** — the only live relayer advertises mainnet mints and
-  `active_stealth_pool_indices: []`. No devnet relayer host was discoverable.
+Nothing, given the staging env. The funded devnet treasury is
+`3KaFrouG2vx7UbGVPCo2gas3ZHyD9iJ49W78W1CRo7Rj` (14.7 SOL, 1925 dUSDC) — do NOT generate a
+fresh treasury and try to faucet it; the public devnet faucet is dry and the dUSDC mint
+authority is not ours, so a new keypair is a dead end.
 
-So read paths (balance, scan) are testable on a laptop today; write paths (register,
-deposit, mixer hop, claim, withdraw) need devnet SOL plus a devnet relayer endpoint.
-Those remain covered by mocked route-level tests (`apps/web/tests/integration/`).
+**Point `DATABASE_URL` at local Postgres, not staging's Supabase.** Everything else can use
+the staging devnet values, so the chain behaviour is real while the database stays isolated.
+
+Measured against the real devnet stack:
+
+| Step | Time |
+|---|---|
+| encrypted balance query | 0.9 s |
+| note scan (devnet indexer, cold) | 6.4 s |
+| register agent | 17.2 s, 2 tx |
+| register merchant | 15.0 s, 2 tx |
+
+Run the whole money flow with `npx tsx scripts/devnet-probe.ts` (deposit → pay → claim →
+withdraw), which needs `UMBRA_RPC_SUBSCRIPTIONS_URL` set as well as the vars above.
 
 ## Setup
 
@@ -74,8 +86,13 @@ createdb -h 127.0.0.1 -p 55433 -U postgres obscura
 
 ### 2. Environment
 
-Create `apps/web/.env.local` (gitignored). Everything here is throwaway — the
-treasury is an unfunded devnet keypair, so nothing can touch real money.
+Create `apps/web/.env.local` (gitignored).
+
+Two options. To exercise the **real money flow**, copy the staging devnet values
+(`UMBRA_INDEXER_URL`, `UMBRA_RELAYER_URL`, `TREASURY_SECRET_KEY`, `HELIUS_RPC_URL`,
+`UMBRA_AGENT_SEED_SECRET`) — but keep `DATABASE_URL` pointed at local Postgres so a local
+run can never write to staging's database. To exercise only the app, the throwaway values
+below are enough; the money paths simply will not run.
 
 ```bash
 DATABASE_URL="postgres://postgres@127.0.0.1:55433/obscura"
@@ -100,8 +117,10 @@ per-process in development. The boot guard requires Redis only when
 ### 3. Migrate and run
 
 ```bash
-# drizzle-kit migrate can stall against a fresh local server; applying the SQL
-# directly is equivalent and faster.
+# `pnpm db:migrate` now works on a fresh database. It used to fail outright:
+# drizzle runs every pending migration in ONE transaction and Postgres rejects an enum
+# value used in the transaction that added it (fixed in 9ec24e9; guarded by
+# packages/db/tests/migrations-bootstrap.test.ts). Applying the SQL directly still works:
 for f in packages/db/migrations/*.sql; do
   sed 's|--> statement-breakpoint|;|g' "$f" \
     | psql -h 127.0.0.1 -p 55433 -U postgres -d obscura -v ON_ERROR_STOP=1 -q
