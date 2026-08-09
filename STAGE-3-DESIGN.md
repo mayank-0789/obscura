@@ -1,0 +1,216 @@
+# Stage 3 — Merchant non-custody, and the migration of existing balances
+
+> **Status:** design. Nothing built.
+> **Written:** 2026-08-09.
+> **Why this is next:** Stage 2 (merchant self-verification) cannot ship before it — a
+> merchant has no key of its own to verify with until this lands. See the stage-order
+> note in `V2-MIGRATION.md`.
+
+Tags: **[VERIFIED]** read from SDK types / our source · **[TO VERIFY]** needs a devnet run
+· **[DECISION]** a choice, not a fact.
+
+---
+
+## 1. What actually changes
+
+Today a merchant's Umbra identity is `HMAC(UMBRA_AGENT_SEED_SECRET, "umbra/v1/merchant-signing-key|" + merchantId)`.
+**We generate it, we hold it, we can spend it.**
+
+After Stage 3 it is derived from the merchant's own wallet signature:
+
+```
+signature  = wallet.signMessage(UMBRA_MESSAGE_TO_SIGN)     [VERIFIED, deterministic ed25519]
+masterSeed = kmac256(MASTER_SEED_DOMAIN, signature)
+```
+
+We never see it. That is the whole change; everything below is consequence.
+
+### Capability table — the honest before/after
+
+| Obscura can… | Today | After Stage 3 |
+|---|---|---|
+| Read a merchant's balance | **yes** | no |
+| Spend a merchant's balance | **yes** | **no** |
+| See which agent paid which merchant | yes | yes (our DB records it) |
+| Claim notes into a merchant's balance | yes | only if delegated (§4) |
+| Recover a merchant who lost access | **yes** | **no — funds are gone** |
+
+That last row is the price. It is not recoverable by us, by design, and it must be said
+plainly in the UI before a merchant migrates.
+
+---
+
+## 2. The determinism landmine
+
+The master seed is derived from a **signature**, so the same wallet must produce the same
+signature over the same message forever. Ed25519 is deterministic per RFC 8032, and the
+Umbra SDK's own INVARIANT depends on it (mirrored in our `umbra.ts:99`).
+
+**Risk:** a wallet that ever signs non-deterministically silently derives a *different*
+identity — and the merchant's balance becomes unreachable with no error message.
+
+**[DECISION] Mitigation:** on first derivation, sign twice and compare. If the two
+signatures differ, refuse to proceed and tell the merchant their wallet is unsupported.
+Cheap, one-time, and turns a silent fund-loss into a clear error.
+
+---
+
+## 3. Cash-out becomes browser-side
+
+Step B disappears — with a wallet-derived identity, "the signer's own ATA" **is** the
+merchant's own ATA, so there is nothing left to forward.
+
+```
+TODAY (server)          A: ETA → self-note → scan → burn into OUR derived ATA
+                        B: that ATA → merchant's payout wallet
+
+STAGE 3 (browser)       A: ETA → self-note → scan → burn into MERCHANT'S OWN ATA
+                        B: — deleted —
+```
+
+Needs in the browser, both of which exist [VERIFIED]:
+- `@umbra-privacy/web-zk-prover` (published v2.0.1, 112 KB; proving artifacts fetched at
+  runtime, not bundled)
+- `createBrowserStorageBackend()` — IndexedDB, so the scan keeps a cursor instead of
+  re-walking the tree on every visit
+
+**Failure mode is strictly safer than today.** If the merchant closes the tab mid-flow the
+funds are either still in their ETA or already in their own ATA — both accounts *they*
+control. Today the same stall leaves money under a key **we** derive. Cash-out must
+therefore be resumable: on load, detect a non-empty own-ATA and offer to finish.
+
+---
+
+## 4. The claim problem — the real design question
+
+**This is where the original plan was wrong.** It said "claim daemon keeps running via
+MVK + Poseidon delegation." Verified against the SDK:
+
+- The burner takes `client: IUmbraClient` *"with access to the **master seed**"* [VERIFIED]
+- It *"generates an ephemeral Ed25519 signer keypair per batch **from the master seed**"* [VERIFIED]
+- **But** `deps.keys` accepts injected `masterViewingKeyGenerator`,
+  `masterViewingKeyBlindingFactorGenerator` and `poseidonPrivateKeyGenerator` [VERIFIED]
+
+So the viewing-side derivations *are* injectable, and it is **plausible** the server could
+burn using injected keys plus a throwaway signer (the relayer pays gas and submits, so the
+ephemeral signer's identity may not matter). **[TO VERIFY]** — this cannot be settled
+without devnet and a live relayer.
+
+### Three options, and why the third is the answer
+
+**(a) Server keeps claiming, merchant delegates MVK + Poseidon.** Convenient, keeps
+today's behaviour. But it hands us keys again — weaker than full non-custody, and it
+depends on the unverified point above.
+
+**(b) Merchant's browser claims continuously.** Only works while they have a tab open.
+Notes pile up when they don't. Not viable alone.
+
+**(c) [DECISION] Claim at cash-out, not continuously.**
+
+The insight: **the daemon is not load-bearing for the dashboard.** `getMerchantWithdrawable`
+computes "earned" from the `transactions` table, not from the chain [VERIFIED] — so
+earnings display correctly whether or not notes are claimed. Unclaimed notes are not lost;
+they sit in the mixer tree, spendable only by the merchant.
+
+Cash-out already gates on the real on-chain balance, which only counts *claimed* notes —
+so claiming simply becomes the first step of cash-out instead of a background job.
+
+**Cost:** a merchant who has never cashed out claims everything at once. At ~30s per burn
+batch (≤4 notes each), 100 unclaimed notes ≈ 12 minutes in the browser. Bounded, visible,
+resumable — but it must be shown as progress, not a spinner.
+
+**[DECISION] Offer (a) as an opt-in convenience later**, phrased honestly: *"let Obscura
+sweep your payments for you — we can add to your balance, never take from it."* Merchant
+chooses sovereignty or convenience. Do not build it until (c) works.
+
+---
+
+## 5. Migration — no funds move at cutover
+
+Existing balances sit under `HMAC(seed, merchantId)`. A wallet-derived identity is a
+**different Umbra account**. The instinct is to transfer balances across at cutover. That
+is the dangerous option and we are not taking it.
+
+**[DECISION] Strangler fig: run both identities, drain the old one naturally.**
+
+```
+                    ┌─ legacy identity (HMAC-derived, we hold the key)
+merchant row ───────┤     · receives nothing new after cutover
+                    │     · merchant cashes out the remaining balance at leisure
+                    │     · we keep the old seed until the balance is zero
+                    └─ wallet identity (merchant holds the key)
+                          · ALL new payments route here
+                          · cash-out is browser-signed
+```
+
+Why this and not a transfer:
+- **No funds move at cutover**, so there is no window where a migration transfer is in
+  flight and could fail. The riskiest step simply does not exist.
+- A cross-account transfer would be a *mixer hop per merchant*, needing a claim on the far
+  side — every failure mode of a payment, applied to someone's entire balance.
+- The alternative (cash out then re-deposit) makes the amount **publicly visible** on
+  chain. That would leak precisely what the product hides.
+
+**Schema:** `merchants.eta_address` is unique-indexed and singular. Add
+`merchants.legacy_eta_address` (nullable, unique) and move the old value there at cutover;
+`eta_address` becomes the wallet-derived one. Earnings queries key on `counterparty`, so
+historical rows continue to match the legacy address — the merchant's earnings history
+stays intact and must union both.
+
+**The old seed cannot be destroyed** until every legacy balance is zero. Track it:
+a merchant is fully migrated when `legacy_eta_address` balance is 0.
+
+---
+
+## 6. What a merchant actually experiences
+
+```
+1. Dashboard shows: "Take custody of your earnings"
+     · explains plainly: Obscura will no longer be able to spend your balance
+     · AND that we can no longer recover it if you lose your wallet
+2. Connect wallet → sign once (signed twice internally, compared — §2)
+3. New ETA address derived and shown; new payments route to it immediately
+4. Old balance still visible, labelled "legacy — cash out when convenient"
+5. Cash-out (either identity) runs in the browser with visible progress
+```
+
+**[DECISION] Migration is opt-in per merchant, never forced.** A merchant who never
+migrates keeps working exactly as today. That is what makes this safe to ship.
+
+---
+
+## 7. Open questions before implementation
+
+| # | Question | Blocks |
+|---|---|---|
+| 1 | Can the server burn with injected MVK/Poseidon and a throwaway signer? | only option (a), not the plan |
+| 2 | Does rc.9's direct `getETAIntoATAWithdrawerFunction` debit correctly? If yes, cash-out loses the whole note/scan/burn dance | simplifies §3 a lot |
+| 3 | How slow is a browser scan on a large tree, first run? | the progress UX in §4 |
+| 4 | Do Phantom / Solflare / Backpack all sign deterministically in practice? | §2 mitigation is the safety net either way |
+
+All four need devnet, which needs Railway restored.
+
+---
+
+## 8. Build order
+
+1. `merchants.legacy_eta_address` + migration status — schema only, no behaviour change
+2. Wallet-derived client construction in the browser, behind a flag, read-only at first
+   (derive, display the address, do not move funds)
+3. Route new payments to the wallet identity for migrated merchants
+4. Browser cash-out with resumability and progress
+5. Claim-at-cash-out (§4c)
+6. Only then: opt-in delegated sweeping (§4a), if question 1 resolves
+
+Steps 1-2 are safe to build now and are testable locally. Steps 3-5 need devnet to verify.
+
+---
+
+## 9. What this does NOT cover
+
+- **Agent self-custody** — Stage 4, separate, optional, and per the measurements it buys
+  trust and availability but not performance.
+- **Merchant self-verification** — Stage 2, unblocked by this work, still carries the
+  unresolved double-charge issue recorded in `V2-MIGRATION.md`.
+- **Whether to build Stage 2 at all** — the optimistic-serve alternative in
+  `V2-MIGRATION.md` §5b remains undecided and should be argued before Stage 2 starts.
