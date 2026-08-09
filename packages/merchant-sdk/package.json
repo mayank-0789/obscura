@@ -37,7 +37,8 @@
     "check-types": "tsc --noEmit",
     "test": "vitest run",
     "clean": "rm -rf dist",
-    "prepublishOnly": "pnpm run clean && pnpm run build"
+    "prepublishOnly": "pnpm run clean && pnpm run build",
+    "lint": "eslint --max-warnings 0"
   },
   "peerDependencies": {
     "@solana/web3.js": ">=1.98.4"
@@ -48,7 +49,9 @@
     "@types/node": "^22.15.3",
     "tsup": "^8.5.1",
     "typescript": "5.9.2",
-    "vitest": "^4.1.9"
+    "vitest": "^4.1.9",
+    "@repo/eslint-config": "workspace:*",
+    "eslint": "^9.39.1"
   },
   "engines": {
     "node": ">=18"

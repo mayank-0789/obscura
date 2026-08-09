@@ -13,6 +13,10 @@
     "@electric-sql/pglite": "^0.5.3",
     "@repo/typescript-config": "workspace:*",
     "@types/node": "^22.15.3",
-    "drizzle-kit": "^0.31.10"
+    "drizzle-kit": "^0.31.10",
+    "typescript": "5.9.2"
+  },
+  "scripts": {
+    "check-types": "tsc --noEmit"
   }
 }

@@ -1,7 +1,7 @@
 name: CI
 
 # Quality gate only — NOT deploy. Railway auto-deploys on branch push;
-# this just blocks broken code (types/lint/tests) from reaching a deploy.
+# this just blocks broken code (types/lint/tests/build) from reaching a deploy.
 on:
   push:
     branches: [dev, staging, main]
@@ -10,10 +10,6 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    env:
-      # env.ts validates + runs the boot guard at import; CI has no real secrets,
-      # so skip validation. The tests that matter (money path) don't need it.
-      SKIP_ENV_VALIDATION: "1"
     steps:
       - uses: actions/checkout@v4
 
@@ -28,11 +24,46 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # Type-check / lint / test don't need a coherent environment, and the boot
+      # guard would otherwise demand a full secret set just to import `lib/env`.
       - name: Type-check
         run: pnpm run check-types
+        env:
+          SKIP_ENV_VALIDATION: "1"
 
       - name: Lint
         run: pnpm run lint
+        env:
+          SKIP_ENV_VALIDATION: "1"
 
       - name: Test
         run: pnpm -r --if-present test
+        env:
+          SKIP_ENV_VALIDATION: "1"
+
+      # The build MUST run without SKIP_ENV_VALIDATION: `next build` forces
+      # NODE_ENV=production, and lib/env.ts hard-fails if the escape hatch is set
+      # there. So CI supplies a dummy-but-schema-valid environment instead.
+      #
+      # None of these values can touch a chain or a database: the treasury key is
+      # never parsed at boot, the RPC is never called during a build, and the mint
+      # is devnet dUSDC purely to satisfy the devnet consistency guard.
+      # Without this step a build-breaking change reaches Railway, not CI.
+      - name: Build
+        run: pnpm run build
+        env:
+          DATABASE_URL: postgres://user:pass@localhost:5432/db
+          AUTH_SECRET: ci-dummy-auth-secret-not-a-real-key-000000
+          HELIUS_RPC_URL: https://devnet.helius-rpc.com/?api-key=dummy
+          TREASURY_SECRET_KEY: "[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]"
+          TREASURY_PUBLIC_KEY: "11111111111111111111111111111111"
+          STABLECOIN_MINT: 4oG4sjmopf5MzvTHLE8rpVJ2uyczxfsw2K84SUTpNDx7
+          STABLECOIN_DECIMALS: "6"
+          UMBRA_AGENT_SEED_SECRET: ci-dummy-umbra-seed-not-a-real-key-00000
+          UMBRA_NETWORK: devnet
+          OBSCURA_ATTESTATION_SECRET: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==
+          UPSTASH_REDIS_REST_URL: https://ci-dummy.upstash.io
+          UPSTASH_REDIS_REST_TOKEN: ci-dummy-token
+          ALERT_WEBHOOK_URL: https://example.com/ci-dummy-hook
+          NEXT_PUBLIC_APP_URL: https://obscurapp.com
+          NEXT_PUBLIC_SOLANA_CLUSTER: devnet
