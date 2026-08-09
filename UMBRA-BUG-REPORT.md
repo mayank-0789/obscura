@@ -64,11 +64,43 @@ MERCHANT  queued 2, callbacks 1   (1 unanswered)
   ClaimIntoNewSharedBalanceV18                  -> callback ❌
 ```
 
-Both claim variants fail. We initially suspected `ClaimIntoNewSharedBalance` specifically
-(a first-time receiver has no balance yet), and ran an A/B: variant B pre-initialised the
-receiver's ETA with a deposit so the SDK would pick the existing-balance path. Confirmed
-on-chain to have used `ClaimIntoExistingSharedBalanceV18` — it timed out identically. So
-this is not specific to creating a new balance.
+## Hypotheses tested and ruled out
+
+**Not specific to creating a new balance.** We pre-initialised a receiver's ETA with a
+deposit so the SDK would pick the existing-balance path; confirmed on-chain to have used
+`ClaimIntoExistingSharedBalanceV18`. It timed out identically.
+
+**Not specific to the mint.** All of our 07-29 traffic was wSOL and all of our 08-09 traffic
+was dUSDC, so mint and date were perfectly confounded. We re-ran the full flow today with
+**wSOL** — deposit and pay finalized normally, and the shared-balance claim timed out
+exactly as dUSDC does. Both mints fail.
+
+**Not the SDK.** rc.8 and rc.9 both published 2026-06-18, six weeks before the change; we
+are on rc.6 throughout, and the same client succeeded on 07-29.
+
+**Full matrix, measured:**
+
+| mint | claim target | result |
+|---|---|---|
+| wSOL | shared (new) | ❌ times out (2026-08-09) |
+| dUSDC | shared (new) | ❌ times out (2026-08-09) |
+| dUSDC | shared (existing) | ❌ times out (2026-08-09) |
+| wSOL | shared (existing) | ✅ callback +4s (2026-07-29) |
+| dUSDC | **public** | ✅ callback +8s (2026-08-09) |
+| wSOL | public | ✅ callback +2s (2026-07-29) |
+
+## Possibly relevant: the Arcium program was upgraded that day
+
+`Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ` was last upgraded at slot 479747027 —
+**2026-07-29 13:31 UTC**, the same day. (The Umbra program itself was last upgraded
+2026-06-21, so it is unchanged across the break.)
+
+Claims did still succeed for ~1h45m afterwards (14:05 → 15:15 UTC), so the upgrade did not
+break them instantly. **HYPOTHESIS, unverified from outside:** an Arcium upgrade requires
+computation definitions to be re-initialised, and the comp def backing claims into an
+encrypted balance was not restored, while the public-balance one was. That would explain
+why only that one circuit is unanswered while everything else on the same MXE is healthy.
+You are much better placed to confirm this than we are.
 
 ## Knock-on: a stalled claim permanently strands the note
 
@@ -119,7 +151,9 @@ Separately: `sdk.umbraprivacy.com` states "Devnet: wSOL only", but the devnet re
 
 ## What would help
 
-1. Restore claim computation execution on the devnet Arcium cluster.
+1. Restore execution of the claim-into-encrypted-balance computation on devnet. If the
+   2026-07-29 Arcium upgrade required comp defs to be re-initialised, that circuit looks
+   like the one that was missed.
 2. Confirm whether nullifier reservations from never-executed computations can be released,
    and whether the notes stranded since 2026-07-29 are recoverable.
 3. A stable `v5` master-seed scheme id. `masterSeedSchemeCurrent.id` is the literal string
