@@ -236,8 +236,24 @@ export const merchants = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     name: text("name"),
-    // ETA→ETA mixer destination (derived server-side via HMAC).
+    // ETA→ETA mixer destination. ALL new payments route here.
+    //
+    // Before migration this is HMAC-derived server-side (we hold the key). After a
+    // merchant takes custody it is derived from THEIR wallet signature and we never
+    // see the key — see STAGE-3-DESIGN.md.
     etaAddress: text("eta_address").notNull(),
+    // The pre-migration, HMAC-derived address, moved here at cutover.
+    //
+    // Deliberately NOT a balance transfer: a wallet-derived identity is a different
+    // Umbra account, and moving funds across would be a mixer hop per merchant (every
+    // failure mode of a payment, applied to a whole balance) or a public cash-out that
+    // leaks the amount. Instead both identities coexist and the legacy one drains.
+    //
+    // Consequences: earnings queries must union both addresses, and the master seed
+    // cannot be retired until every legacy balance is zero.
+    legacyEtaAddress: text("legacy_eta_address"),
+    // Set when the merchant takes custody. NULL = still fully custodial.
+    custodyMigratedAt: timestamp("custody_migrated_at", { withTimezone: true }),
     dodoAccountId: text("dodo_account_id"),
     // Cash-out destination wallet (owner address) the merchant withdraws ETA→ATA to.
     payoutWallet: text("payout_wallet"),
@@ -259,6 +275,9 @@ export const merchants = pgTable(
     // 1:1 with users; double-POST race loses on ON CONFLICT.
     uniqueIndex("merchants_owner_user_id_idx").on(t.ownerUserId),
     uniqueIndex("merchants_eta_address_idx").on(t.etaAddress),
+    // Also unique (multiple NULLs allowed) — a legacy address must resolve to exactly
+    // one merchant, since payments in flight at cutover still arrive there.
+    uniqueIndex("merchants_legacy_eta_address_idx").on(t.legacyEtaAddress),
   ],
 );
 

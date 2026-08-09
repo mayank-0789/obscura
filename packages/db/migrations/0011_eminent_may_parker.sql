@@ -1,4 +1,13 @@
--- T1-3/T1-13: add the 'registering' status. MUST be its own migration: Postgres
--- forbids using a newly-added enum value in the same transaction that adds it, so
--- the SET DEFAULT 'registering' lives in 0012 (runs after this one commits).
-ALTER TYPE "public"."umbra_account_status" ADD VALUE 'registering' BEFORE 'active';
+-- T1-3/T1-13: add the 'registering' status.
+--
+-- This file once claimed that splitting the ADD VALUE from the SET DEFAULT in 0012 was
+-- sufficient because 0012 "runs after this one commits". That is NOT true: drizzle-orm
+-- wraps EVERY pending migration in a SINGLE transaction (pg-core/dialect.js), so on a
+-- fresh database 0011 and 0012 share one transaction and Postgres rejects the DEFAULT.
+-- Splitting only helps when 0011 was already deployed before 0012 existed — i.e. the
+-- incremental production path, never a fresh bootstrap.
+--
+-- The real fix is in 0000, which declares 'registering' at CREATE TYPE in this exact
+-- position. This statement is now an idempotent no-op there, and unchanged for databases
+-- that predate the fix, so both paths end with the same enum sort order.
+ALTER TYPE "public"."umbra_account_status" ADD VALUE IF NOT EXISTS 'registering' BEFORE 'active';

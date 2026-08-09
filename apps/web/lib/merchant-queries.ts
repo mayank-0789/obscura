@@ -1,5 +1,5 @@
 import "server-only";
-import { and, countDistinct, desc, eq, ne, sql } from "drizzle-orm";
+import { and, countDistinct, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { db, transactions, payouts, type Transaction } from "@/lib/db";
 import {
   computeAvailableMicros,
@@ -21,8 +21,12 @@ export type MerchantStats = {
 };
 
 export async function getMerchantStats(
-  etaAddress: string,
+  etaAddress: string | readonly string[],
 ): Promise<MerchantStats> {
+  // Accepts every address the merchant has been paid at. After a custody migration
+  // that is two, and keying on the current one alone would silently truncate their
+  // whole earnings history to zero at cutover.
+  const addresses = Array.isArray(etaAddress) ? etaAddress : [etaAddress as string];
   const [row] = await db
     .select({
       callsCount: sql<number>`cast(count(*) as integer)`,
@@ -33,7 +37,7 @@ export async function getMerchantStats(
     .from(transactions)
     .where(
       and(
-        eq(transactions.counterparty, etaAddress),
+        inArray(transactions.counterparty, addresses),
         eq(transactions.kind, "spend"),
         eq(transactions.status, "confirmed"),
       ),
@@ -51,8 +55,13 @@ export async function getMerchantStats(
  *  non-failed payouts. From our records, not the ETA; cash-out still gates on the ETA. */
 export async function getMerchantWithdrawable(input: {
   merchantId: string;
-  etaAddress: string;
+  etaAddress: string | readonly string[];
 }): Promise<{ earnedUsdg: string; availableUsdg: string }> {
+  // Same union rule as getMerchantStats — a migrated merchant's available balance
+  // must still count what they earned before taking custody.
+  const addresses = Array.isArray(input.etaAddress)
+    ? input.etaAddress
+    : [input.etaAddress as string];
   const [earnedRow] = await db
     .select({
       earned: sql<string>`coalesce(sum(${transactions.amountUsdg}), 0)::text`,
@@ -60,7 +69,7 @@ export async function getMerchantWithdrawable(input: {
     .from(transactions)
     .where(
       and(
-        eq(transactions.counterparty, input.etaAddress),
+        inArray(transactions.counterparty, addresses),
         eq(transactions.kind, "spend"),
         eq(transactions.status, "confirmed"),
       ),
@@ -126,13 +135,16 @@ export function decodeMerchantTxCursor(
 
 /** Confirmed spends to this merchant. Tuple-compare keeps ordering stable. */
 export async function getMerchantTransactions(input: {
-  etaAddress: string;
+  etaAddress: string | readonly string[];
   limit: number;
   cursor?: MerchantTxCursor;
 }): Promise<{ rows: Transaction[]; nextCursor: string | null }> {
   const limit = Math.min(Math.max(input.limit, 1), 100);
+  const addresses = Array.isArray(input.etaAddress)
+    ? input.etaAddress
+    : [input.etaAddress as string];
   const whereClauses = [
-    eq(transactions.counterparty, input.etaAddress),
+    inArray(transactions.counterparty, addresses),
     eq(transactions.kind, "spend"),
     eq(transactions.status, "confirmed"),
   ];

@@ -4,13 +4,14 @@ import { PublicKey } from "@obscura-app/solana";
 import { db, merchants } from "@/lib/db";
 import { apiError, apiOk } from "@/lib/api";
 import { merchantAuthGuard } from "@/lib/merchant-auth";
+import { allReceivingAddresses } from "@/lib/merchant-identity";
 import { getMerchantStats } from "@/lib/merchant-queries";
 
 export async function GET(req: Request) {
   const ctx = await merchantAuthGuard(req);
   if (ctx instanceof Response) return ctx;
 
-  const stats = await getMerchantStats(ctx.merchant.etaAddress);
+  const stats = await getMerchantStats(allReceivingAddresses(ctx.merchant));
   return apiOk({
     merchant: {
       id: ctx.merchant.id,

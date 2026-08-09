@@ -1,5 +1,6 @@
 import { apiError, apiOk } from "@/lib/api";
 import { merchantAuthGuard } from "@/lib/merchant-auth";
+import { allReceivingAddresses } from "@/lib/merchant-identity";
 import { getMerchantWithdrawable } from "@/lib/merchant-queries";
 
 // Earned + available come from our ledger, not the ETA (which reads ~0 until a
@@ -14,7 +15,7 @@ export async function GET(req: Request) {
   try {
     const { earnedUsdg, availableUsdg } = await getMerchantWithdrawable({
       merchantId: ctx.merchant.id,
-      etaAddress: ctx.merchant.etaAddress,
+      etaAddress: allReceivingAddresses(ctx.merchant),
     });
     return apiOk({ earnedUsdg, availableUsdg });
   } catch (err) {

@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, budgets, transactions, merchants } from "@/lib/db";
 import { apiError, apiOk } from "@/lib/api";
@@ -107,12 +107,19 @@ async function performSign(input: {
 
   // Recipient must be an active merchant, else funds leave into an
   // unclaimable note. Check before any debit or mint.
+  // Accept the legacy address too. A merchant who has taken custody keeps their old
+  // address live while it drains, and a payment already challenged before the cutover
+  // still names it — rejecting that would fail a payment the agent is about to be
+  // debited for. See lib/merchant-identity.
   const [merchant] = await db
     .select({ id: merchants.id })
     .from(merchants)
     .where(
       and(
-        eq(merchants.etaAddress, requirements.payTo),
+        or(
+          eq(merchants.etaAddress, requirements.payTo),
+          eq(merchants.legacyEtaAddress, requirements.payTo),
+        ),
         eq(merchants.umbraStatus, "active"),
       ),
     )

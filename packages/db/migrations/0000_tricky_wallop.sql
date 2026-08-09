@@ -1,10 +1,18 @@
+-- NOTE: 'uncertain' is declared here, not only in 0004.
+-- drizzle-orm runs EVERY pending migration in ONE transaction (pg-core/dialect.js),
+-- and Postgres forbids using an enum value added by ALTER TYPE in the transaction that
+-- added it. 0009 builds a partial index on 'uncertain', so a FRESH database could not
+-- bootstrap at all: "unsafe use of new value \"uncertain\" of enum type tx_status".
+-- Declaring it at CREATE TYPE yields the identical enum order ('uncertain' last) that
+-- existing databases already have via ADD VALUE, so no environment diverges.
+-- Migrations are applied by timestamp, not hash, so this edit never re-runs anywhere.
 CREATE TYPE "public"."agent_status" AS ENUM('active', 'paused', 'cancelled');--> statement-breakpoint
 CREATE TYPE "public"."api_status" AS ENUM('active', 'paused');--> statement-breakpoint
 CREATE TYPE "public"."budget_period" AS ENUM('monthly', 'daily');--> statement-breakpoint
 CREATE TYPE "public"."tx_direction" AS ENUM('in', 'out');--> statement-breakpoint
-CREATE TYPE "public"."tx_kind" AS ENUM('topup', 'spend', 'refund', 'payout');--> statement-breakpoint
-CREATE TYPE "public"."tx_status" AS ENUM('pending', 'confirmed', 'failed');--> statement-breakpoint
-CREATE TYPE "public"."umbra_account_status" AS ENUM('active', 'deregistered');--> statement-breakpoint
+CREATE TYPE "public"."tx_kind" AS ENUM('topup', 'deposit', 'spend', 'refund', 'payout');--> statement-breakpoint
+CREATE TYPE "public"."tx_status" AS ENUM('pending', 'confirmed', 'failed', 'uncertain');--> statement-breakpoint
+CREATE TYPE "public"."umbra_account_status" AS ENUM('registering', 'active', 'deregistered');--> statement-breakpoint
 CREATE TYPE "public"."user_role" AS ENUM('user', 'merchant', 'both');--> statement-breakpoint
 CREATE TYPE "public"."webhook_provider" AS ENUM('dodo', 'helius');--> statement-breakpoint
 CREATE TABLE "agent_api_keys" (

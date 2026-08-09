@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { apiError, apiOk } from "@/lib/api";
 import { merchantAuthGuard } from "@/lib/merchant-auth";
+import { allReceivingAddresses } from "@/lib/merchant-identity";
 import {
   decodeMerchantTxCursor,
   getMerchantTransactions,
@@ -33,7 +34,7 @@ export async function GET(req: Request) {
   }
 
   const { rows, nextCursor } = await getMerchantTransactions({
-    etaAddress: ctx.merchant.etaAddress,
+    etaAddress: allReceivingAddresses(ctx.merchant),
     limit: parsed.data.limit,
     cursor,
   });
