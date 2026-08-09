@@ -384,8 +384,11 @@ Also fixed after the first pass:
   M1 still being open.
 - **staging.obscurapp.com did not deploy the `staging` branch** within 15+ minutes of a push
   (`cf-cache-status: DYNAMIC` confirms the stale content came from the origin, not a CDN
-  cache). The documented promote flow — `staging` branch → staging env → devnet smoke test →
-  `main` — appears not to be wired. This also blocks any server-side header probe.
+  cache). **Cause confirmed by the operator 2026-08-09: the Railway subscription has
+  lapsed** — the pipeline itself is wired correctly, it simply isn't running. The
+  documented promote flow (`staging` → devnet smoke test → `main`) resumes once billing is
+  restored. Until then nothing is deployed anywhere, and the server-side header probe for
+  the XFF confirmation stays blocked.
 
 Everything above is TypeScript. Nothing here needs a Solana program.
 

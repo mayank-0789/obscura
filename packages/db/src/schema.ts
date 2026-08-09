@@ -406,6 +406,29 @@ export type NewPayout = typeof payouts.$inferInsert;
 export type ClaimedNote = typeof claimedNotes.$inferSelect;
 export type NewClaimedNote = typeof claimedNotes.$inferInsert;
 
+export type UmbraKv = typeof umbraKv.$inferSelect;
+export type NewUmbraKv = typeof umbraKv.$inferInsert;
+
+// Backing store for the Umbra SDK's own persistence layer (`StorageBackend`):
+// scan progress per tree and the nullifier claim-lifecycle state machine.
+//
+// The SDK ships in-memory defaults "suitable for ephemeral use" and expects
+// production integrators to inject a real one. Running the defaults is why the
+// scanner re-walks the whole mixer tree every tick and why we needed the
+// claimed_notes ledger to avoid re-proving.
+//
+// Opaque blobs by key — the SDK owns the layout and encrypts payloads at rest
+// (see BlobCipher), so nothing here is readable or interpretable by us. Values
+// are base64 so the column stays text (and works under pglite in tests). Keys are
+// namespaced per subject by the backend, so agents and merchants never collide.
+export const umbraKv = pgTable("umbra_kv", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
 // Claim-daemon ledger: one row per merchant payment note we've already claimed,
 // so the daemon skips it before the ~22s burn proof (the storeless scanner
 // re-sees every note each tick). A note is recorded only after a relayer-

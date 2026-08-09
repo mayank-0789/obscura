@@ -172,7 +172,11 @@ async function claimForMerchant(
 ): Promise<MerchantClaimSummary> {
   const startedAt = Date.now();
   try {
-    const client = await buildSubjectUmbraClient("merchant", merchantId);
+    const client = await buildSubjectUmbraClient("merchant", merchantId, {
+      // Durable scan progress + nullifier lifecycle: without it the scanner
+      // re-walks the whole tree every tick.
+      withStore: true,
+    });
     const scan = getBurnableStealthPoolNoteScannerFunction({ client });
     const scanResult = await scan();
     // Our pay flow only creates ETA-sourced receiver notes, so other receiver

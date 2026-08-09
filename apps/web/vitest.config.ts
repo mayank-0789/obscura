@@ -10,6 +10,11 @@ export default defineConfig({
     // from a test at all — which is why the route layer had no coverage.
     alias: {
       "@": fileURLToPath(new URL("./", import.meta.url)),
+      // Build-time-only Next guard with no runtime behaviour; without this stub
+      // every `import "server-only"` module is untestable.
+      "server-only": fileURLToPath(
+        new URL("./tests/stubs/server-only.ts", import.meta.url),
+      ),
     },
   },
   test: {

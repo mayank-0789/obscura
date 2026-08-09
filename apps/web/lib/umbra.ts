@@ -42,6 +42,10 @@ import {
 } from "@solana/spl-token";
 import type { U64 } from "@umbra-privacy/sdk/types";
 import {
+  createShardedUtxoDataStore,
+  createShardedNullifierStore,
+} from "@umbra-privacy/sdk/store-adapters";
+import {
   getETAIntoStealthPoolNoteCreatorProver,
   getUserRegistrationProver,
   getClaimSelfClaimableUtxoIntoPublicBalanceProver,
@@ -49,6 +53,10 @@ import {
 import { env } from "@/lib/env";
 import { getConnection, getStablecoinMint, getTreasury } from "@/lib/solana";
 import { shortAddr } from "@/lib/log-redact";
+import {
+  createPostgresStorageBackend,
+  storeNamespace,
+} from "@/lib/umbra-store";
 
 export type UmbraSubject = "agent" | "merchant";
 
@@ -101,19 +109,41 @@ function resolveRpcSubscriptionsUrl(): string {
   return env.HELIUS_RPC_URL.replace(/^https?:\/\//, "wss://");
 }
 
-/** Per-subject Umbra client. Not cached — derivation is cheap. */
+/**
+ * Per-subject Umbra client. Not cached — derivation is cheap.
+ *
+ * `withStore` attaches a durable Postgres-backed SDK store (scan progress +
+ * nullifier lifecycle). It is OPT-IN rather than default because building it
+ * costs a second client construction plus a manifest read, and only the scan/burn
+ * paths benefit — a balance query or a note creation gains nothing. Keeping it off
+ * the x402 hot path matters: `getEncryptedBalance` runs on every payment.
+ */
 export async function buildSubjectUmbraClient(
   subject: UmbraSubject,
   subjectId: string,
+  opts: { withStore?: boolean } = {},
 ): Promise<IUmbraClient> {
   const signer = await getSubjectSigner(subject, subjectId);
-  return getUmbraClient({
+  const args = {
     signer,
     network: env.UMBRA_NETWORK,
     rpcUrl: env.HELIUS_RPC_URL,
     rpcSubscriptionsUrl: resolveRpcSubscriptionsUrl(),
     indexerApiEndpoint: env.UMBRA_INDEXER_URL,
-  });
+  };
+  if (!opts.withStore) return getUmbraClient(args);
+
+  // The sharded stores need a client to derive their at-rest encryption keys, and
+  // the client takes the stores as deps — so bootstrap one without them first.
+  // Cheap: the signer is an in-memory keypair, so the extra signMessage is a
+  // local ed25519 sign, and no network call happens until the client is used.
+  const bootstrap = await getUmbraClient(args);
+  const backend = createPostgresStorageBackend(storeNamespace(subject, subjectId));
+  const [utxoDataStore, nullifierStore] = await Promise.all([
+    createShardedUtxoDataStore(bootstrap, backend),
+    createShardedNullifierStore(bootstrap, backend),
+  ]);
+  return getUmbraClient(args, { utxoDataStore, nullifierStore });
 }
 
 /** Idempotent. Both flags required: `confidential` for deposits, `anonymous`
@@ -484,7 +514,9 @@ export async function withdrawEtaIntoOwnAtaViaNote(input: {
   const startedAt = Date.now();
   // Create-note is an MPC op the subject signs — make sure it has gas.
   await fundSubjectAddressIfNeeded(ownPubkey.toBase58());
-  const client = await buildSubjectUmbraClient(input.subject, input.subjectId);
+  const client = await buildSubjectUmbraClient(input.subject, input.subjectId, {
+    withStore: true,
+  });
 
   // 1) ETA → self-burnable note (this debits the encrypted balance).
   const createNote = getETAIntoSelfBurnableStealthPoolNoteCreatorFunction(
