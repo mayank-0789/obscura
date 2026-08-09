@@ -176,7 +176,13 @@ export async function runDemoSpend(input: RunDemoSpendInput): Promise<void> {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ paymentRequiredHeader, resourceUrl }),
+      // Required by SignBody. One key per demo run — a retry of the same run must
+      // not be able to charge the demo agent twice.
+      body: JSON.stringify({
+        paymentRequiredHeader,
+        resourceUrl,
+        idempotencyKey: crypto.randomUUID(),
+      }),
     });
   } catch (err) {
     onStep({
