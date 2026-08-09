@@ -40,6 +40,30 @@ plainly in the UI before a merchant migrates.
 
 ---
 
+## 2a. The ETA address IS the wallet public key  [VERIFIED]
+
+`deriveSubjectEtaAddress` returns `deriveKeypair(...).publicKey.toBase58()`, and ETA
+operations pass that pubkey as the account owner (`umbra.ts:331`). So `eta_address` is
+simply the signer's ed25519 public key — there is no separate derivation.
+
+Two consequences, one good and one that needs a product decision:
+
+**Good:** deriving a migrated merchant's new address in the browser needs *no Umbra SDK at
+all* — it is `wallet.publicKey`. Step 2 adds zero bundle weight to the dashboard. The SDK
+is only needed in the browser for steps 4-5, where funds actually move.
+
+**Needs a decision:** the x402 challenge's `payTo` is the merchant's `eta_address`, and the
+paying agent sees it. Today that is an opaque HMAC-derived key with no link to the
+merchant's identity. After migration it becomes their **real, public Solana wallet** — the
+same one they sign in with, with whatever public history it carries.
+
+This is inherent to non-custodial Umbra (the wallet *is* the account), not something we
+can design around while keeping the merchant in sole control. **[DECISION NEEDED]** either
+recommend a dedicated receiving wallet in the migration UI, or accept the link and say so
+plainly. Do not let a merchant migrate without knowing which.
+
+---
+
 ## 2. The determinism landmine
 
 The master seed is derived from a **signature**, so the same wallet must produce the same
@@ -52,6 +76,26 @@ identity — and the merchant's balance becomes unreachable with no error messag
 **[DECISION] Mitigation:** on first derivation, sign twice and compare. If the two
 signatures differ, refuse to proceed and tell the merchant their wallet is unsupported.
 Cheap, one-time, and turns a silent fund-loss into a clear error.
+
+### The likelier landmine: SDK version drift, not wallet non-determinism  [VERIFIED]
+
+Ed25519 is deterministic per RFC 8032, so a misbehaving wallet is the *unlikely* case. The
+likely one is the **consent message changing under us**. `@umbra-privacy/sdk/master-seed-schemes`
+ships four distinct historical messages (v1 @1.0.0-2.0.0, v2 @2.0.1-3.0.0, v4 @4.0.0, and
+current) — the message has changed in every major version, which is why
+`withMasterSeedScheme()` exists.
+
+We take `masterSeedSchemeCurrent`, whose `id` is the literal string `"current"` — a moving
+target, and there is no stable `v5` id to pin to. Because the address is just the signer's
+pubkey (§2a), drift leaves every ETA address identical and only moves the viewing keys, so
+**every balance would read as EMPTY rather than error.**
+
+This already applied to today's custodial accounts, so it was fixed ahead of Stage 3 in
+`589d77e`: `assertMasterSeedSchemeUnchanged()` pins the sha256 of the message and throws
+before any client is built. Stage 3 raises the stakes — after migration we cannot recover a
+merchant whose seed derivation moved — so a per-merchant record of the scheme they migrated
+under should land with step 3, and the pin should be raised with Umbra upstream (a stable
+`v5` id would let us pin properly by id).
 
 ---
 
