@@ -282,3 +282,59 @@ Fixed in `9ec24e9` by declaring the values at `CREATE TYPE` and making the `ADD 
 statements idempotent. Both paths verified to produce byte-identical schema (249 lines,
 9 enums, same sort order). `packages/db/tests/migrations-bootstrap.test.ts` prevents
 regression without needing a database.
+
+---
+
+## 11. What 2026-08-09's devnet debugging changed about this design
+
+Two findings hit Stage 3 directly. Neither invalidates it, but §4c and §6 need rework
+before anything irreversible ships.
+
+### 11a. Claim-at-cash-out is riskier than §4 assumed — a stalled claim STRANDS the note
+
+§3 argues the browser failure mode is "strictly safer than today" because a closed tab
+leaves funds either in the merchant's ETA or their own ATA — both accounts they control.
+**That reasoning does not extend to the claim step.**
+
+Measured: when a claim's Arcium computation does not complete, the relayer keeps a
+reservation on the note's nullifier and never releases it —
+`nullifier <mint>:<b64> already reserved: service error`. Three retries over ~45 s were all
+rejected and the balance never moved. The note is not lost, but it is **unclaimable until
+the relayer releases the reservation**, which nothing we control can trigger.
+
+In a browser, closing the tab mid-claim is routine, not an edge case. So §4c — "claim at
+cash-out, in the merchant's browser" — turns a normal user action into a stuck note. A
+merchant claiming 100 notes who closes the tab could strand whichever note was in flight.
+
+**Implication:** §4c cannot ship as written. Options, none yet chosen:
+- Keep claiming server-side (today's daemon, which now isolates a stuck note per
+  `7ff4244`) and make only the ETA→ATA half browser-side. Weakens non-custody less than
+  it looks: claiming ADDS to a balance, it never removes from one.
+- Claim in the browser but one note at a time with an explicit "do not close this tab"
+  gate and resumability, accepting that one note can stick per interruption.
+- Wait for Umbra to make reservations expire, then revisit.
+
+### 11b. The master-seed scheme has no stable id to pin to — and after migration we cannot recover
+
+`masterSeedSchemeCurrent.id` is the literal string `"current"`, and the consent message has
+changed four times across SDK releases (v1 / v2 / v4 / current). For today's CUSTODIAL
+accounts that is survivable: we hold the seed secret, we control the SDK version, and
+`assertMasterSeedSchemeUnchanged()` (`589d77e`) fails loudly on drift.
+
+**After a merchant takes custody it is not survivable.** Their seed derives from their own
+wallet's signature over that message. If it changes, their viewing keys move, their balance
+reads as empty, and **we cannot recover it — that is the entire point of Stage 3.**
+
+**Implication:** before any merchant migrates irreversibly, either
+(a) Umbra publishes a stable `v5` scheme id we can pin via `withMasterSeedScheme()`, or
+(b) we record the message digest per merchant at migration time and pin their client to it,
+    accepting that we must carry historical schemes ourselves.
+Raise (a) with Umbra — it is a small ask and the right fix.
+
+### 11c. Steps 3-5 cannot be verified at all right now
+
+Claim callbacks have been dead on devnet since 2026-07-29 (see
+`decisions/umbra-devnet-claim-callbacks-dead` in the brain, commit `6ea2cd6`). Every step
+from 3 onward exercises the burn path. Until Umbra restores it, those steps can be written
+but not proven — and writing irreversible custody code that cannot be tested is how
+merchants lose money.
