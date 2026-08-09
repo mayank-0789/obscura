@@ -338,7 +338,16 @@ export async function verifyEnvelope(ctx: VerifyContext): Promise<VerifyResult> 
       };
     }
     if (!queueTx) {
-      return { ok: false, reason: "queue tx not found on chain" };
+      // Retryable, NOT terminal. The agent's backend already awaited settlement
+      // before handing over this envelope, so "not found" here is almost always
+      // RPC propagation lag on our side. Answering 400 would tell an agent that
+      // has already been debited that its payment was invalid, with no refund
+      // path. 503 lets it retry the request it already paid for.
+      return {
+        ok: false,
+        retryable: true,
+        reason: "queue tx not visible on this RPC yet (propagation lag)",
+      };
     }
     if (queueTx.meta?.err) {
       return {

@@ -135,10 +135,12 @@ describe("verifyEnvelope", () => {
     expect(r).toMatchObject({ ok: false, reason: expect.stringContaining("replay") });
   });
 
-  it("rejects when the queue tx is not found on chain", async () => {
+  it("treats a not-yet-visible queue tx as RETRYABLE, not a bad payment", async () => {
+    // The agent already settled before presenting this envelope, so "not found"
+    // is RPC lag. A terminal 400 here would reject a payment that was made.
     const notFound = { getTransaction: async () => null } as unknown as Connection;
     const r = await verifyEnvelope(ctx({ connection: notFound }));
-    expect(r).toMatchObject({ ok: false });
+    expect(r).toMatchObject({ ok: false, retryable: true });
   });
 
   it("rejects an oversized payment header before decoding (DoS guard)", async () => {
