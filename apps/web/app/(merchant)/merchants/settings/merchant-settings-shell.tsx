@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { RevealMerchantKeyCard } from "@/components/merchants/reveal-merchant-key-card";
+import { TakeCustodyCard } from "@/components/merchants/take-custody-card";
 import { Card } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
@@ -16,7 +17,12 @@ import {
   type MerchantApiKey,
 } from "@/hooks/use-merchant-keys";
 
-export function MerchantSettingsShell() {
+export function MerchantSettingsShell({
+  consentMessage,
+}: {
+  /** null when the custody feature flag is off — the card is then not rendered. */
+  consentMessage: string | null;
+}) {
   const keys = useMerchantKeys();
   const createKey = useCreateMerchantKey();
   const revokeKey = useRevokeMerchantKey();
@@ -125,6 +131,10 @@ export function MerchantSettingsShell() {
             </ul>
           )}
         </Card>
+
+        {/* v2 Stage 3 step 2 — read-only, flag-gated. consentMessage is null when
+            NEXT_PUBLIC_FEATURE_MERCHANT_CUSTODY is off, so nothing renders in production. */}
+        {consentMessage ? <TakeCustodyCard consentMessage={consentMessage} /> : null}
       </div>
 
       <ConfirmDialog

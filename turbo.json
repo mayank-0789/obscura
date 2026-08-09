@@ -50,6 +50,7 @@
         "VARIANT",
         "TRANSFER_MICROS",
         "WITHDRAW_MICROS",
+        "NEXT_PUBLIC_FEATURE_MERCHANT_CUSTODY",
         "PROBE_AGENT_ID",
         "PROBE_SUBJECT",
         "PROBE_SUBJECT_ID",

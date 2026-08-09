@@ -290,7 +290,24 @@ regression without needing a database.
 Two findings hit Stage 3 directly. Neither invalidates it, but §4c and §6 need rework
 before anything irreversible ships.
 
-### 11a. Claim-at-cash-out is riskier than §4 assumed — a stalled claim STRANDS the note
+### 11a. Claim-at-cash-out — real risk, but SMALLER than first written
+
+**Correction (2026-08-09, after Umbra confirmed the cause).** The 136 s figure below is an
+artifact of the devnet outage, not normal behaviour. Umbra's founder confirmed the break
+came from an **Arcium upgrade**, that they hit the identical thing on **mainnet**, and that
+Arcium **already shipped a fix — but only to mainnet**, not devnet. So this is a devnet
+deployment gap, not a protocol flaw, and mainnet is unaffected.
+
+Healthy claims complete in **2-4 seconds** (measured, 2026-07-29). That changes the calculus
+a lot: the window in which closing a browser tab can strand a note is seconds, not minutes,
+and a merchant claiming 100 notes is looking at ~5-7 minutes rather than something
+pathological. The failure MODE below is still real and still needs handling — a stalled
+claim does hold a nullifier reservation — but it is a tail case, not the common path.
+
+Keep the mitigations (progress UI, resumability, per-note isolation). Do NOT abandon §4c on
+the strength of the outage numbers.
+
+### 11a-original. Why a stalled claim strands the note
 
 §3 argues the browser failure mode is "strictly safer than today" because a closed tab
 leaves funds either in the merchant's ETA or their own ATA — both accounts they control.

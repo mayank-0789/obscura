@@ -68,6 +68,12 @@ export const env = createEnv({
 
   client: {
     NEXT_PUBLIC_APP_URL: z.string().url(),
+    // v2 Stage 3: shows merchants the wallet-derived identity they WOULD migrate to.
+    // Read-only while off-by-default — the panel never moves funds. Defaults to off so
+    // production is unaffected until custody migration is finished and verified.
+    NEXT_PUBLIC_FEATURE_MERCHANT_CUSTODY: z
+      .enum(["on", "off"])
+      .default("off"),
     NEXT_PUBLIC_SOLANA_CLUSTER: z
       .enum(["mainnet-beta", "devnet"])
       .default("devnet"),
@@ -100,6 +106,8 @@ export const env = createEnv({
     DEMO_AGENT_API_KEY: process.env.DEMO_AGENT_API_KEY,
     DEMO_MERCHANT_URL: process.env.DEMO_MERCHANT_URL,
     NEXT_PUBLIC_APP_URL: process.env.NEXT_PUBLIC_APP_URL,
+    NEXT_PUBLIC_FEATURE_MERCHANT_CUSTODY:
+      process.env.NEXT_PUBLIC_FEATURE_MERCHANT_CUSTODY,
     NEXT_PUBLIC_SOLANA_CLUSTER: process.env.NEXT_PUBLIC_SOLANA_CLUSTER,
   },
 
