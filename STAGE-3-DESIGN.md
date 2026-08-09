@@ -229,10 +229,13 @@ migrates keeps working exactly as today. That is what makes this safe to ship.
 |---|---|---|
 | 1 | Can the server burn with injected MVK/Poseidon and a throwaway signer? | only option (a), not the plan |
 | 2 | Does rc.9's direct `getETAIntoATAWithdrawerFunction` debit correctly? If yes, cash-out loses the whole note/scan/burn dance | simplifies §3 a lot |
-| 3 | How slow is a browser scan on a large tree, first run? | the progress UX in §4 |
+| 3 | ~~How slow is a browser scan on a large tree, first run?~~ **PARTLY ANSWERED**: 18.7 s from Node, cold, no store, against the live indexer. Browser will be slower but same order — so §4's progress UI is required, not optional. Re-measure in-browser once step 4 exists. | the progress UX in §4 |
 | 4 | Do Phantom / Solflare / Backpack all sign deterministically in practice? | §2 mitigation is the safety net either way |
 
-All four need devnet, which needs Railway restored.
+Question 3 is measured (above). Questions 1, 2 and 4 need devnet **writes**, which need
+devnet SOL and a devnet relayer — not Railway. Umbra's indexer, nullifier indexer and ZK
+artifact CDN are all public and reachable from a laptop today; see `LOCAL-DEV.md` for the
+verified table and the exact remaining blockers.
 
 ---
 

@@ -9,18 +9,52 @@ What you can and cannot exercise on a laptop, and how to set it up.
   all database behaviour against real PostgreSQL.
 - The full test suite: unit, pglite integration, and Playwright end-to-end.
 
-## What does NOT work locally
+## Umbra devnet from a laptop — what is actually reachable
 
-Anything that needs Umbra's devnet infrastructure:
+An earlier version of this file claimed Umbra's indexer and relayer were "not public".
+**That was wrong.** Measured 2026-08-09:
 
-- the mixer hop (`/api/x402/sign`) — needs a funded treasury and a live prover
-- the claim daemon — needs `UMBRA_INDEXER_URL` + `UMBRA_RELAYER_URL`, which are
-  not public (request from Umbra); it refuses to run without them
-- cash-out — same
-- deposit sweeps — needs a funded devnet treasury
+| Service | Host | Status |
+|---|---|---|
+| UTXO indexer | `https://utxo-indexer.api.umbraprivacy.com` | **live**, `/health` → `{"status":"ok"}` |
+| Nullifier indexer | `https://nullifier-indexer.api.umbraprivacy.com` | **live**, `/health` → `ok` |
+| ZK artifact CDN | `https://zk.api.umbraprivacy.com/v5/manifest.json` | **live**, 200 (root 403 is just no listing) |
+| Relayer | `https://relayer.api.umbraprivacy.com/v1/relayer/info` | live, but serves **mainnet** mints |
+| Solana devnet RPC | `https://api.devnet.solana.com` | live |
+| Umbra devnet program | `DSuKkyqGVGgo4QtPABfxKJKygUDACbUhirnuv63mEpAJ` | deployed, executable |
 
-Those paths are covered by mocked route-level tests instead
-(`apps/web/tests/integration/`).
+**The URLs baked into the SDK as defaults are dead** — `indexer.umbra.finance`,
+`relayer.umbra.finance` and `nullifier-indexer.umbra.cash` are all NXDOMAIN. The live hosts
+are the `*.api.umbraprivacy.com` ones named in the SDK README, so `UMBRA_INDEXER_URL` must
+be set explicitly; leaving it unset does not silently fall back to anything that works.
+
+Beware `*.api.umbraprivacy.com` is a **wildcard DNS record** — every subdomain resolves to
+`54.89.80.13`, including nonsense ones. DNS resolution proves nothing; check that the host
+actually serves a route.
+
+### Verified working locally against devnet
+
+- `getUmbraClient({network:"devnet"})` — builds with no indexer at all
+- **encrypted balance query** — 341 ms, no indexer required
+- **note scan** (`getBurnableStealthPoolNoteScannerFunction`) — 18.7 s with the live
+  indexer, from a cold start with no store attached. That number is why `withStore` and
+  (in the browser) IndexedDB matter: it is a full tree walk every time otherwise.
+
+### Still blocked, and by what exactly
+
+- **Anything that spends gas** — the local treasury
+  (`3MQ2HdaD6bBvn2VixgT4Wz6g97qsMVyFBtuDENvbQKA8`) has **0 SOL** and the public faucet is
+  rate-limited/dry (`api.devnet.solana.com` airdrop fails, 6 attempts). Needs
+  faucet.solana.com (browser + GitHub auth) or a Helius devnet key.
+- **dUSDC** — mint `4oG4sjmopf5MzvTHLE8rpVJ2uyczxfsw2K84SUTpNDx7` exists on devnet
+  (6 decimals) but its mint authority is `5sJBKz2RKMXdxKyoYhKZYBKfqC8E96JXdo39aDCkTAJH`,
+  which we do not hold — so we cannot mint test funds ourselves.
+- **A devnet relayer** — the only live relayer advertises mainnet mints and
+  `active_stealth_pool_indices: []`. No devnet relayer host was discoverable.
+
+So read paths (balance, scan) are testable on a laptop today; write paths (register,
+deposit, mixer hop, claim, withdraw) need devnet SOL plus a devnet relayer endpoint.
+Those remain covered by mocked route-level tests (`apps/web/tests/integration/`).
 
 ## Setup
 
