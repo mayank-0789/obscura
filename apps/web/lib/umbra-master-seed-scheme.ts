@@ -97,3 +97,24 @@ export function assertMasterSeedSchemeUnchanged(): void {
 export function resetMasterSeedSchemeCheckForTests(): void {
   verified = false;
 }
+
+/**
+ * The exact consent message a migrating merchant's wallet must sign, for handing to the
+ * browser.
+ *
+ * Asserts the pin first, so a drifted SDK can never reach a merchant's wallet: signing the
+ * wrong message would derive an identity the server does not agree with, and after Stage 3
+ * that is unrecoverable. The browser re-verifies the digest itself
+ * (`lib/umbra-wallet-identity.ts`) rather than trusting the transport — which is also why
+ * the browser never has to import the 21MB SDK just to obtain a 1.7KB string.
+ */
+export function getPinnedConsentMessage(): {
+  message: string;
+  sha256: string;
+} {
+  assertMasterSeedSchemeUnchanged();
+  return {
+    message: masterSeedSchemeCurrent.messageToSign,
+    sha256: PINNED_MASTER_SEED_MESSAGE_SHA256,
+  };
+}

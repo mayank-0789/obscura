@@ -152,3 +152,34 @@ describe("drift detection (simulated SDK upgrade)", () => {
     expect(() => mod.assertMasterSeedSchemeUnchanged()).toThrow();
   });
 });
+
+describe("getPinnedConsentMessage (server → browser handoff)", () => {
+  // The drift-detection suite above leaves a vi.doMock in place; without clearing it a
+  // fresh import here would pick up the mocked (drifted) SDK.
+  beforeEach(() => {
+    vi.resetModules();
+    vi.doUnmock("@umbra-privacy/sdk/master-seed-schemes");
+    resetMasterSeedSchemeCheckForTests();
+  });
+
+  it("returns the real message plus the digest the browser will re-verify", async () => {
+    const { getPinnedConsentMessage } = await import("../lib/umbra-master-seed-scheme");
+    const { message, sha256 } = getPinnedConsentMessage();
+    expect(message).toBe(masterSeedSchemeCurrent.messageToSign);
+    expect(sha256).toBe(PINNED_MASTER_SEED_MESSAGE_SHA256);
+    expect(masterSeedMessageDigest(message)).toBe(sha256);
+  });
+
+  it("asserts the pin BEFORE handing anything to a wallet", async () => {
+    // A drifted message must never reach a merchant's signer — signing the wrong one
+    // derives an identity the server cannot agree with, unrecoverable after Stage 3.
+    vi.resetModules();
+    vi.doMock("@umbra-privacy/sdk/master-seed-schemes", () => ({
+      masterSeedSchemeCurrent: { id: "current", description: "x", messageToSign: "drifted" },
+    }));
+    const mod = await import("../lib/umbra-master-seed-scheme");
+    mod.resetMasterSeedSchemeCheckForTests();
+    expect(() => mod.getPinnedConsentMessage()).toThrow(/consent message changed/i);
+    vi.doUnmock("@umbra-privacy/sdk/master-seed-schemes");
+  });
+});
