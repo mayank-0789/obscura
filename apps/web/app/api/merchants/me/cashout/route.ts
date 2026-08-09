@@ -244,21 +244,41 @@ export async function POST(req: Request) {
           "cash-out is in flight; check payout status before retrying",
         );
       }
+      // Step B sweeps the FULL own-ATA balance, which can exceed this payout's gross
+      // when step A also burned a residual self-burnable note from an earlier
+      // interrupted cash-out. Record what actually moved, and never derive a
+      // negative fee: `gross` is also what `getMerchantWithdrawable` counts as
+      // committed, so under-recording it would overstate the available balance.
+      const delivered = swept.amountMicros;
+      const overshoot = delivered > grossMicros;
+      const recordedGross = overshoot ? delivered : grossMicros;
+      const recordedFee = overshoot ? 0n : grossMicros - delivered;
+      if (overshoot) {
+        console.warn(
+          `[cashout] merchant=${merchant.id} payout=${payoutId} delivered ${delivered} > ` +
+            `requested ${grossMicros} — residual note(s) from an earlier cash-out were swept; ` +
+            "recording the delivered amount as gross",
+        );
+      }
       await db
         .update(payouts)
         .set({
           status: "confirmed",
           payoutTransferSignature: swept.signature,
-          netUsdg: swept.amountMicros, // actual delivered (gross − Umbra fee)
-          feeUsdg: grossMicros - swept.amountMicros,
+          grossUsdg: recordedGross,
+          netUsdg: delivered, // actual delivered (gross − Umbra fee)
+          feeUsdg: recordedFee,
+          ...(overshoot
+            ? { memo: "included residual balance from an earlier interrupted cash-out" }
+            : {}),
           confirmedAt: new Date(),
         })
         .where(eq(payouts.id, payoutId));
       return apiOk({
         payoutId,
         status: "confirmed",
-        netUsdg: swept.amountMicros.toString(),
-        feeUsdg: (grossMicros - swept.amountMicros).toString(),
+        netUsdg: delivered.toString(),
+        feeUsdg: recordedFee.toString(),
         transferSignature: swept.signature,
       });
     } catch (err) {
