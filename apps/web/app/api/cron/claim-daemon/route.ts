@@ -15,6 +15,8 @@ import {
   confirmedPositions,
   filterUnconfirmedNotes,
   isNullifierAlreadyBurnt,
+  isNullifierReserved,
+  failureReasonOf,
 } from "@/lib/claim-filter";
 import {
   tryAcquireLock,
@@ -46,6 +48,12 @@ interface MerchantClaimSummary {
   // deploy-transition or crash-window orphan). Counted benign (not a failure)
   // and recorded this tick, so each orphan self-heals after one re-prove.
   benignRejects: number;
+  // Notes the RELAYER still holds a nullifier reservation for, from an earlier burn
+  // that timed out before the MPC computation finalized. NOT claimed and NOT benign —
+  // the funds are still unclaimed — but not a hard failure either, since the
+  // reservation may clear and a later tick can retry. Persistent non-zero here means
+  // a merchant's earnings are stranded and needs investigating.
+  reservedStuck: number;
   elapsedMs: number;
   error?: string;
 }
@@ -205,6 +213,7 @@ async function claimForMerchant(
         merchantId,
         scanned: scanned.length,
         alreadyClaimed,
+        reservedStuck: 0,
         claimedBatches: 0,
         failedBatches: 0,
         benignRejects: 0,
@@ -239,8 +248,38 @@ async function claimForMerchant(
     let claimedBatches = 0;
     let failedBatches = 0;
     let benignRejects = 0;
+    let reservedStuck = 0;
     for (const note of toClaim) {
-      const result = await burn([note]);
+      // PER-NOTE catch. The one-note-per-burn design above isolates a note whose burn
+      // FAILS, but the SDK also THROWS for relayer-level rejections — notably
+      // "nullifier ... already reserved", left behind when an earlier attempt timed out
+      // before the MPC computation finalized. Without this catch that throw escapes the
+      // loop, aborts the whole merchant's tick, and because the stuck note is scanned
+      // first every time, it blocks EVERY later note for that merchant permanently.
+      // Devnet-verified 2026-08-09. Isolation has to cover the throw path too.
+      let result;
+      try {
+        result = await burn([note]);
+      } catch (err) {
+        const reason = failureReasonOf(err);
+        if (isNullifierReserved(reason)) {
+          // Funds are NOT claimed — the reservation is stale, not a spend. Leave the
+          // note unclaimed so a later tick retries once the relayer releases it.
+          reservedStuck += 1;
+          console.warn(
+            `[claim-daemon] merchant=${merchantId} note skipped — nullifier still ` +
+              `reserved by the relayer from a prior timed-out attempt`,
+          );
+        } else if (isNullifierAlreadyBurnt(reason)) {
+          benignRejects += 1;
+        } else {
+          failedBatches += 1;
+          console.warn(
+            `[claim-daemon] merchant=${merchantId} burn threw: ${reason.slice(0, 200)}`,
+          );
+        }
+        continue;
+      }
       // Because we burn exactly ONE note per call, result.batches holds exactly
       // one batch, so the counters below key off THIS note. (If this ever reverts
       // to multi-note batches, a batch mixing completed and failed notes would
@@ -268,6 +307,7 @@ async function claimForMerchant(
       claimedBatches,
       failedBatches,
       benignRejects,
+      reservedStuck,
       elapsedMs: Date.now() - startedAt,
     };
   } catch (err) {
@@ -278,6 +318,7 @@ async function claimForMerchant(
       claimedBatches: 0,
       failedBatches: 0,
       benignRejects: 0,
+      reservedStuck: 0,
       elapsedMs: Date.now() - startedAt,
       error: err instanceof Error ? err.message : String(err),
     };

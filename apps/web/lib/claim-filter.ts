@@ -93,3 +93,39 @@ export function isNullifierAlreadyBurnt(
     r.includes("0x6d64")
   );
 }
+
+/**
+ * True when the RELAYER refuses a burn because it still holds a reservation on the
+ * note's nullifier:
+ *
+ *     nullifier <mint>:<b64> already reserved: service error
+ *
+ * This is NOT the same as `isNullifierAlreadyBurnt`, and conflating them loses money.
+ * "Already burnt" means the funds ARE claimed and the note is spent — benign. "Already
+ * reserved" means a previous burn attempt was accepted by the relayer, timed out before
+ * the Arcium MPC computation finalized, and the reservation was never released. The funds
+ * are NOT claimed: the note is still scannable and the merchant's ETA is still
+ * uninitialized. Devnet-verified 2026-08-09 — three consecutive retries over ~45s all
+ * rejected, and the balance never moved.
+ *
+ * It is also THROWN by the SDK rather than returned as a batch `failureReason`, which is
+ * why the daemon must catch per note; see the loop in `api/cron/claim-daemon`.
+ *
+ * Treat it as transient-but-stuck: do not mark the note claimed, do not alert on the
+ * first occurrence, and let a later tick retry once the reservation clears.
+ */
+export function isNullifierReserved(
+  reason: string | null | undefined,
+): boolean {
+  if (!reason) return false;
+  const r = reason.toLowerCase();
+  return r.includes("already reserved");
+}
+
+/** Extract a failure reason from either a thrown error or a batch's failureReason. */
+export function failureReasonOf(err: unknown): string {
+  if (err == null) return "";
+  if (typeof err === "string") return err;
+  if (err instanceof Error) return err.message;
+  return String(err);
+}
