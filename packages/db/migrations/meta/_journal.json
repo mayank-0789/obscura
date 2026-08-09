@@ -134,6 +134,13 @@
       "when": 1786279754398,
       "tag": "0018_steep_silver_samurai",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1786280220217,
+      "tag": "0019_pretty_taskmaster",
+      "breakpoints": true
     }
   ]
 }

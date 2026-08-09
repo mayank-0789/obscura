@@ -5,17 +5,17 @@ import {
   getReceiverBurnableStealthPoolNoteIntoETABurnerFunction,
 } from "@umbra-privacy/sdk/burn";
 import { getClaimReceiverClaimableUtxoIntoEncryptedBalanceProver } from "@umbra-privacy/sdk/zk-prover";
-import { db, merchants, claimedNotes } from "@/lib/db";
-import type { NewClaimedNote } from "@/lib/db";
+import { db, merchants } from "@/lib/db";
 import { apiOk } from "@/lib/api";
 import { env } from "@/lib/env";
 import { cronAuthGuard } from "@/lib/cron-auth";
 import { buildSubjectUmbraClient } from "@/lib/umbra";
+import { parseUtxoKey } from "@umbra-privacy/sdk/store";
 import {
-  noteKey,
-  filterUnclaimedNotes,
+  confirmedPositions,
+  filterUnconfirmedNotes,
   isNullifierAlreadyBurnt,
-} from "@/lib/claim-ledger";
+} from "@/lib/claim-filter";
 import {
   tryAcquireLock,
   releaseLock,
@@ -48,19 +48,6 @@ interface MerchantClaimSummary {
   benignRejects: number;
   elapsedMs: number;
   error?: string;
-}
-
-/** The set of note keys we've already claimed for a merchant, so the daemon can
- *  skip them before the ~22s burn proof. */
-async function loadClaimedNoteKeys(merchantId: string): Promise<Set<string>> {
-  const rows = await db
-    .select({
-      treeIndex: claimedNotes.treeIndex,
-      insertionIndex: claimedNotes.insertionIndex,
-    })
-    .from(claimedNotes)
-    .where(eq(claimedNotes.merchantId, merchantId));
-  return new Set(rows.map(noteKey));
 }
 
 export async function GET(req: Request): Promise<Response> {
@@ -196,14 +183,21 @@ async function claimForMerchant(
       kind: "receiver-burnable" as const,
     }));
 
-    // Skip notes we've already claimed BEFORE the ~22s burn proof. The storeless
-    // scanner re-sees every note each tick (claimed + unclaimed), so without this
-    // the daemon re-proves every past claim; and since we slice to a per-tick cap
-    // below, a backlog of claimed notes at the front would starve new ones. The
-    // ledger records a note only after a relayer-confirmed burn, so filtering here
-    // can never skip a genuinely-unclaimed note.
-    const claimedKeys = await loadClaimedNoteKeys(merchantId);
-    const notes = filterUnclaimedNotes(scanned, claimedKeys);
+    // Skip already-claimed notes BEFORE the ~22s burn proof. The scanner returns
+    // everything in the ranges it walked, so without this the daemon re-proves
+    // past claims — and since we slice to a per-tick cap below, a backlog of
+    // claimed notes at the front would starve new ones.
+    //
+    // The authority is the SDK's own nullifier state machine, not a table we
+    // maintain: only notes it reports `confirmed` are dropped, so a note it has
+    // never seen always survives and funds can't be stranded.
+    const confirmed = client.nullifierStore
+      ? confirmedPositions(
+          await client.nullifierStore.filterByState(["confirmed"]),
+          parseUtxoKey,
+        )
+      : new Set<string>();
+    const notes = filterUnconfirmedNotes(scanned, confirmed);
     const alreadyClaimed = scanned.length - notes.length;
 
     if (notes.length === 0) {
@@ -248,19 +242,16 @@ async function claimForMerchant(
     for (const note of toClaim) {
       const result = await burn([note]);
       // Because we burn exactly ONE note per call, result.batches holds exactly
-      // one batch, so claimedOnChain and the ledger write below key off THIS note.
-      // (If this ever reverts to multi-note batches, a batch mixing completed and
-      // failed notes would need per-note status, not this OR-accumulate.)
-      let claimedOnChain = false;
+      // one batch, so the counters below key off THIS note. (If this ever reverts
+      // to multi-note batches, a batch mixing completed and failed notes would
+      // need per-note status, not this accumulate.)
       for (const batch of result.batches.values()) {
         if (batch.status === "completed") {
           claimedBatches += 1;
-          claimedOnChain = true;
         } else if (isNullifierAlreadyBurnt(batch.failureReason)) {
-          // Authoritatively spent on-chain (see isNullifierAlreadyBurnt) → the
-          // merchant already has these funds. Record it so we stop re-proving it.
+          // Already spent on-chain — the merchant has the funds. Benign, so it
+          // must not page anyone; the nullifier store records the outcome.
           benignRejects += 1;
-          claimedOnChain = true;
         } else {
           failedBatches += 1;
           console.warn(
@@ -268,28 +259,6 @@ async function claimForMerchant(
               `status=${batch.status} reason=${batch.failureReason ?? "(none)"}`,
           );
         }
-      }
-      // Record when the note is confirmed spent on-chain — either our burn just
-      // completed, or the chain reports its nullifier already burnt. Written
-      // per-note (not batched) so a crash strands at most this one note in the
-      // retry loop, and only ever on positive on-chain confirmation, so a
-      // genuinely-unclaimed note is never retired.
-      if (claimedOnChain) {
-        const entry: NewClaimedNote = {
-          merchantId,
-          treeIndex: String(note.treeIndex),
-          insertionIndex: String(note.insertionIndex),
-        };
-        await db
-          .insert(claimedNotes)
-          .values(entry)
-          .onConflictDoNothing({
-            target: [
-              claimedNotes.merchantId,
-              claimedNotes.treeIndex,
-              claimedNotes.insertionIndex,
-            ],
-          });
       }
     }
     return {
