@@ -1,1 +1,0 @@
-ALTER TABLE "merchants" ADD COLUMN "last_claim_swept_at" timestamp with time zone;

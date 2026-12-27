@@ -1,1 +1,0 @@
-ALTER TABLE "payouts" ADD COLUMN "payout_transfer_signature" text;
