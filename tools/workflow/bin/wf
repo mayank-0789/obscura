@@ -1,0 +1,399 @@
+#!/usr/bin/env python3
+"""tools/workflow/bin/wf new|done|scenario|plan|show|log|pass|fail|proof|ready|waive|approve|pr-set OB-123 ...
+tools/workflow/bin/wf pr N [--task T] | config auto-deploy off|on | tools-install | hooks-install | doctor | harvest | test
+See tools/workflow/README.md for the flow."""
+import argparse, json, os, re, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "bin"))
+import state
+from textrules import checked, checked_json, scanner
+
+def sh(*args, cwd=None):
+    r = subprocess.run(args, capture_output=True, text=True, cwd=cwd)
+    if r.returncode: sys.exit("wf: command failed (" + args[0] + ")")
+    return r.stdout.strip()
+
+def path(t):
+    if not state.TASK_ID.fullmatch(t): sys.exit("wf: expected a build plan ID like OB-123")
+    return state.directory(".") / "tasks" / t
+
+def save(task, message=""):
+    state.write(path(task["task"]) / "task.json", task, f"- {time.strftime('%Y-%m-%d %H:%M')} {message}\n" if message else "")
+
+def required(value):
+    return value.strip() or sys.exit("wf: text required")
+
+def git(task, *args):
+    return sh("git", *args, cwd=task["worktree"])
+
+def snapshot(task, dirty_ok=False):
+    root = task["worktree"]
+    if state.directory(root) != state.directory(".") or git(task, "branch", "--show-current") != task["branch"]:
+        sys.exit("wf: wrong task worktree or branch")
+    if not dirty_ok and git(task, "status", "--porcelain", "--untracked-files=all"):
+        sys.exit("wf: clean commit required")
+    return git(task, "rev-parse", "HEAD")
+
+def new(t, args):
+    parser = argparse.ArgumentParser(prog="tools/workflow/bin/wf new")
+    parser.add_argument("--type", required=True, choices=("bug", "feature", "investigation", "refactor", "review"))
+    parser.add_argument("--branch", required=True)
+    parser.add_argument("--worktree", required=True, type=Path)
+    parser.add_argument("--title", default="")
+    parser.add_argument("--size", choices=("normal", "small"), default="normal")
+    parser.add_argument("--touches", action="append", default=[])
+    parser.add_argument("reason", nargs="?")
+    a = parser.parse_args(args)
+    touches = {name.strip().lower() for value in a.touches for name in value.split(",")}
+    full = state.surface_table(a.worktree).keys()
+    if touches - full - {"docs", "copy", "style"}: sys.exit("wf: unknown surface, see surfaces.txt")
+    if a.size == "small" and touches & full: sys.exit("wf: use the full scenario table")
+    if (a.size == "small") != bool((a.reason or "").strip()): sys.exit("wf: give a reason only with --size small")
+    if not re.match(r"^(feat|fix)/", a.branch) or (path(t) / "task.json").exists():
+        sys.exit("wf: use a new task and a feat/ or fix/ branch")
+    root = sh("git", "rev-parse", "--show-toplevel", cwd=a.worktree)
+    task = dict(task=t, title=a.title, type=a.type, branch=a.branch, worktree=root, base="main", size=a.size,
+                small_why=a.reason, touches=sorted(touches), planned=None, pr=None, ready=None,
+                scenarios={}, done_means=[], proofs={}, approvals={}, waivers={})
+    task["start"] = snapshot(task, True)
+    git(task, "rev-parse", "--verify", "refs/remotes/origin/main")
+    link = state.mapping(root, a.branch)
+    link.parent.mkdir(parents=True, exist_ok=True)
+    with link.open("x") as f: f.write(t)
+    try: save(task, f"created {a.branch} from main")
+    except (OSError, ValueError):
+        link.unlink()
+        raise
+    print(f"Next run tools/workflow/bin/wf done {t} with a condition.")
+
+def plan_problems(task):
+    issues = [] if task["done_means"] else ["no done conditions"]
+    for name, row in task["scenarios"].items():
+        if row["applies"] is None and task["size"] != "small":
+            issues.append(name + " undecided")
+        if row["applies"] and not row["test"]:
+            issues.append(name + " applies but names no test")
+    return issues
+
+def evidence(task, cmd, a):
+    key, *args = a
+    if cmd == "proof" or cmd == "fail" and key in task["scenarios"]:
+        if not task["scenarios"][key]["applies"]: sys.exit("wf: scenario must apply")
+        item = task["proofs"].setdefault(key, {})
+    else:
+        if not key.isdigit() or int(key) < 1: sys.exit("wf: expected a done number")
+        item = task["done_means"][int(key)-1]
+    manual = args[:1] == ["--manual"] and len(args) == 2
+    if cmd != "fail" and not manual and not (args[:1] == ["--"] and len(args) > 1):
+        sys.exit('wf: use -- command [args...] or --manual "observation"')
+    task["ready"] = None
+    item.update(passes=False, manual=False, snapshot=None, evidence="", exit=None)
+    save(task)
+    if cmd == "fail":
+        item["evidence"] = required(" ".join(args))
+        return save(task, f"FAIL {key} {item['evidence']}")
+    head = snapshot(task)
+    if manual: text, status = required(args[1]), None
+    else:
+        r = subprocess.run(args[1:], cwd=task["worktree"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           text=True, errors="replace")
+        command = " ".join(args[1:])
+        tests = re.search(r"\b(?:vitest|unittest|(?:pnpm|npm|yarn|bun) (?:run )?test)\b|--test\b", command)
+        failure = state.test_failure(checked(r.stdout), tests)
+        text = command + "\n" + r.stdout.strip()[-500:] + ("\n" + failure if failure else "")
+        status = r.returncode or int(bool(failure))
+    if snapshot(task) != head: sys.exit("wf: commit changed during proof")
+    item.update(passes=not status, manual=manual, exit=status, evidence=text, snapshot=head)
+    save(task, f"{cmd} {key} on {head} " + ("manual" if manual else f"exit {status}") + " " + text)
+    print(text)
+    if status: sys.exit(status if status > 0 else 128 - status)
+
+def ready(task):
+    task["ready"] = None
+    save(task)
+    head = snapshot(task)
+    issues = plan_problems(task)
+    files = git(task, "diff", "--name-only", "-z", "--no-renames", "origin/main...HEAD").split("\0")
+    if task["size"] == "small" and state.surfaces(files, task["worktree"]):
+        task.update(size="normal", planned=None)
+        save(task, "full plan required")
+        issues.append("sensitive paths changed, complete the scenario table and amend the plan")
+    if not task["planned"]: issues.append("run tools/workflow/bin/wf plan")
+    enabled = state.enabled(task["worktree"])
+    for tier, names in state.TIERS.items():
+        file = path(task["task"]) / (tier + ".json")
+        record = json.loads(file.read_text()) if file.exists() else {}
+        if record.get("head") != head: issues.append(f"run tools/workflow/bin/gates {tier} on this commit")
+        for name in names:
+            if name not in enabled: print(name, "not switched on yet")
+            elif name in record.get("failed", []):
+                waiver = task["waivers"].get(name, {})
+                if name != "secret scan" and waiver.get("head") == head and waiver.get("run") == record["run"]:
+                    print("WAIVED", name, waiver["reason"])
+                else: issues.append(name + " failed")
+            elif name not in record.get("passed", []) + record.get("unrelated", []):
+                issues.append(name + " missing")
+    items = {f"done {i}": d for i, d in enumerate(task["done_means"], 1)}
+    items.update({k: task["proofs"].get(k, {}) for k, v in task["scenarios"].items() if v["applies"]})
+    for label, item in items.items():
+        if not item.get("passes"): issues.append(label + " FAILED or missing")
+        elif item["snapshot"] != head: issues.append(label + " passed on another commit")
+        elif item.get("manual"): print("MANUAL", label, item["evidence"])
+    if snapshot(task) != head: issues.append("commit changed during check")
+    if issues: sys.exit("NOT READY\n" + "\n".join(issues))
+    task["ready"] = head
+    save(task, "READY " + head)
+    print("READY on commit", head)
+
+def manage(cmd, t, a):
+    if cmd == "new": return new(t, a)
+    task = json.loads((path(t) / "task.json").read_text())
+    rows = task["scenarios"]
+    names = dict(re.findall(r"^\|\s*(S\d+)\s*\|\s*([^|]+?)\s*\|", state.policy(task["worktree"], "scenarios.md"), re.M))
+    if not names: sys.exit("wf: no scenario rows")
+    checked_json(a)
+    for k in names: rows.setdefault(k, dict(applies=None, why="", test=""))
+    msg = cmd
+    if cmd in ("pass", "proof", "fail"): return evidence(task, cmd, a)
+    if cmd == "ready": return ready(task)
+    if cmd in ("done", "scenario", "plan", "waive"): task["ready"] = None
+    if cmd in ("done", "scenario"): task["planned"] = None
+    if cmd == "done":
+        task["done_means"].append(dict(check=required(" ".join(a)), passes=None))
+    elif cmd == "scenario":
+        k, applies, why, *extra = a
+        if k not in names or applies not in ("yes", "no") or extra and (len(extra) != 2 or extra[0] != "--test"):
+            sys.exit("tools/workflow/bin/wf scenario T S1 yes|no reason [--test name]")
+        rows[k] = dict(applies=applies == "yes", why=required(why), test=required(extra[1]) if extra else "")
+        task["proofs"].pop(k, None)
+    elif cmd in ("show", "plan"):
+        print(t, task["type"], task["size"], task["title"], task["small_why"] or "", task["branch"], task["worktree"])
+        head, dirty = git(task, "rev-parse", "HEAD"), git(task, "status", "--porcelain")
+        print(head, "dirty" if dirty else "clean", "plan", task["planned"], "PR", task["pr"])
+        def display(label, item):
+            if item:
+                status = "FAIL" if not item.get("passes") else "STALE" if dirty or item["snapshot"] != head else "PASS"
+                print(label, status if item.get("passes") is not None else "-", item.get("check", ""), item.get("evidence", ""))
+        for i, d in enumerate(task["done_means"], 1): display(i, d)
+        for k, v in rows.items():
+            print(k, names[k], {None:"?", True:"yes", False:"no"}[v["applies"]], v["why"], v["test"])
+            display(k, task["proofs"].get(k))
+        if cmd == "show":
+            for kind, grant in task["approvals"].items():
+                tag = "live" if state.approved(task["worktree"], kind) else "inactive"
+                print(kind, f"approval [{tag}]", grant["scope"])
+            print("\n".join(checked((path(t) / "progress.md").read_text()).splitlines()[-8:]))
+            return
+        if issues := plan_problems(task): sys.exit("PLAN INCOMPLETE\n" + "\n".join(issues))
+        if a:
+            if len(a) != 2 or a[0] != "--amend": sys.exit("tools/workflow/bin/wf plan T [--amend reason]")
+            msg += " amended " + required(a[1])
+        elif head != task["start"] or dirty:
+            sys.exit("PLAN REFUSED: changes started, use --amend with a reason")
+        task["planned"] = time.strftime("%Y-%m-%d %H:%M")
+    elif cmd == "log": msg = required(" ".join(a))
+    elif cmd in ("approve", "waive"):
+        name, reason = a
+        head = snapshot(task)
+        record = dict(head=head, branch=task["branch"], task=t, at=time.time())
+        if cmd == "approve" and name in state.KINDS:
+            task["approvals"][name] = dict(record, kind=name, scope=required(reason))
+        elif cmd == "waive" and name in state.enabled(task["worktree"]) - {"secret scan"}:
+            tier = next(k for k, v in state.TIERS.items() if name in v)
+            result = json.loads((path(t) / (tier + ".json")).read_text())
+            if result["head"] != head or name not in result["failed"]:
+                sys.exit("wf: only a current failed gate can be waived")
+            task["waivers"][name] = dict(record, run=result["run"], reason=required(reason))
+        else:
+            sys.exit("wf: invalid approval or waiver")
+        msg += f" {name} on {head} {reason}"
+    elif cmd == "pr-set":
+        if len(a) != 1 or not a[0].isdigit() or task["ready"] != snapshot(task):
+            sys.exit("wf: need PR number and READY on this commit")
+        p = gh_json("pr", "view", a[0], "--json", "headRefName,baseRefName,headRefOid")
+        if not state.matches(task, p): sys.exit("wf: wrong PR branch, base or head")
+        task["pr"] = int(a[0])
+        msg += " " + a[0]
+    else:
+        sys.exit(__doc__)
+    save(task, msg)
+    if cmd in ("plan", "approve", "waive"): print("PLAN COMPLETE" if cmd == "plan" else msg)
+
+def gh_json(*a):
+    data = json.loads(sh("gh", *a))
+    checked_json(data)
+    return data
+
+def cmd_pr(a):
+    if a == ["-"]:
+        checked(required(sys.stdin.read()))
+        return print("PR body checked")
+    n, *args = a
+    if not n.isdigit(): sys.exit("tools/workflow/bin/wf pr N [--task T]")
+    p = gh_json("pr", "view", n, "--json", "title,state,isDraft,baseRefName,headRefName,headRefOid,reviewDecision,"
+                "statusCheckRollup,body,mergeable,mergeStateStatus")
+    if args:
+        if len(args) == 1: args = args[0].split("=", 1)
+        if len(args) != 2 or args[0] != "--task": sys.exit("tools/workflow/bin/wf pr N [--task T]")
+        task = json.loads((path(args[1]) / "task.json").read_text())
+        if task["pr"] != int(n) or not state.matches(task, p): sys.exit("BLOCKED by task or head mismatch")
+    checks = p.get("statusCheckRollup") or []
+    statuses = [c.get("status") if c.get("status") not in (None, "COMPLETED") else c.get("conclusion") or c.get("state") for c in checks]
+    states = set(statuses)
+    print("PR", n, p["state"], p["headRefOid"], "checks", len(checks))
+    bad = states - {None, "SUCCESS", "IN_PROGRESS", "QUEUED", "PENDING", "EXPECTED", "WAITING", "REQUESTED"}
+    if bad:
+        sys.exit("BLOCKED by " + ", ".join(c.get("name") or c.get("context") or status for c, status in zip(checks, statuses) if status in bad))
+    if states != {"SUCCESS"}:
+        print("UNKNOWN check status" if None in states else "WAITING for CI")
+        sys.exit(2 if None in states else 3)
+    if p["state"] != "MERGED":
+        if (p["state"] != "OPEN" or p["isDraft"] or p["mergeable"] == "CONFLICTING"
+                or p["reviewDecision"] == "CHANGES_REQUESTED" or p["mergeStateStatus"] in ("BLOCKED", "BEHIND", "DIRTY")):
+            sys.exit("BLOCKED by PR state")
+        query = ('query($o:String!,$r:String!,$n:Int!,$after:String){repository(owner:$o,name:$r){pullRequest(number:$n){'
+                 'reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{isResolved}}}}}')
+        after = []
+        while True:
+            page = gh_json("api", "graphql", "-f", "query="+query, "-F", "o={owner}", "-F", "r={repo}",
+                           "-F", "n="+n, *after)["data"]["repository"]["pullRequest"]["reviewThreads"]
+            if any(not t["isResolved"] for t in page["nodes"]): sys.exit("BLOCKED by unresolved review threads")
+            if not page["pageInfo"]["hasNextPage"]: break
+            after = ["-f", "after="+page["pageInfo"]["endCursor"]]
+        if p["mergeable"] != "MERGEABLE" or p["reviewDecision"] == "REVIEW_REQUIRED" or p["mergeStateStatus"] != "CLEAN":
+            print("WAITING for review or mergeability")
+            sys.exit(3)
+    print("CLEAR")
+
+def cmd_harvest(a):
+    """Keep review metadata private and replace the previous snapshot only on success."""
+    out = state.directory(".") / "reviews.jsonl"
+    prs = sh("gh", "pr", "list", "--author", "@me", "--state", "all", "--limit", "2000",
+             "--json", "number", "--jq", ".[].number").split()
+    rows = []
+    for n in prs:
+        for kind, endpoint in (("inline", f"pulls/{n}/comments"), ("review", f"pulls/{n}/reviews"),
+                               ("discussion", f"issues/{n}/comments")):
+            raw = sh("gh", "api", "--paginate", f"repos/{{owner}}/{{repo}}/{endpoint}?per_page=100",
+                     "--jq", '.[] | {path, state, html_url}')
+            for item in map(json.loads, raw.splitlines()):
+                rows.append(dict(pr=int(n), kind=kind, path=item.get("path"), state=item.get("state"), url=item["html_url"]))
+    checked_json(rows)
+    if not prs or (not rows and out.exists() and out.stat().st_size):
+        sys.exit("tools/workflow/bin/wf harvest: empty result, previous snapshot unchanged")
+    out.parent.mkdir(exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=out.parent, delete=False) as tmp:
+        tmp.writelines(json.dumps(row) + "\n" for row in rows)
+    os.replace(tmp.name, out)
+    print(f"tools/workflow/bin/wf harvest: {len(prs)} PRs, {len(rows)} review links in {out}")
+
+def cmd_config(a):
+    if len(a) != 2 or a[0] != "auto-deploy" or a[1] not in ("on", "off"):
+        sys.exit("usage: tools/workflow/bin/wf config auto-deploy off|on")
+    root = state.directory(".")
+    root.mkdir(exist_ok=True)
+    (root / "auto-deploy").write_text(checked(a[1] + "\n"))
+    print(f"wf: auto-deploy {a[1]} for this clone")
+
+def cmd_tools_install(a):
+    import hashlib, io, platform, tarfile, urllib.request
+    pins = {
+        "linux_x64": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb",
+        "linux_arm64": "e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080",
+        "darwin_x64": "dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709",
+        "darwin_arm64": "b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5"}
+    arch = {"x86_64":"x64", "aarch64":"arm64", "arm64":"arm64"}[platform.machine()]
+    key = sys.platform + "_" + arch
+    if key not in pins: sys.exit("Unsupported gitleaks platform")
+    url = f"https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_{key}.tar.gz"
+    with urllib.request.urlopen(url, timeout=60) as response: data = response.read()
+    if hashlib.sha256(data).hexdigest() != pins[key]: sys.exit("gitleaks checksum mismatch")
+    target = state.directory(".") / "bin/gitleaks"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive, tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as tmp:
+        tmp.write(archive.extractfile("gitleaks").read())
+        os.chmod(tmp.name, 0o755)
+    os.replace(tmp.name, target)
+    print("Installed gitleaks 8.30.1")
+
+def cmd_hooks_install(a):
+    target = a[0] if a else "."
+    top = Path(sh("git", "-C", target, "rev-parse", "--show-toplevel"))
+    hooks = Path("tools/workflow/githooks")
+    if not all(os.access(top / hooks / hook, os.X_OK) for hook in ("pre-commit", "commit-msg", "pre-push")):
+        sys.exit("tools/workflow/bin/wf hooks-install: restore tools/workflow/githooks in the checkout first")
+    old = checked(state.git(top, "config", "--path", "--get", "core.hooksPath"))
+    if old and (top / old).resolve() != (top / hooks).resolve():
+        sh("git", "-C", top, "config", "--local", "wf.prevHooksPath", old)
+    sh("git", "-C", top, "config", "--local", "core.hooksPath", str(hooks))
+    if state.git(top, "config", "--get", "core.hooksPath") != str(hooks):
+        sys.exit("tools/workflow/bin/wf hooks-install: a worktree config overrides core.hooksPath")
+    print(f"wf: core.hooksPath {old or '(default)'} → {hooks}")
+
+def cmd_doctor(a):
+    try:
+        (Path.home() / ".ob-sandbox-test/marker").read_bytes()
+    except PermissionError:
+        return print("sandbox marker denied")
+    except FileNotFoundError:
+        control = Path.home() / ".ob-sandbox-control"
+        if control.exists() and control.stat().st_nlink == 2: return print("sandbox marker hidden")
+        sys.exit("sandbox unproved. Install the marker from INSTALL.md.")
+    sys.exit("marker readable. Stop and configure the Claude sandbox.")
+
+def cmd_test(a):
+    suites = {p.name: ([sys.executable, "-I", "-B"] if p.suffix == ".py" else ["bash"]) + [str(p)]
+              for p in sorted((ROOT / "tests").glob("test_*")) if p.suffix in (".py", ".sh")}
+    if os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("OB_OPERATOR_RUN") == "codex-run probe":
+        print("operator-run: codex-run probe")
+    else:
+        suites["codex-run probe"] = [str(ROOT / "bin/codex-run"), "probe"]
+
+    def execute(command):
+        with tempfile.TemporaryDirectory() as home:
+            env = {k: os.environ[k] for k in ("PATH", "NODE_PATH", "PLAYWRIGHT_BROWSERS_PATH", "LANG") if k in os.environ}
+            if "PLAYWRIGHT_BROWSERS_PATH" not in env:
+                cache = Path.home() / "Library/Caches" if sys.platform == "darwin" else Path(os.getenv("XDG_CACHE_HOME", Path.home() / ".cache"))
+                env["PLAYWRIGHT_BROWSERS_PATH"] = str(cache / "ms-playwright")
+            if command[-1] == "probe": env["OB_CODEX_RUN_TRUST"] = os.getenv("OB_CODEX_RUN_TRUST", "")
+            real = Path(command[-1]).stem in ("test_diff_check", "test_flow")
+            env.update(HOME=home, OB_TEST_GITLEAKS=str(scanner() if real else ROOT / "tests/scanner_stub.sh"),
+                       OB_REAL_GITLEAKS=str(scanner()), XDG_CONFIG_HOME=home, GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file",
+                       GIT_TERMINAL_PROMPT="0", PYTHONDONTWRITEBYTECODE="1")
+            return subprocess.run(command, env=env, cwd=ROOT.parents[1], stdout=subprocess.PIPE,
+                                  stderr=subprocess.STDOUT, text=True)
+
+    failed, missing = [], []
+    with ThreadPoolExecutor(max_workers=len(suites)) as pool:
+        for name, result in zip(suites, pool.map(execute, suites.values())):
+            if result.returncode == 77: missing.append(name)
+            elif result.returncode: failed.append((name, result.stdout))
+            print({0: "PASS", 77: "NOT RUN"}.get(result.returncode, "FAIL"), name, flush=True)
+    for name, output in failed: print(name, checked(output.rstrip()))
+    print(f"tools/workflow/bin/wf test: {len(suites)-len(failed)-len(missing)} passed, {len(failed)} failed, {len(missing)} NOT RUN")
+    sys.exit(int(bool(failed or missing)))
+
+if __name__ == "__main__":
+    try:
+        if len(sys.argv) < 2:
+            print(__doc__)
+            sys.exit()
+        cmd, *args = sys.argv[1:]
+        if handler := globals().get("cmd_" + cmd.replace("-", "_")):
+            handler(args)
+        else:
+            t = args.pop(0).upper()
+            folder = path(t)
+            if cmd == "new":
+                checked(" ".join(args))
+                folder.mkdir(parents=True, exist_ok=True)
+            elif not (folder / "task.json").is_file():
+                sys.exit(f"Task {t} does not exist. Start with tools/workflow/bin/wf new {t}.")
+            with state.locked(folder): manage(cmd, t, args)
+    except BlockingIOError:
+        sys.exit("wf: another task command is running")
+    except (OSError, ValueError, RuntimeError, IndexError, TypeError, KeyError):
+        sys.exit("wf: invalid input, missing state or possible secret, details withheld")

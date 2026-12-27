@@ -1,0 +1,14 @@
+# Code that moves money outside the listed packages belongs in one of them.
+money       (?:money|send|payments?|pay|refunds?|payouts?|checkout|rails?|rail-adapter|deposits?|withdrawals?|transfers?|gas|top-?up|fees?|balances?|settlement|amounts?|intents?)
+vault       (?:vault|apps/app)
+keys        (?:keys?|keypair|wallet|unlock|signer|seed|passkey|crypto)
+links       (?:links?|claims?|reclaim|requests?)
+headers     (?:headers?|csp)
+relay       (?:relay|relayer)
+x402        x402
+auth        (?:auth|session)
+writes      (?:writes?|storage|database|db)
+migrations  migrations?
+retries     (?:retry|retries)
+concurrency (?:locks?|leases?|concurrency)
+providers   (?:providers?|sdk|umbra|rpc|solana)

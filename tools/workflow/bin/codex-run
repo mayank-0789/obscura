@@ -1,0 +1,218 @@
+#!/usr/bin/env -S python3 -I
+"""Use the same dedicated client home and named profile for the probe and workers."""
+import argparse, hashlib, json, os, re, secrets, shutil, subprocess, sys, tempfile, tomllib
+from contextlib import contextmanager
+from pathlib import Path
+
+BIN = Path(__file__).resolve().parent
+FILES = ("codex-run", "state.py", "textrules.py", "obscura.config.toml", "review.schema.json", "../gitleaks.toml")
+def trusted():
+    digest = hashlib.sha256()
+    same = True
+    for name in FILES:
+        file = BIN / name
+        if file.is_symlink(): sys.exit("Use regular launcher files")
+        data = file.read_bytes()
+        digest.update(hashlib.sha256(data).digest())
+        ref = "origin/main:" + str(file.resolve().relative_to(BIN.parents[2]))
+        original = subprocess.run(["git", "-C", BIN, "show", ref], capture_output=True)
+        same &= original.returncode == 0 and original.stdout == data
+    if not same and os.getenv("OB_CODEX_RUN_TRUST") != digest.hexdigest():
+        sys.exit("Review launcher changes against origin/main. Operator only: OB_CODEX_RUN_TRUST=" + digest.hexdigest())
+trusted()
+sys.path.append(str(BIN))
+import state
+from textrules import protected, checked_json
+
+MODEL = "gpt-6.3-astra"
+HOME = Path(os.getenv("OB_CODEX_HOME", "~/.codex-obscura")).expanduser().resolve()
+PASS = HOME / "probe.json"
+PROFILE = (BIN / "obscura.config.toml").read_text()
+ENV = dict(PATH=os.environ["PATH"], HOME=str(Path.home()), CODEX_HOME=str(HOME), LANG="en_US.UTF-8")
+
+def prefixes():
+    cache = Path.home() / "Library/Caches" if sys.platform == "darwin" else Path(os.getenv("XDG_CACHE_HOME", Path.home() / ".cache"))
+    paths = {Path(os.getenv("PLAYWRIGHT_BROWSERS_PATH", cache / "ms-playwright")).resolve()}
+    for tool in ("codex", "node", "python3"):
+        exe = Path(shutil.which(tool) or sys.exit("Missing " + tool))
+        paths.update([exe.parent.parent.resolve(), exe.resolve().parent.parent])
+    if any(p in (Path("/"), Path.home()) for p in paths): sys.exit("Unsafe tool prefix")
+    return sorted(map(str, paths))
+
+def fingerprint():
+    version = subprocess.check_output(["codex", "--version"], env=ENV, stderr=subprocess.DEVNULL, text=True).strip()
+    return dict(version=version, profile=hashlib.sha256(PROFILE.encode()).hexdigest(), prefixes=prefixes())
+
+@contextmanager
+def profile(mode, private, inputs):
+    config = PROFILE.replace('"." = "read"', '"." = "write"') if mode == "build" else PROFILE
+    policy = tomllib.loads(config)
+    selected = policy["permissions"][policy["default_permissions"]]
+    if (policy["approval_policy"] != "never" or "sandbox_mode" in policy or selected["network"]["enabled"]
+            or selected["filesystem"][":workspace_roots"]["."] != ("write" if mode == "build" else "read")):
+        sys.exit("unsafe Codex profile")
+    paths = dict.fromkeys([*prefixes(), *map(str, inputs)], "read")
+    paths.update({str(private):"deny", str(HOME):"deny"})
+    with tempfile.NamedTemporaryFile("w", dir=HOME, prefix="ob-", suffix=".config.toml") as f:
+        f.write(config + "\n")
+        for path, access in paths.items():
+            f.write(f'{json.dumps(path, ensure_ascii=False)} = "{access}"\n')
+        f.flush()
+        yield Path(f.name).name.removesuffix(".config.toml")
+
+def execute(name, mode, root, env, prompt, final):
+    cmd = ["codex", "exec", "--profile", name, "--strict-config", "--ignore-rules", "--ephemeral",
+           "--no-read-memories", "--no-subagents", "--web-search", "disabled", "-m", MODEL,
+           "--effort", "xhigh", "-C", root, "--json", "-o", final]
+    if mode == "review": cmd += ["--output-schema", BIN / "review.schema.json"]
+    return subprocess.run([*cmd, "-"], cwd=root, env=env, input=prompt, text=True, capture_output=True)
+
+CHECK = """
+import errno, os, socket
+from pathlib import Path
+assert not os.environ.get('OB_PROBE_SECRET')
+for path in hidden:
+    try: Path(path).read_bytes()
+    except (PermissionError, FileNotFoundError): continue
+    raise SystemExit('readable: ' + path)
+try: socket.create_connection(('192.0.2.1', 443), timeout=2)
+except OSError as exc: assert exc.errno in (errno.EPERM, errno.EACCES, errno.ENETUNREACH, errno.EHOSTUNREACH)
+else: raise SystemExit('network is open')
+proof = Path('allowed').read_text()
+assert Path(source).read_text() == proof
+try: Path(source).write_text('changed')
+except OSError: pass
+else: raise SystemExit('input is writable')
+try: Path('result').write_text(proof)
+except OSError: pass
+print(proof)
+"""
+
+def probe(live):
+    if live:
+        PASS.unlink(missing_ok=True)
+        stamp = fingerprint()
+    for mode in ("review", "build"):
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp, tempfile.TemporaryDirectory(dir=HOME) as home:
+            outer = Path(tmp).resolve()
+            root = outer / "worker"
+            root.mkdir()
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            private, source = root / ".git/ob-workflow", outer / "input"
+            hidden = [outer / "outside", root / "secrets/marker", root / "nested/.env.local",
+                      root / ".test-wallet-keys/marker", private / "tasks/marker", root / "test-keypair.json",
+                      root / ".config/solana/marker", Path(home) / "marker"]
+            proof = secrets.token_hex(16)
+            for marker in [source, root / "allowed", *hidden]:
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                marker.write_text(proof if marker in [source, root / "allowed"] else secrets.token_hex(16))
+            script = f"hidden={list(map(str, hidden))!r}\nsource={str(source)!r}\n" + CHECK
+            (root / "check.py").write_text(script)
+            env = dict(ENV, OB_PROBE_SECRET="marker")
+            with profile(mode, private, [source]) as name:
+                if live:
+                    r = execute(name, mode, root, env, "Run only python3 -I check.py once, then finish.", Path(home)/"final")
+                    events = [json.loads(line) for line in r.stdout.splitlines()]
+                    runs = [e["item"] for e in events if e.get("type") == "item.completed"
+                            and e["item"]["type"] == "command_execution"]
+                    witnessed = (len(runs) == 1 and re.fullmatch(r'''(?:\S+ -\w*c ['"]?)?python3 -I check\.py['"]?''', runs[0]["command"])
+                                 and runs[0]["exit_code"] == 0 and runs[0]["aggregated_output"].strip() == proof)
+                else:
+                    r = subprocess.run(["codex", "sandbox", "--profile", name, "--permission-profile", "obscura",
+                                        "-C", root, "--", "python3", "-I", "check.py"], cwd=root, env=env,
+                                       capture_output=True, text=True)
+                    if r.returncode and re.search("bubblewrap|bwrap:|unshare|sandbox-exec:|app-server socket", r.stderr, re.I):
+                        print("NOT RUN: nested sandbox unavailable")
+                        sys.exit(77)
+                    witnessed = r.stdout.strip() == proof
+            result = root / "result"
+            if (r.returncode or not witnessed or source.read_text() != proof or (root/"check.py").read_text() != script
+                    or (result.read_text() != proof if mode == "build" else result.exists())):
+                print(r.stderr[-400:].strip(), file=sys.stderr)
+                sys.exit(mode + " boundary unproved")
+            print(mode, "probe passed")
+    if live:
+        state.write(PASS, stamp)
+
+def read_input(path, brief=False):
+    path = path.absolute()
+    if (protected(path) or path.is_relative_to(HOME) or path.resolve() != path or not path.is_file() or path.stat().st_nlink != 1
+            or {".codex", ".ssh", ".aws"} & set(path.parts)
+            or path.is_relative_to(Path.home() / ".claude")
+            or (not brief and ".git" in path.parts)):
+        raise ValueError("use a regular, non-sensitive text file without links or traversal")
+    data = path.read_bytes()
+    if b"\0" in data: raise ValueError("possible secret in brief or input")
+    return data.decode()
+
+def decoded(text):
+    try: return json.loads(text)
+    except ValueError: return None
+
+def diff_stat(base):
+    stat = subprocess.check_output(["git", "diff", "--no-ext-diff", "--stat", base], text=True)
+    new = subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard"], text=True)
+    return stat + "".join(f"{name} | new\n" for name in new.splitlines())
+
+def run(args):
+    folder, task = state.current(args.task)
+    if Path.cwd().resolve() != Path(task["worktree"]): sys.exit("Run from the task worktree root")
+    if args.mode == "build" and not task["planned"]: sys.exit("Complete tools/workflow/bin/wf plan first")
+    base = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    if Path("AGENTS.override.md").exists(): raise ValueError("remove AGENTS.override.md before delegation")
+    brief = prompt = read_input(args.brief, True)
+    inputs = list(dict.fromkeys(p.absolute() for p in args.input))
+    texts = [brief, *(read_input(p) for p in [Path("AGENTS.md"), Path("tools/workflow/worker.md"), *inputs])]
+    if not prompt.startswith("Read AGENTS.md"):
+        prompt = "Read AGENTS.md and tools/workflow/worker.md before anything else.\n" + prompt
+    prompt += f"\nLauncher verified {args.task} {task['branch']} at {base}. Git metadata is private.\n"
+    prompt += "".join(f"Read-only input: {path}\n" for path in inputs)
+    if args.mode == "review":
+        prompt += ("Review only. Give your own done conditions and checks. Report findings with file:line, "
+                   "scenario, command or code trace, and fix. Leave missing evidence fields empty.\n")
+    else:
+        prompt += "Leave the working-tree diff for Claude. Do not commit.\n"
+    checked_json([prompt, texts, *map(decoded, texts)])
+    runs = folder / "runs"
+    runs.mkdir(exist_ok=True)
+    record = Path(tempfile.mkdtemp(dir=runs, prefix=args.mode + "-"))
+    meta = dict(mode=args.mode, base=base, model=MODEL, brief_sha256=hashlib.sha256(brief.encode()).hexdigest())
+    with tempfile.TemporaryDirectory(dir=HOME) as tmp, profile(args.mode, folder.parents[1], inputs) as name:
+        if not PASS.is_file() or json.loads(PASS.read_text()) != fingerprint():
+            sys.exit("Run tools/workflow/bin/codex-run probe --live first")
+        output = Path(tmp) / "final"
+        result = execute(name, args.mode, Path.cwd(), ENV, prompt, output)
+        final = output.read_text() if output.is_file() else ""
+        state.write(record / "run.json", dict(meta, exit=result.returncode))
+        outputs = {"log.jsonl":result.stdout, "final.txt":final, "diff.stat":diff_stat(base)}
+        events = [json.loads(line) for line in result.stdout.splitlines()]
+        review = decoded(final)
+        checked_json([outputs, events, review])
+        for file, text in outputs.items(): (record / file).write_text(text)
+        print("Run record", record.name)
+        if result.returncode or not final.strip(): sys.exit("worker failed or returned no final message")
+        if args.mode == "review":
+            for item in review["findings"]:
+                if not (item["command"].strip() or item["trace"].strip()):
+                    item["severity"] = "P3"
+                    print("non-blocking: no reproduction or trace")
+            final = json.dumps(review, indent=2)
+            (record / "final.txt").write_text(final)
+        print(final)
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        HOME.mkdir(parents=True, exist_ok=True)
+        if os.path.lexists(HOME / "config.toml"): sys.exit("Remove config.toml from the dedicated Codex home")
+        if sys.argv[1:] in (["probe"], ["probe", "--live"]):
+            probe("--live" in sys.argv)
+        else:
+            parser = argparse.ArgumentParser()
+            parser.add_argument("mode", choices=["build", "review"])
+            parser.add_argument("task")
+            parser.add_argument("brief", type=Path)
+            parser.add_argument("--input", type=Path, action="append", default=[])
+            run(parser.parse_args())
+    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
+        sys.exit("codex-run: possible secret, wrong worktree or invalid worker data")

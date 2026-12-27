@@ -1,0 +1,39 @@
+approval_policy = "never"
+default_permissions = "obscura"
+web_search = "disabled"
+
+[shell_environment_policy]
+inherit = "core"
+ignore_default_excludes = false
+
+[features]
+memories = false
+
+[permissions.obscura.network]
+enabled = false
+
+[permissions.obscura.filesystem.":workspace_roots"]
+"." = "read"
+".git" = "deny"
+".worktrees" = "deny"
+"**/*-keypair.json" = "deny"
+"**/.config/solana" = "deny"
+"**/.config/solana/**" = "deny"
+".agents" = "deny"
+".codex" = "deny"
+".aws" = "deny"
+"**/*wallet-keys*" = "deny"
+"**/*wallet-keys*/**" = "deny"
+"**/secrets" = "deny"
+"**/secrets/**" = "deny"
+"**/.env*" = "deny"
+"**/*.env" = "deny"
+
+[permissions.obscura.filesystem]
+glob_scan_max_depth = 64
+":minimal" = "read"
+"~/.test-wallet-keys" = "deny"
+"~/.test-wallet-keys-backup" = "deny"
+"~/.claude" = "deny"
+"~/.codex" = "deny"
+"~/.config/solana" = "deny"
