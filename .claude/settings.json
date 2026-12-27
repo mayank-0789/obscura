@@ -1,0 +1,32 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./**/secrets/**)",
+      "Read(./**/.env)",
+      "Read(./**/*wallet-keys*/**)",
+      "Read(~/.test-wallet-keys/**)",
+      "Read(//**/secrets/**)",
+      "Read(//**/*wallet-keys*/**)",
+      "Read(//**/.env)",
+      "Read(~/.test-wallet-keys-backup/**)",
+      "Read(~/.config/solana/**)",
+      "Read(//**/*-keypair.json)",
+      "Read(./**/*-keypair.json)",
+      "Read(~/.codex-obscura/**)",
+      "Read(//**/.env.?)", "Read(//**/.env.??)", "Read(//**/.env.???)", "Read(//**/.env.????)",
+      "Read(//**/.env.?????)", "Read(//**/.env.??????)", "Read(//**/.env.????????*)",
+      "Read(//**/.env.[!e]*)", "Read(//**/.env.e[!x]*)", "Read(//**/.env.ex[!a]*)",
+      "Read(//**/.env.exa[!m]*)", "Read(//**/.env.exam[!p]*)", "Read(//**/.env.examp[!l]*)", "Read(//**/.env.exampl[!e]*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [{
+      "matcher": "^(Bash|mcp__.*github.*__.*merge.*)$",
+      "hooks": [{
+        "type": "command", "command": "python3", "timeout": 30,
+        "args": ["-I", "${CLAUDE_PROJECT_DIR}/tools/workflow/bin/guard.py"],
+        "onFailure": "block"
+      }]
+    }]
+  }
+}

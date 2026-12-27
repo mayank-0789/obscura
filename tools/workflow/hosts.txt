@@ -1,0 +1,4 @@
+# Placeholders until the domains exist. First host serves scripts. All may receive fetch requests.
+app.obscura.app
+api.obscura.app
+relay.obscura.app

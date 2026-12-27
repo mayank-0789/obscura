@@ -1,0 +1,32 @@
+#!/bin/bash
+. "$(dirname "$0")/_lib.sh" || exit 1
+input=$(cat) || exit 1
+if [ -n "$input" ]; then input+=$'\n'; fi
+chain pre-push "$@" || exit $?
+while read -r local_ref tip remote_ref old; do
+  [ -n "$local_ref" ] || continue
+  if [ "$remote_ref" = refs/heads/main ]; then
+    if [[ "$tip" =~ ^0+$ ]] || { ! [[ "$old" =~ ^0+$ ]] && ! git merge-base --is-ancestor "$old" "$tip"; }; then
+      echo "workflow: cannot delete or overwrite main. Fetch and fast-forward." >&2
+      exit 1
+    fi
+    python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from state import auto_deploy, approved
+if auto_deploy(".") and not approved(".", "deploy", tip=sys.argv[2]):
+    sys.exit("workflow: main can deploy. Require a matching READY head and deploy approval.")
+' "$WF" "$tip" || exit 1
+  fi
+  [[ "$tip" =~ ^0+$ ]] && continue
+  exclude=()
+  git show-ref --verify --quiet refs/remotes/origin/main && exclude+=("^refs/remotes/origin/main")
+  [[ "$old" =~ ^0+$ ]] || exclude+=("^$old")
+  commits=$(git rev-list "$tip" "${exclude[@]}") || {
+    echo "workflow: fetch origin/main and the remote tip before pushing." >&2
+    exit 1
+  }
+  for oid in $commits; do
+    python3 -I "$WF/diff-check.py" --commit "$oid" >&2 || exit 1
+  done
+done <<< "$input"

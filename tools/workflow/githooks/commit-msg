@@ -1,0 +1,10 @@
+#!/bin/bash
+. "$(dirname "$0")/_lib.sh" || exit 1
+chain commit-msg "$@" || exit $?
+exec python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from textrules import leaks
+if leaks(sys.stdin.read()):
+    sys.exit("workflow: remove possible secrets or keypairs from the commit message")
+' "$WF" < "$1"

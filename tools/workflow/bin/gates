@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Run the switched-on checks. Only a clean, unchanged task head earns evidence."""
+from contextlib import nullcontext
+import json, secrets, subprocess, sys
+from pathlib import Path
+
+BIN = Path(__file__).resolve().parent
+sys.path.insert(0, str(BIN))
+import state
+from textrules import checked
+
+def git(*args):
+    return subprocess.check_output(["git", *args], text=True).rstrip("\n")
+
+def run(tier, folder, task):
+    if folder:
+        record = folder / (tier + ".json")
+        record.unlink(missing_ok=True)
+        task["ready"] = None
+        for name in state.TIERS[tier]: task["waivers"].pop(name, None)
+        state.write(folder / "task.json", task)
+    head = git("rev-parse", "HEAD")
+    clean = not git("status", "--porcelain", "--untracked-files=all")
+    base = "origin/main" if folder or state.git(".", "rev-parse", "--verify", "origin/main") else "main"
+    if not folder and not state.git(".", "rev-parse", "--verify", base): base = head
+    base = git("merge-base", head, base)
+    files = (git("diff", "--no-renames", "--name-only", "-z", base) +
+             git("ls-files", "--others", "--exclude-standard", "-z")).split("\0")
+    surfaces = state.surfaces(files) | set(task["touches"])
+    money = surfaces & {"money", "vault", "x402", "keys", "links", "relay"}
+    scripts = json.loads(Path("package.json").read_text()).get("scripts", {}) if Path("package.json").exists() else {}
+    enabled = state.enabled()
+    results = dict(passed=[], failed=[], unrelated=[], head=head, run=secrets.token_hex(16))
+    if tier == "inner":
+        command = [BIN / "diff-check.py", "--base", base, "--json"]
+        result = subprocess.run(command + (["--rev", head] if clean else []), capture_output=True, text=True)
+        findings = json.loads(result.stdout)["findings"]
+        for f in findings: print("{level} {rule} {file}:{line} {fix}".format(**f))
+    for name in state.TIERS[tier]:
+        if name not in enabled:
+            print(name, "not switched on yet")
+            continue
+        if (name == "mutation tests" and not money or
+                name == "dependency audit" and not any(Path(f).name == "pnpm-lock.yaml" for f in files)):
+            results["unrelated"].append(name)
+            print(name, "no relevant changes")
+            continue
+        if name == "diff-check":
+            ok = result.returncode == 0
+        elif name == "secret scan":
+            ok = not any(f["rule"] in ("secret-literal", "secret-path") for f in findings)
+        else:
+            key = {"changed tests":"test:changed", "mutation tests":"test:mutation"}.get(name, name)
+            cmd = ["pnpm", "run", key] if scripts.get(key) else None
+            if name == "ob-verify" and folder:
+                cmd = [".claude/skills/ob-verify/run.sh", "verify", task["task"], "lock", "apps/vault/dist"]
+            elif name == "dependency audit" and Path("pnpm-lock.yaml").is_file(): cmd = ["pnpm", "audit"]
+            elif name == "changed tests" and not cmd and Path("node_modules/.bin/vitest").exists():
+                cmd = ["node_modules/.bin/vitest", "run", "--changed", base]
+            ok = False
+            if cmd:
+                try:
+                    r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                    print(checked(r.stdout.rstrip()))
+                    failure = state.test_failure(r.stdout, True) if name.endswith("tests") else None
+                    if failure: print(failure)
+                    ok = not r.returncode and not failure
+                except OSError:
+                    print("Cannot start", name)
+        results["passed" if ok else "failed"].append(name)
+        print("PASS" if ok else "FAIL", name)
+    if folder and clean:
+        if git("rev-parse", "HEAD") != head or git("status", "--porcelain", "--untracked-files=all"):
+            sys.exit("gates: checkout changed")
+        state.write(record, results)
+    return int(bool(results["failed"]))
+
+if sys.argv[1:] not in (["inner"], ["outer"]): sys.exit("usage: gates inner|outer")
+try:
+    folder, task = state.current()
+    with state.locked(folder) if folder else nullcontext():
+        if folder: folder, task = state.current(task["task"])
+        sys.exit(run(sys.argv[1], folder, task))
+except (ValueError, KeyError, OSError, subprocess.CalledProcessError):
+    sys.exit("gates: invalid configuration, unavailable input or unsafe output")

@@ -1,0 +1,11 @@
+.env
+.env.*
+secrets/
+*wallet-keys*/
+__pycache__/
+*.pyc
+.DS_Store
+!.env.example
+.claude/settings.local.json
+node_modules/
+/.worktrees/

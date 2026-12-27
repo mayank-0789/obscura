@@ -1,0 +1,22 @@
+{
+  "type": "object", "additionalProperties": false,
+  "required": ["summary", "done", "findings"],
+  "properties": {
+    "summary": {"type": "string"},
+    "done": {"type": "array", "items": {
+      "type": "object", "additionalProperties": false,
+      "required": ["condition", "check"],
+      "properties": {"condition": {"type": "string"}, "check": {"type": "string"}}
+    }},
+    "findings": {"type": "array", "items": {
+      "type": "object", "additionalProperties": false,
+      "required": ["severity", "file_line", "scenario", "command", "trace", "fix"],
+      "properties": {
+        "severity": {"type": "string", "enum": ["P1", "P2", "P3"]},
+        "file_line": {"type": "string", "pattern": "^.+:[1-9][0-9]*$"},
+        "scenario": {"type": "string"}, "command": {"type": "string"},
+        "trace": {"type": "string"}, "fix": {"type": "string"}
+      }
+    }}
+  }
+}
