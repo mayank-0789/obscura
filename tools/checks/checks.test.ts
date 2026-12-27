@@ -3,8 +3,10 @@ import { once } from "node:events";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import manifest from "../../package.json" with { type: "json" };
+
+vi.setConfig({ testTimeout: 30_000 });
 
 const lint = manifest.scripts.lint.split(" ");
 const commands = {
@@ -54,8 +56,14 @@ const nested = {
 const amount = "declare const amount: bigint;";
 const amounts =
   "declare const amounts: bigint[]; declare function pay(amount: bigint): void;";
+const numberImport = (source: string) =>
+  `import { decimalFixedPointToNumber as convert } from "${source}"; export { convert };`;
+const stringImport = (source: string) =>
+  `import { decimalFixedPointToString as convert } from "${source}"; export { convert };`;
 const imports = 'import { test, expect } from "vitest";\n';
 const passing = "test('works', () => expect(true).toBe(true));";
+const nodeTest =
+  'import { test } from "node:test"; import assert from "node:assert/strict"; await test("works", () => assert.equal(1, 1));';
 
 test.concurrent.each([
   [
@@ -101,6 +109,27 @@ test.concurrent.each([
     { "payment.mts": amount + "export const label = amount.toString();" },
   ],
   [
+    "formatting with toFixed",
+    "oxlint",
+    "no-restricted-properties",
+    { "payment.mts": "export const label = (1).toFixed(2);" },
+    { "payment.mts": "export const label = (1n).toString();" },
+  ],
+  [
+    "an aliased decimalFixedPointToNumber import in a payment",
+    "oxlint",
+    "no-restricted-imports",
+    { "payment.mts": numberImport("@solana/kit") },
+    { "payment.mts": stringImport("@solana/kit") },
+  ],
+  [
+    "an aliased decimalFixedPointToNumber import in a test",
+    "oxlint",
+    "no-restricted-imports",
+    { "pay.test.ts": numberImport("@solana/fixed-points") },
+    { "pay.test.ts": stringImport("@solana/fixed-points") },
+  ],
+  [
     "a possibly missing list entry used as an amount",
     "tsc",
     "TS2345",
@@ -131,6 +160,13 @@ test.concurrent.each([
     "no-restricted-imports",
     { "pay_test.ts": imports + passing },
     { "pay.test.ts": imports + passing },
+  ],
+  [
+    "a misnamed node:test file",
+    "oxlint",
+    "no-restricted-imports",
+    { "pay_test.ts": nodeTest },
+    { "pay.test.ts": nodeTest },
   ],
 ] as const)("rejects %s", async (_, tool, diagnostic, broken, fixed) => {
   const result = await run(tool, broken);

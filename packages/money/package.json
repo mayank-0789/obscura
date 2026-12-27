@@ -1,0 +1,9 @@
+{
+  "name": "@obscura/money",
+  "private": true,
+  "type": "module",
+  "exports": "./src/money.ts",
+  "dependencies": {
+    "@solana/fixed-points": "8.7.0"
+  }
+}

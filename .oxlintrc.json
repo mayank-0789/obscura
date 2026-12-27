@@ -33,12 +33,36 @@
     "typescript/await-thenable": "error",
     "no-console": "error",
     "no-empty": "error",
-    "no-restricted-imports": ["error", { "paths": ["vitest", "node:test"] }]
+    "no-restricted-properties": ["error", { "property": "toFixed" }],
+    "no-restricted-imports": [
+      "error",
+      {
+        "paths": ["vitest", "node:test"],
+        "patterns": [
+          {
+            "group": ["@solana/*"],
+            "importNames": ["decimalFixedPointToNumber"]
+          }
+        ]
+      }
+    ]
   },
   "overrides": [
     {
       "files": ["**/*.{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"],
-      "rules": { "no-restricted-imports": "off" }
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@solana/*"],
+                "importNames": ["decimalFixedPointToNumber"]
+              }
+            ]
+          }
+        ]
+      }
     }
   ],
   "ignorePatterns": [".claude/**", "tools/workflow/**"]
