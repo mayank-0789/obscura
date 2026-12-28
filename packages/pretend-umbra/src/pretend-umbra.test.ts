@@ -585,15 +585,18 @@ type Attempt = {
   id: PaymentId;
   quote: Quote;
   slot: bigint;
-  index: number;
   landBy: bigint | null;
 };
 
-async function submit(app: Umbra, order: Order, id: PaymentId, text?: string) {
+async function submit(
+  app: Umbra,
+  order: Order,
+  id = crypto.randomUUID(),
+  text?: string,
+) {
   const quote = await quoted(app, order);
-  const index = (await account(app)).payments.length;
   const { slot } = required(await app.rules());
-  const attempt = { id, quote, slot, index, landBy: quote.landBy };
+  const attempt = { id, quote, slot, landBy: quote.landBy };
   const result = await app.pay(quote, id, text);
   if (result.state === "untouched") throw new Error(result.reason);
   if (result.state === "pending") attempt.landBy = result.landBy;
@@ -609,7 +612,7 @@ function sentWithId(view: Account, { id }: Attempt) {
   );
 }
 
-function withdrew(view: Account, { id, quote, slot, index, landBy }: Attempt) {
+function withdrew(view: Account, { id, quote, slot, landBy }: Attempt) {
   const { order } = quote;
   if (order.action !== "withdraw") return false;
   const matches = view.history.filter(
@@ -623,14 +626,12 @@ function withdrew(view: Account, { id, quote, slot, index, landBy }: Attempt) {
   const [entry] = matches;
   if (entry === undefined) return false;
   if (matches.length !== 1) return null;
-  const own = view.payments[index];
-  if (own?.id !== id) return null;
   const holders = view.payments.filter(
     ({ notes }) =>
       notes.length === entry.spent.length &&
       notes.every((key) => entry.spent.some((note) => note.id === key)),
   );
-  return holders.length === 1 && holders[0] === own ? true : null;
+  return holders.length === 1 && holders[0]?.id === id ? true : null;
 }
 
 async function resolve(
@@ -652,7 +653,8 @@ async function resolve(
 }
 
 async function immediately(app: Umbra, { quote, id }: Attempt) {
-  await submit(app, quote.order, id);
+  const { order } = quote;
+  await submit(app, order, order.action === "send" ? id : undefined);
 }
 
 async function afterFifteenMinutes(app: Umbra, attempt: Attempt) {
@@ -672,7 +674,7 @@ async function trustingOldHistory(app: Umbra, attempt: Attempt) {
 
 async function trustingReleasedNotes(app: Umbra, attempt: Attempt) {
   const view = await account(app);
-  const local = required(view.payments[attempt.index]);
+  const local = required(view.payments.find((p) => p.id === attempt.id));
   if (attempt.landBy === null && !local.held && !sentWithId(view, attempt))
     await immediately(app, attempt);
 }
@@ -777,7 +779,7 @@ test.each(mistakes)(
     const attempt = await submit(
       app,
       order(action),
-      crypto.randomUUID(),
+      undefined,
       retry === lookingPastByte44 ? markedText : undefined,
     );
     const wait =
@@ -793,6 +795,9 @@ test.each(mistakes)(
     expect(view.history.filter((entry) => entry.spent.length > 0)).toHaveLength(
       2,
     );
+    expect(new Set(view.payments.map((p) => p.id)).size).toBe(
+      action === "withdraw" ? 2 : 1,
+    );
     expect(await received(ctx, action)).toBe(2n * attempt.quote.arrives.raw);
   },
 );
@@ -802,7 +807,7 @@ test.each(["kind", "wallet", "amount"])(
   async (difference) => {
     const { world, app, payer, order } = await setup({ landBy: "before" });
     await world.next({ answer: "none", lands: null });
-    const pending = await submit(app, order("withdraw"), crypto.randomUUID());
+    const pending = await submit(app, order("withdraw"));
     const other = await world.open("payer", "second");
     const different =
       difference === "kind"
@@ -810,7 +815,7 @@ test.each(["kind", "wallet", "amount"])(
         : difference === "wallet"
           ? { ...order("withdraw"), to: payer.wallet }
           : order("withdraw", 900000n);
-    await submit(other, different, crypto.randomUUID());
+    await submit(other, different);
     expect(await resolve(app, pending, withdrew)).toBe("unresolved");
     await world.wait(windows.withdraw + spendQuoteLifetime);
     expect(await resolve(app, pending, withdrew)).toBe("retry");
@@ -832,12 +837,12 @@ test.each([
     const { world, app, order } = ctx;
     const second = await world.open("payer", "second");
     await world.next({ answer: "none", lands: 6n, again: "other-notes" });
-    const attempt = await submit(app, order("withdraw"), crypto.randomUUID());
+    const attempt = await submit(app, order("withdraw"));
     if (local) {
       await world.next({ answer: "none", lands: null });
-      await submit(app, order("send"), crypto.randomUUID());
+      await submit(app, order("send"));
     }
-    await submit(second, order("send"), crypto.randomUUID());
+    await submit(second, order("send"));
     await world.wait(1n);
     const view = await account(app);
     const original = required(view.payments[0]).notes;
@@ -870,12 +875,41 @@ test.each([
   },
 );
 
-test("equal withdrawals with one ID and different notes credit only the matching attempt", async () => {
+test.each(["refused", "dropped on restart"])(
+  "the withdrawal app recognises a landing when an earlier payment is %s",
+  async (outcome) => {
+    const { app, world, order } = await setup();
+    const tab = await world.open("payer");
+    const proof = Promise.withResolvers<void>();
+    await world.during("proving", () => proof.promise);
+    const send = await quoted(tab, order("send"));
+    const earlier = tab.pay(send, crypto.randomUUID());
+    await world.next({ answer: "none", lands: 1n });
+    const attempt = await submit(app, order("withdraw"));
+    expect((await account(app)).payments).toHaveLength(2);
+    let current = app;
+    if (outcome === "refused") {
+      await world.set({ paused: ["send"] });
+      proof.resolve();
+      await earlier;
+    } else {
+      await world.close(tab);
+      await world.close(app);
+      current = await world.open("payer");
+    }
+    await world.wait(1n);
+    expect((await account(current)).payments).toMatchObject([
+      { id: attempt.id, held: false },
+    ]);
+    expect(await resolve(current, attempt, withdrew)).toBe("paid");
+  },
+);
+
+test("equal withdrawals on different notes credit only the matching attempt", async () => {
   const { app, world, order } = await setup({ landBy: "before" });
-  const id = crypto.randomUUID();
   await world.next({ answer: "none", lands: null });
-  const first = await submit(app, order("withdraw"), id);
-  const second = await submit(app, order("withdraw"), id);
+  const first = await submit(app, order("withdraw"));
+  const second = await submit(app, order("withdraw"));
   await world.wait(windows.withdraw + spendQuoteLifetime);
   expect(await resolve(app, first, withdrew)).toBe("unresolved");
   expect(await resolve(app, second, withdrew)).toBe("paid");
@@ -888,9 +922,9 @@ test.each(["before", "never"] satisfies Settings["landBy"][])(
     const { app, world, order } = ctx;
     const withdrawal = order("withdraw");
     await world.next({ answer: "none", lands: null });
-    const first = await submit(app, withdrawal, crypto.randomUUID());
+    const first = await submit(app, withdrawal);
     await world.wait(windows.withdraw + 1n);
-    const second = await submit(app, withdrawal, crypto.randomUUID());
+    const second = await submit(app, withdrawal);
     const view = await account(app);
     expect(view.payments[0]?.notes).toEqual(view.payments[1]?.notes);
     expect(await received(ctx, "withdraw")).toBe(first.quote.arrives.raw);
@@ -904,14 +938,13 @@ test.each(["earlier", "later"])(
   async (when) => {
     const { app, world, order } = await setup({ landBy: "before" });
     const second = await world.open("payer", "second");
-    const withdraw = () =>
-      submit(second, order("withdraw"), crypto.randomUUID());
+    const withdraw = () => submit(second, order("withdraw"));
     if (when === "earlier") {
       await withdraw();
       await world.wait(1n);
     }
     await world.next({ answer: "none", lands: null });
-    const attempt = await submit(app, order("withdraw"), crypto.randomUUID());
+    const attempt = await submit(app, order("withdraw"));
     await world.wait(windows.withdraw + spendQuoteLifetime + 1n);
     if (when === "later") await withdraw();
     expect(await resolve(app, attempt, withdrew)).toBe("retry");
@@ -921,7 +954,7 @@ test.each(["earlier", "later"])(
 test("two matching withdrawals leave even an exact note match unresolved", async () => {
   const { app, world, order } = await setup({ landBy: "before" });
   await world.next({ answer: "moved", lands: 1n, again: "other-notes" });
-  const attempt = await submit(app, order("withdraw"), crypto.randomUUID());
+  const attempt = await submit(app, order("withdraw"));
   expect(await resolve(app, attempt, withdrew)).toBe("unresolved");
 });
 
@@ -940,23 +973,17 @@ test(
         fc.oneof(delay, fc.constantFrom(0n, window + 1n)),
         delay,
         fc.bigInt({ min: 1n, max: 2n * window }),
-        fc.boolean(),
-        async (landBy, selection, trials, gap, wait, behind, reuseId) => {
+        async (landBy, selection, trials, gap, wait, behind) => {
           const ctx = await setup(
             { landBy, picks: selection },
             Array<bigint>(6).fill(cost),
           );
           const { world, app, order } = ctx;
-          const id = crypto.randomUUID();
           const attempts = [];
           for (const { fate, resend } of trials) {
             if (attempts.length > 0) await world.wait(gap);
             await world.next(resend ? { ...fate, again: "other-notes" } : fate);
-            const attempt = await submit(
-              app,
-              order("withdraw"),
-              reuseId ? id : crypto.randomUUID(),
-            );
+            const attempt = await submit(app, order("withdraw"));
             attempts.push({ attempt, fate });
           }
           await world.wait(wait);
@@ -1001,7 +1028,7 @@ for (const action of ["send", "withdraw"] satisfies ("send" | "withdraw")[]) {
   test(`the careful ${action} app retries only when history passes the last landing slot`, async () => {
     const { world, app, order } = await setup({ landBy: "with-answer" });
     await world.next({ answer: "pending", lands: null });
-    const pending = await submit(app, order(action), crypto.randomUUID());
+    const pending = await submit(app, order(action));
     await world.wait(windows[action] + 1n);
     await world.set({ behind: 1n });
     expect((await account(app)).through).toBe(pending.landBy);
@@ -1042,8 +1069,8 @@ for (const action of ["send", "withdraw"] satisfies ("send" | "withdraw")[]) {
             const ctx = await setup({ landBy, picks: selection }, notes);
             const { world, order } = ctx;
             let app = ctx.app;
-            const id = crypto.randomUUID();
-            if (action === "send") {
+            const id = action === "send" ? crypto.randomUUID() : undefined;
+            if (id !== undefined) {
               const copy = packMessage(id);
               if (typeof copy === "string") throw new Error(copy);
               await world.arrive("payer", { units: 1n }, copy);
@@ -1098,9 +1125,12 @@ for (const action of ["send", "withdraw"] satisfies ("send" | "withdraw")[]) {
             const final = await account(app);
             expect((await world.sendings()) - before).toBe(attempts);
             expect(final.payments).toHaveLength(attempts);
-            expect(final.payments.every((record) => record.id === id)).toBe(
-              true,
-            );
+            const ids = final.payments.map((record) => record.id);
+            expect(
+              action === "withdraw"
+                ? new Set(ids).size === attempts
+                : ids.every((key) => key === id),
+            ).toBe(true);
             expect(
               final.history.filter((entry) => entry.spent.length > 0),
             ).toHaveLength(landed ? 1 : 0);
@@ -1129,7 +1159,7 @@ test("a resend below the careful send app spends other notes and pays twice in o
     lands: windows.send,
     again: "other-notes",
   });
-  const pending = await submit(app, order("send"), crypto.randomUUID());
+  const pending = await submit(app, order("send"));
   expect(await resolve(app, pending, sentWithId)).toBe("unresolved");
   await world.wait(windows.send);
   expect(await resolve(app, pending, sentWithId)).toBe("paid");

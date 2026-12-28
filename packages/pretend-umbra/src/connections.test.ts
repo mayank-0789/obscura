@@ -501,15 +501,18 @@ describe.each(connections)("%s", (_label, connect) => {
           registered: method === "pay",
         });
         const observer = await world.open("payer");
-        if (method === "pay") void app.pay(await quote(), id);
-        else void app.register();
+        const call =
+          method === "pay" ? app.pay(await quote(), id) : app.register();
+        const answer = () => Promise.race([call, Promise.resolve(null)]);
         for (let i = 0; i < ticks; i++) await Promise.resolve();
+        const before = answer();
         const sent = world.sendings();
         const rules = observer.rules();
         await world.close(app);
         for (let i = 0; i < 6; i++) await Promise.resolve();
         expect(await world.sendings(), `tick ${ticks}`).toBe(await sent);
         expect(await observer.rules(), `tick ${ticks}`).toEqual(await rules);
+        expect(await answer(), `tick ${ticks}`).toBe(await before);
       }
     },
   );
@@ -1597,6 +1600,18 @@ describe.each(connections)("%s", (_label, connect) => {
     expect(await world.walletUnits(recipient.wallet)).toBe(smaller.arrives.raw);
   });
 
+  test("fresh selection skips notes another computer is using in a proof", async () => {
+    const { world, app, quote } = await setup("send", [cost + 1n, cost], {
+      settings: { picks: "fresh" },
+    });
+    const second = await world.open("payer", "second");
+    const offer = await quote();
+    await world.during("proving", async () => {
+      expect((await second.pay(offer, other)).state).toBe("moved");
+    });
+    expect((await app.pay(offer, id)).state).toBe("moved");
+  });
+
   test("two computers prefer different notes by default and both land", async () => {
     const { world, app, quote, receiver } = await setup("send", [
       cost + 1n,
@@ -1623,6 +1638,19 @@ describe.each(connections)("%s", (_label, connect) => {
       expect(merge.leaves.raw).toBe(count * cost);
     }
   });
+
+  test.each([1n, 75000n])(
+    "a merge includes a released note if two fresh notes of %s leave nothing after fees",
+    async (units) => {
+      const { app, world, quote } = await setup("send", [cost, units, units]);
+      await world.next({ answer: "none", lands: null });
+      expect((await app.pay(await quote(), id)).state).toBe("unknown");
+      const merge = { action: "merge" } satisfies Order;
+      expect(await app.quote(merge)).toBe("nothing-arrives");
+      await world.wait(windows.send + 1n);
+      expect((await quoted(app, merge)).leaves.raw).toBe(cost + 2n * units);
+    },
+  );
 
   test("fresh selection avoids an unrecorded resend before it lands", async () => {
     const { world, app, quote, receiver } = await setup("send", [

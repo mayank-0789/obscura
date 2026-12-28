@@ -209,6 +209,7 @@ describe.each([...priced, merge])(
 
     test.each([
       [rules.slot - 1n, null, false],
+      [rules.slot - 1n, rules.slot + 1n, false],
       [rules.slot, null, true],
       [1n, 2n, false],
     ])(

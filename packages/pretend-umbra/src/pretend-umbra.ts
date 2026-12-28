@@ -235,7 +235,11 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
       const fresh = pick(
         free.filter((note) => !taken.has(note) && !resent.has(note)),
       );
-      if (fresh !== null) return fresh;
+      if (
+        fresh !== null &&
+        (needed !== null || sum(fresh) > terms.merge.relayerFee.raw)
+      )
+        return fresh;
     }
     const picked = pick(free);
     if (picked !== null) return picked;
@@ -531,7 +535,9 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
         await hooks.proving.shift()?.();
         if (!tabs.has(app)) return closed();
         const refusal = registration();
-        return refusal === null ? send() : untouched(refusal);
+        if (refusal !== null) return untouched(refusal);
+        const result = await send();
+        return tabs.has(app) ? result : closed();
       },
       async quote(order) {
         active();
@@ -566,7 +572,8 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
         if (action === "deposit" && conditions.declines)
           return refuse("declined");
         if (busy("after")) return refuse("busy");
-        return send(plan, messages ? bytes : null, reservation);
+        const result = await send(plan, messages ? bytes : null, reservation);
+        return tabs.has(app) ? result : closed();
       },
       async account() {
         active();
