@@ -207,6 +207,19 @@ describe.each([...priced, merge])(
   (example) => {
     const { order, expires } = example;
 
+    test.each([
+      [rules.slot - 1n, null, false],
+      [rules.slot, null, true],
+      [1n, 2n, false],
+    ])(
+      "checks expiry %s and landBy %s against the current slot",
+      (last, landBy, valid) => {
+        expect(
+          quoteMatches({ ...example, expires: last, landBy }, order, rules),
+        ).toBe(valid);
+      },
+    );
+
     test.each([expires - 1n, expires, expires + 1n, null])(
       "checks the last landing slot %s against expiry",
       (landBy) => {

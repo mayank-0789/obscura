@@ -178,6 +178,7 @@ export function quoteMatches(
   order: Order,
   rules: Rules,
 ): boolean {
+  if (quote.expires < rules.slot) return false;
   if (quote.landBy !== null && quote.landBy < quote.expires) return false;
   const { order: offered, leaves, protocolFee, relayerFee, arrives } = quote;
   const { action } = offered;

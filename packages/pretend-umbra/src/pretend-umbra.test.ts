@@ -37,6 +37,7 @@ const deadlines = [
 const cost = 1_150000n;
 const spendQuoteLifetime = 280n;
 const runs = { numRuns: 10000 };
+const picks = fc.constantFrom("fresh", "largest");
 
 function required<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error("Missing value");
@@ -452,9 +453,10 @@ test(
     };
     await fc.assert(
       fc.property(
+        picks,
         fc.array(event, { minLength: 1, maxLength: 12, size: "max" }),
-        async (steps) => {
-          const world = pretendUmbra({ messages: "all" });
+        async (selection, steps) => {
+          const world = pretendUmbra({ messages: "all", picks: selection });
           const people: Participant[] = [];
           let joined = 0n;
           for (const units of [9_000000n, 13_000000n, 17_000000n]) {
@@ -579,11 +581,19 @@ test(
   },
 );
 
-type Attempt = { id: PaymentId; quote: Quote; landBy: bigint | null };
+type Attempt = {
+  id: PaymentId;
+  quote: Quote;
+  slot: bigint;
+  index: number;
+  landBy: bigint | null;
+};
 
 async function submit(app: Umbra, order: Order, id: PaymentId, text?: string) {
   const quote = await quoted(app, order);
-  const attempt = { id, quote, landBy: quote.landBy };
+  const index = (await account(app)).payments.length;
+  const { slot } = required(await app.rules());
+  const attempt = { id, quote, slot, index, landBy: quote.landBy };
   const result = await app.pay(quote, id, text);
   if (result.state === "untouched") throw new Error(result.reason);
   if (result.state === "pending") attempt.landBy = result.landBy;
@@ -599,25 +609,28 @@ function sentWithId(view: Account, { id }: Attempt) {
   );
 }
 
-function withdrew(view: Account, { id, quote }: Attempt) {
+function withdrew(view: Account, { id, quote, slot, index, landBy }: Attempt) {
   const { order } = quote;
   if (order.action !== "withdraw") return false;
-  const own = required(view.payments.findLast((record) => record.id === id));
-  let ambiguous = false;
-  for (const entry of view.history) {
-    if (
-      entry.public?.direction !== "out" ||
-      entry.public.wallet !== order.to ||
-      entry.public.units !== quote.arrives.raw
-    )
-      continue;
-    const sameNotes = ({ notes }: Account["payments"][number]) =>
+  const matches = view.history.filter(
+    (entry) =>
+      entry.slot >= slot &&
+      (landBy === null || entry.slot <= landBy) &&
+      entry.public?.direction === "out" &&
+      entry.public.wallet === order.to &&
+      entry.public.units === quote.arrives.raw,
+  );
+  const [entry] = matches;
+  if (entry === undefined) return false;
+  if (matches.length !== 1) return null;
+  const own = view.payments[index];
+  if (own?.id !== id) return null;
+  const holders = view.payments.filter(
+    ({ notes }) =>
       notes.length === entry.spent.length &&
-      notes.every((key) => entry.spent.some((note) => note.id === key));
-    if (sameNotes(own)) return true;
-    if (!view.payments.some(sameNotes)) ambiguous = true;
-  }
-  return ambiguous ? null : false;
+      notes.every((key) => entry.spent.some((note) => note.id === key)),
+  );
+  return holders.length === 1 && holders[0] === own ? true : null;
 }
 
 async function resolve(
@@ -642,12 +655,8 @@ async function immediately(app: Umbra, { quote, id }: Attempt) {
   await submit(app, quote.order, id);
 }
 
-async function afterFifteenMinutes(
-  app: Umbra,
-  attempt: Attempt,
-  start: bigint,
-) {
-  const elapsed = required(await app.rules()).slot - start;
+async function afterFifteenMinutes(app: Umbra, attempt: Attempt) {
+  const elapsed = required(await app.rules()).slot - attempt.slot;
   if (elapsed >= 2250n && !sentWithId(await account(app), attempt))
     await immediately(app, attempt);
 }
@@ -663,9 +672,7 @@ async function trustingOldHistory(app: Umbra, attempt: Attempt) {
 
 async function trustingReleasedNotes(app: Umbra, attempt: Attempt) {
   const view = await account(app);
-  const local = required(
-    view.payments.find((record) => record.id === attempt.id),
-  );
+  const local = required(view.payments[attempt.index]);
   if (attempt.landBy === null && !local.held && !sentWithId(view, attempt))
     await immediately(app, attempt);
 }
@@ -691,8 +698,8 @@ async function lookingForWithdrawalId(app: Umbra, attempt: Attempt) {
     await immediately(app, attempt);
 }
 
-async function usingSendWindow(app: Umbra, attempt: Attempt, start: bigint) {
-  const wrong = { ...attempt, landBy: start + windows.send };
+async function usingSendWindow(app: Umbra, attempt: Attempt) {
+  const wrong = { ...attempt, landBy: attempt.slot + windows.send };
   if ((await resolve(app, wrong, withdrew)) === "retry")
     await immediately(app, attempt);
 }
@@ -752,7 +759,7 @@ const mistakes = [
 ] satisfies [
   string,
   "send" | "withdraw",
-  (app: Umbra, attempt: Attempt, start: bigint) => Promise<void>,
+  (app: Umbra, attempt: Attempt) => Promise<void>,
   bigint | "past",
 ][];
 
@@ -760,10 +767,12 @@ test.each(mistakes)(
   "%s pays the receiver twice",
   async (_, action, retry, delay) => {
     const released = retry === trustingReleasedNotes;
-    const ctx = await setup({ landBy: released ? "never" : "before" });
-    const { app, world, order } = ctx;
-    const start = required(await app.rules()).slot;
     const second = retry === replacingUsedNote;
+    const ctx = await setup({
+      landBy: released ? "never" : "before",
+      picks: second ? "largest" : "fresh",
+    });
+    const { app, world, order } = ctx;
     await world.next({ answer: "none", lands: second ? 1n : windows[action] });
     const attempt = await submit(
       app,
@@ -772,17 +781,12 @@ test.each(mistakes)(
       retry === lookingPastByte44 ? markedText : undefined,
     );
     const wait =
-      delay === "past" ? required(attempt.landBy) - start + 1n : delay;
+      delay === "past" ? required(attempt.landBy) - attempt.slot + 1n : delay;
     const stale = released || retry === trustingOldHistory;
-    if (stale) await world.arrive("payer", { units: cost + 1n });
     await world.wait(wait);
     if (stale) await world.set({ behind: wait - windows.send + 1n });
     if (second) await world.during("proving", () => world.wait(1n));
-    await retry(
-      second ? await world.open("payer", "second") : app,
-      attempt,
-      start,
-    );
+    await retry(second ? await world.open("payer", "second") : app, attempt);
     await world.wait(windows[action]);
     await world.set({ behind: 0n });
     const view = await account(app);
@@ -793,20 +797,19 @@ test.each(mistakes)(
   },
 );
 
-test.each(["kind", "wallet", "amount", "notes"])(
+test.each(["kind", "wallet", "amount"])(
   "the withdrawal app ignores a final entry with different %s",
   async (difference) => {
     const { world, app, payer, order } = await setup({ landBy: "before" });
     await world.next({ answer: "none", lands: null });
     const pending = await submit(app, order("withdraw"), crypto.randomUUID());
-    const other =
-      difference === "notes" ? app : await world.open("payer", "second");
+    const other = await world.open("payer", "second");
     const different =
       difference === "kind"
         ? order("send")
         : difference === "wallet"
           ? { ...order("withdraw"), to: payer.wallet }
-          : order("withdraw", difference === "amount" ? 900000n : 1_000000n);
+          : order("withdraw", 900000n);
     await submit(other, different, crypto.randomUUID());
     expect(await resolve(app, pending, withdrew)).toBe("unresolved");
     await world.wait(windows.withdraw + spendQuoteLifetime);
@@ -815,16 +818,25 @@ test.each(["kind", "wallet", "amount", "notes"])(
 );
 
 test.each([
-  ["leaves a withdrawal on unrecorded notes unresolved", true],
-  ["ignores a withdrawal on unrecorded notes and pays twice", false],
-] satisfies [string, boolean][])(
+  ["leaves a withdrawal on unrecorded notes unresolved", true, false],
+  ["cannot explain a resend by a local send that never lands", true, true],
+  ["ignores a withdrawal on unrecorded notes and pays twice", false, false],
+] satisfies [string, boolean, boolean][])(
   "the withdrawal app %s",
-  async (_, careful) => {
-    const ctx = await setup({ landBy: "before" }, [cost, cost, cost]);
+  async (_, careful, local) => {
+    const ctx = await setup({ landBy: "before", picks: "largest" }, [
+      cost,
+      cost,
+      cost,
+    ]);
     const { world, app, order } = ctx;
     const second = await world.open("payer", "second");
     await world.next({ answer: "none", lands: 6n, again: "other-notes" });
     const attempt = await submit(app, order("withdraw"), crypto.randomUUID());
+    if (local) {
+      await world.next({ answer: "none", lands: null });
+      await submit(app, order("send"), crypto.randomUUID());
+    }
     await submit(second, order("send"), crypto.randomUUID());
     await world.wait(1n);
     const view = await account(app);
@@ -837,6 +849,9 @@ test.each([
       units: attempt.quote.arrives.raw,
     });
     expect(resend.spent.map((note) => note.id)).not.toEqual(original);
+    expect(view.payments[1]?.notes).toEqual(
+      local ? resend.spent.map((note) => note.id) : undefined,
+    );
     expect(await received(ctx, "withdraw")).toBe(attempt.quote.arrives.raw);
     await world.wait(required(attempt.landBy) - view.through + 1n);
     const identify = careful
@@ -846,9 +861,136 @@ test.each([
     const status = await resolve(app, attempt, identify);
     if (status === "retry") await immediately(app, attempt);
     expect(status).toBe(careful ? "unresolved" : "retry");
-    expect((await account(app)).payments).toHaveLength(careful ? 1 : 2);
+    expect((await account(app)).payments).toHaveLength(
+      careful && !local ? 1 : 2,
+    );
     expect(await received(ctx, "withdraw")).toBe(
       (careful ? 1n : 2n) * attempt.quote.arrives.raw,
+    );
+  },
+);
+
+test("equal withdrawals with one ID and different notes credit only the matching attempt", async () => {
+  const { app, world, order } = await setup({ landBy: "before" });
+  const id = crypto.randomUUID();
+  await world.next({ answer: "none", lands: null });
+  const first = await submit(app, order("withdraw"), id);
+  const second = await submit(app, order("withdraw"), id);
+  await world.wait(windows.withdraw + spendQuoteLifetime);
+  expect(await resolve(app, first, withdrew)).toBe("unresolved");
+  expect(await resolve(app, second, withdrew)).toBe("paid");
+});
+
+test.each(["before", "never"] satisfies Settings["landBy"][])(
+  "equal withdrawals sharing a freed note stay unresolved with landBy %s",
+  async (landBy) => {
+    const ctx = await setup({ landBy, picks: "largest" });
+    const { app, world, order } = ctx;
+    const withdrawal = order("withdraw");
+    await world.next({ answer: "none", lands: null });
+    const first = await submit(app, withdrawal, crypto.randomUUID());
+    await world.wait(windows.withdraw + 1n);
+    const second = await submit(app, withdrawal, crypto.randomUUID());
+    const view = await account(app);
+    expect(view.payments[0]?.notes).toEqual(view.payments[1]?.notes);
+    expect(await received(ctx, "withdraw")).toBe(first.quote.arrives.raw);
+    for (const attempt of [first, second])
+      expect(await resolve(app, attempt, withdrew)).toBe("unresolved");
+  },
+);
+
+test.each(["earlier", "later"])(
+  "an equal withdrawal on another computer %s than the landing window permits retry",
+  async (when) => {
+    const { app, world, order } = await setup({ landBy: "before" });
+    const second = await world.open("payer", "second");
+    const withdraw = () =>
+      submit(second, order("withdraw"), crypto.randomUUID());
+    if (when === "earlier") {
+      await withdraw();
+      await world.wait(1n);
+    }
+    await world.next({ answer: "none", lands: null });
+    const attempt = await submit(app, order("withdraw"), crypto.randomUUID());
+    await world.wait(windows.withdraw + spendQuoteLifetime + 1n);
+    if (when === "later") await withdraw();
+    expect(await resolve(app, attempt, withdrew)).toBe("retry");
+  },
+);
+
+test("two matching withdrawals leave even an exact note match unresolved", async () => {
+  const { app, world, order } = await setup({ landBy: "before" });
+  await world.next({ answer: "moved", lands: 1n, again: "other-notes" });
+  const attempt = await submit(app, order("withdraw"), crypto.randomUUID());
+  expect(await resolve(app, attempt, withdrew)).toBe("unresolved");
+});
+
+test(
+  "10000 pairs of equal withdrawals never overstate receipts or retry a possible landing",
+  { timeout: 20000 },
+  async () => {
+    const window = windows.withdraw;
+    const delay = fc.bigInt({ min: 0n, max: 2n * window });
+    const trial = fc.record({ fate: fates(window), resend: fc.boolean() });
+    await fc.assert(
+      fc.property(
+        fc.constantFrom(...deadlines),
+        picks,
+        fc.tuple(trial, trial),
+        fc.oneof(delay, fc.constantFrom(0n, window + 1n)),
+        delay,
+        fc.bigInt({ min: 1n, max: 2n * window }),
+        fc.boolean(),
+        async (landBy, selection, trials, gap, wait, behind, reuseId) => {
+          const ctx = await setup(
+            { landBy, picks: selection },
+            Array<bigint>(6).fill(cost),
+          );
+          const { world, app, order } = ctx;
+          const id = crypto.randomUUID();
+          const attempts = [];
+          for (const { fate, resend } of trials) {
+            if (attempts.length > 0) await world.wait(gap);
+            await world.next(resend ? { ...fate, again: "other-notes" } : fate);
+            const attempt = await submit(
+              app,
+              order("withdraw"),
+              reuseId ? id : crypto.randomUUID(),
+            );
+            attempts.push({ attempt, fate });
+          }
+          await world.wait(wait);
+          const paid = new Set<Attempt>();
+          for (const lag of [behind, 0n]) {
+            await world.set({ behind: lag });
+            const through = (await account(app)).through;
+            const retries = [];
+            for (const { attempt, fate } of attempts) {
+              const status = await resolve(app, attempt, withdrew);
+              if (status === "paid") paid.add(attempt);
+              if (status === "retry") {
+                if (
+                  fate.lands !== null ||
+                  attempt.landBy === null ||
+                  through <= attempt.landBy
+                )
+                  throw new Error("Retry without proven absence");
+                retries.push(attempt);
+              }
+            }
+            const amount = required(attempts[0]).attempt.quote.arrives.raw;
+            expect(BigInt(paid.size) * amount).toBeLessThanOrEqual(
+              await received(ctx, "withdraw"),
+            );
+            if (lag === 0n) {
+              for (const attempt of retries) await immediately(app, attempt);
+              break;
+            }
+            await world.wait(window + spendQuoteLifetime + 1n);
+          }
+        },
+      ),
+      runs,
     );
   },
 );
@@ -870,7 +1012,7 @@ for (const action of ["send", "withdraw"] satisfies ("send" | "withdraw")[]) {
   });
 
   test(
-    `10000 careful ${action} runs recognise every landing and retry only after proven absence`,
+    `10000 careful ${action} runs recognise unambiguous landings and retry only after proven absence`,
     { timeout: 20000 },
     async () => {
       const window = windows[action];
@@ -884,19 +1026,20 @@ for (const action of ["send", "withdraw"] satisfies ("send" | "withdraw")[]) {
         paid: 0,
         retry: 0,
         unresolved: 0,
-        recoveredWithBefore: 0,
+        landedAfterRetry: 0,
       };
 
       await fc.assert(
         fc.property(
           fc.constantFrom("before", ...deadlines),
+          picks,
           fc.array(attempt, { minLength: 1, maxLength: 6, size: "max" }),
-          async (landBy, tries) => {
+          async (landBy, selection, tries) => {
             const notes =
               action === "send"
                 ? [cost, cost]
                 : [600000n, 600000n, 600000n, 600000n];
-            const ctx = await setup({ landBy }, notes);
+            const ctx = await setup({ landBy, picks: selection }, notes);
             const { world, order } = ctx;
             let app = ctx.app;
             const id = crypto.randomUUID();
@@ -945,12 +1088,12 @@ for (const action of ["send", "withdraw"] satisfies ("send" | "withdraw")[]) {
                 landBy === "never" ||
                 (landBy === "with-answer" && fate.answer === "none"),
             );
+            const landed =
+              stop >= 0 && required(tries[stop]).fate.lands !== null;
+            const reused =
+              action === "withdraw" && stop >= (selection === "fresh" ? 2 : 1);
             const expected =
-              stop < 0
-                ? "retry"
-                : required(tries[stop]).fate.lands === null
-                  ? "unresolved"
-                  : "paid";
+              stop < 0 ? "retry" : landed && !reused ? "paid" : "unresolved";
             const attempts = stop < 0 ? tries.length : stop + 1;
             const final = await account(app);
             expect((await world.sendings()) - before).toBe(attempts);
@@ -960,21 +1103,19 @@ for (const action of ["send", "withdraw"] satisfies ("send" | "withdraw")[]) {
             );
             expect(
               final.history.filter((entry) => entry.spent.length > 0),
-            ).toHaveLength(expected === "paid" ? 1 : 0);
-            expect(await received(ctx, action)).toBe(
-              expected === "paid" ? arrives : 0n,
-            );
+            ).toHaveLength(landed ? 1 : 0);
+            expect(await received(ctx, action)).toBe(landed ? arrives : 0n);
             expect(status).toBe(expected);
             counts[status]++;
-            if (landBy === "before" && stop > 0 && status === "paid")
-              counts.recoveredWithBefore++;
+            if (landBy === "before" && stop > 0 && landed)
+              counts.landedAfterRetry++;
           },
         ),
         runs,
       );
       expect(counts.paid + counts.unresolved + counts.retry).toBe(runs.numRuns);
       expect(counts.unresolved).toBeGreaterThan(0);
-      expect(counts.recoveredWithBefore).toBeGreaterThanOrEqual(1000);
+      expect(counts.landedAfterRetry).toBeGreaterThanOrEqual(1000);
     },
   );
 }
