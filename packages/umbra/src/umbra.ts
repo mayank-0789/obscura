@@ -92,6 +92,7 @@ export type Account = Readonly<{
   payments: readonly Readonly<{
     id: PaymentId;
     notes: readonly string[];
+    /** `held: false` does not prove the payment failed. */
     held: boolean;
   }>[];
   /** Final entries only, newest first. */

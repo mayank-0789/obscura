@@ -53,10 +53,6 @@ async function quoted(app: Umbra, order: Order) {
   return result;
 }
 
-function message(bytes: Uint8Array | null | undefined) {
-  return readMessage(required(bytes));
-}
-
 function ids(notes: readonly Note[]) {
   return notes.map((note) => note.id);
 }
@@ -342,16 +338,23 @@ describe.each(connections)("%s", (_label, connect) => {
     },
   );
 
-  test.each(["withdraw", "merge"] satisfies Action[])(
-    "the payer reads only the first 44 bytes of a %s message",
+  test.each(actions)(
+    "the payer reads 44 bytes of a %s message and private receivers read it all",
     async (action) => {
-      const { app, quote } = await setup(action, [cost, cost], {
+      const { app, receiver, quote } = await setup(action, [cost, cost], {
         settings: { messages: "all" },
       });
       const text = "é".repeat(56);
       expect((await app.pay(await quote(), id, text)).state).toBe("moved");
       expect((await account(app)).history[0]?.message).toEqual(
         packMessage(id, text.slice(0, 14)),
+      );
+      expect(
+        (await account(receiver)).history.map((entry) => entry.message),
+      ).toEqual(
+        action === "deposit" || action === "send"
+          ? [packMessage(id, text)]
+          : [],
       );
     },
   );
@@ -416,6 +419,24 @@ describe.each(connections)("%s", (_label, connect) => {
     await world.next({ answer: "none", lands: null });
     expect((await app.pay(offer, id)).state).toBe("unknown");
     expect(await refusal(offer, { checkQuote: true })).toBe("busy");
+  });
+
+  test("too-many-notes counts only free notes", async () => {
+    const { world, app, quote, recipient } = await setup("send", [
+      cost,
+      cost,
+      cost,
+      cost,
+    ]);
+    const order = {
+      action: "send",
+      amount: usdcUnits(4_000000n),
+      to: recipient.address,
+    } satisfies Order;
+    expect(await app.quote(order)).toBe("too-many-notes");
+    await world.next({ answer: "pending", lands: null });
+    expect((await app.pay(await quote(), id)).state).toBe("pending");
+    expect(await app.quote(order)).toBe("not-enough");
   });
 
   test("a change in terms comes before the parallel payment check", async () => {
@@ -1108,6 +1129,18 @@ describe.each(connections)("%s", (_label, connect) => {
     expect((await account(app)).registered).toBe(true);
   });
 
+  test("the original deposit lands before its resend when the wallet covers only one", async () => {
+    const { app, world, receiver, quote } = await setup("deposit", [], {
+      wallet: 1_000000n,
+    });
+    const offer = await quote();
+    const sent = await world.sendings();
+    await world.next({ answer: "moved", lands: 1n, again: "other-notes" });
+    expect((await app.pay(offer, id)).state).toBe("moved");
+    expect(await world.sendings()).toBe(sent + 2);
+    expect(balance(await account(receiver))).toBe(offer.arrives.raw);
+  });
+
   test("two deposits compete for a wallet without reserving it", async () => {
     const { app, world, payer, receiver, quote } = await setup("deposit", [], {
       wallet: 1_000000n,
@@ -1573,7 +1606,7 @@ describe.each(connections)("%s", (_label, connect) => {
     expect(first.payments[0]?.held).toBe(false);
     expect(later.payments[0]?.held).toBe(false);
     expect(balance(await account(receiver))).toBe(offer.arrives.raw);
-    expect(message(first.history[0]?.message).id).toBe(id);
+    expect(first.history[0]?.message).toEqual(packMessage(id));
   });
 
   test("an earlier try spending one of several notes prevents the whole payment from landing", async () => {
@@ -1598,6 +1631,17 @@ describe.each(connections)("%s", (_label, connect) => {
     expect(balance(after)).toBe(550000n);
     expect((await account(receiver)).history).toEqual([]);
     expect(await world.walletUnits(recipient.wallet)).toBe(smaller.arrives.raw);
+  });
+
+  test("a refusal after proving leaves the largest note fresh", async () => {
+    const { app, world, quote, refusal } = await setup("send", [
+      cost + 1n,
+      cost,
+    ]);
+    await world.during("proving", () => world.rotate("receiver"));
+    expect(await refusal(await quote())).toBe("recipient-changed");
+    expect((await app.pay(await quote(), other)).state).toBe("moved");
+    expect((await account(app)).history[0]?.spent[0]?.units).toBe(cost + 1n);
   });
 
   test("fresh selection skips notes another computer is using in a proof", async () => {
@@ -1651,6 +1695,37 @@ describe.each(connections)("%s", (_label, connect) => {
       expect((await quoted(app, merge)).leaves.raw).toBe(cost + 2n * units);
     },
   );
+
+  async function withReleasedNote(fresh: bigint[]) {
+    const ctx = await setup("send", [cost, ...fresh]);
+    await ctx.world.next({ answer: "none", lands: null });
+    expect((await ctx.app.pay(await ctx.quote(), id)).state).toBe("unknown");
+    await ctx.world.wait(windows.send + 1n);
+    return ctx;
+  }
+
+  test.each([1n, 2n])(
+    "a merge uses the released note only when its fee of %s consumes both fresh units",
+    async (fee) => {
+      const { app, world } = await withReleasedNote([1n, 1n]);
+      await world.set({ terms: { merge: { relayerFee: usdcUnits(fee) } } });
+      const merge = await quoted(app, { action: "merge" });
+      expect((await app.pay(merge, other)).state).toBe("moved");
+      expect(
+        (await account(app)).history[0]?.spent.map((n) => n.units),
+      ).toEqual(fee === 1n ? [1n, 1n] : [cost, 1n, 1n]);
+    },
+  );
+
+  test("a send takes fresh notes even when their sum equals the merge fee", async () => {
+    const fresh = [600000n, 550000n];
+    const { app, world, quote } = await withReleasedNote(fresh);
+    await world.set({ terms: { merge: { relayerFee: usdcUnits(cost) } } });
+    expect((await app.pay(await quote(), other)).state).toBe("moved");
+    expect((await account(app)).history[0]?.spent.map((n) => n.units)).toEqual(
+      fresh,
+    );
+  });
 
   test("fresh selection avoids an unrecorded resend before it lands", async () => {
     const { world, app, quote, receiver } = await setup("send", [
@@ -1745,19 +1820,4 @@ describe.each(connections)("%s", (_label, connect) => {
     expect(fresh.payments).toEqual([]);
     expect(fresh.history).toEqual((await account(app)).history);
   });
-
-  test.each([111, 112])(
-    "a %i byte message reaches the receiver in full and the payer reads 44 bytes",
-    async (length) => {
-      const { app, receiver, quote } = await setup();
-      const text = "x".repeat(length);
-      expect((await app.pay(await quote(), id, text)).state).toBe("moved");
-      const full = (await account(receiver)).history[0]?.message;
-      const prefix = (await account(app)).history[0]?.message;
-      expect(full).toHaveLength(16 + length);
-      expect(prefix).toHaveLength(44);
-      expect(message(full)).toEqual({ id, text });
-      expect(message(prefix)).toEqual({ id, text: text.slice(0, 28) });
-    },
-  );
 });
