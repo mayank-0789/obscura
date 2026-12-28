@@ -107,8 +107,16 @@
                 "group": ["@solana/*"],
                 "importNames": ["decimalFixedPointToNumber"]
               },
-              { "group": ["**/look/src/**", "@obscura/look/*"] },
-              { "regex": "\\.css(\\?.*)?$" }
+              {
+                "group": [
+                  "**/look/src/**",
+                  "**/money/src/**",
+                  "@obscura/look/*"
+                ]
+              },
+              {
+                "regex": "\\.(css|pcss|postcss|scss|sass|less|styl|stylus)(\\?.*)?$"
+              }
             ]
           }
         ],

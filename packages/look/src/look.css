@@ -129,6 +129,10 @@ bdi {
   margin-block: -0.16em;
   overflow: clip;
 }
+h1 bdi {
+  padding-block-start: 0.3em;
+  margin-block-start: -0.3em;
+}
 .button {
   display: flex;
   align-items: center;

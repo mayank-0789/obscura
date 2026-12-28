@@ -124,6 +124,7 @@ test.concurrent.each([
     restricted,
     'import "./own.css?url";',
   ],
+  ["a Sass file", "oxlint", restricted, 'import "./own.scss";'],
   ["react-dom", "oxlint", restricted, 'import "react-dom";'],
   [
     "a way into the package's own files",
@@ -136,6 +137,12 @@ test.concurrent.each([
     "oxlint",
     restricted,
     'import { formatUsdc } from "@obscura/money"; export { formatUsdc };',
+  ],
+  [
+    "a way into the money package's own files",
+    "oxlint",
+    restricted,
+    'import { formatUsdc } from "../../packages/money/src/money.ts"; export { formatUsdc };',
   ],
   [
     "the document global",
@@ -179,21 +186,26 @@ async function gaps(cwd: string, typecheck = manifest.scripts.typecheck) {
     const settings = await fs
       .readFile(join(cwd, folder, "tsconfig.json"), "utf8")
       .catch(() => "");
-    if (!/"extends":\s*"[^"]*packages\/look\/screen\.json"/.test(settings))
+    if (
+      !/"extends":\s*"[^"]*packages\/look\/screen\.json"/.test(settings) ||
+      settings.includes("compilerOptions")
+    )
       found.push(`${folder}: own settings`);
     if (!`${typecheck} `.includes(`-p ${folder} `))
       found.push(`${folder}: not type-checked`);
   }
   const files = fs.glob(
-    "{apps,packages/look/page}/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,css,html}",
+    "{apps,packages/look/page}/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,html,css,pcss,postcss,scss,sass,less,styl,stylus}",
     { cwd, exclude: ["**/node_modules/**", "**/dist/**"] },
   );
   for await (const file of files) {
     const source = await fs.readFile(join(cwd, file), "utf8");
     const wrong = file.endsWith(".html")
-      ? /<style|\sstyle=|<script(?![^>]*\ssrc=)/
-      : /\bimport\s*\(|(?:oxlint|eslint)-disable/;
-    if (file.endsWith(".css") || wrong.test(source)) found.push(file);
+      ? /<(?!\/|!doctype|(?:html|head|meta|title|body|div|script)\b)|\sstyle=|<script(?![^>]*\ssrc=)/i
+      : /ss$|styl(?:us)?$/.test(file)
+        ? /^/
+        : /\bimport\s*\(|(?:oxlint|eslint)-disable/;
+    if (wrong.test(source)) found.push(file);
   }
   return found.toSorted();
 }
@@ -212,17 +224,27 @@ test("every app is checked as a screen, and nothing in it loads code later or tu
     ["late.mts", 'export const late = import("react");'],
     ["quiet.js", "/* oxlint-disable */"],
     ["own.css", ""],
+    ["own.stylus", ""],
     ["index.html", "<style>p { color: red }</style>"],
     ["inline.html", '<p style="color: red"></p>'],
     ["script.html", "<script>1</script>"],
+    ["button.html", "<button>Send</button>"],
+    ["sheet.html", '<link rel="stylesheet" href="./own.pcss">'],
   ] as const) {
     const path = join(folder.path, app, name);
     await fs.writeFile(path, source);
     expect(await gaps(folder.path, checked)).toEqual([join(app, name)]);
     await fs.rm(path);
   }
-  await fs.writeFile(join(folder.path, app, "tsconfig.json"), "{}");
-  expect(await gaps(folder.path, checked)).toEqual([`${app}: own settings`]);
+  const settings = join(folder.path, app, "tsconfig.json");
+  const own = (await fs.readFile(settings, "utf8")).replace(
+    "{",
+    '{"compilerOptions":{"jsxImportSource":"react"},',
+  );
+  for (const text of ["{}", own]) {
+    await fs.writeFile(settings, text);
+    expect(await gaps(folder.path, checked)).toEqual([`${app}: own settings`]);
+  }
 });
 
 test("a screen with state and a shared Button passes both tools", async () => {

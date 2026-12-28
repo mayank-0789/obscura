@@ -63,6 +63,8 @@ async function press(page: Page, name: string) {
   await page.clock.fastForward(500);
   await button(page, name).click();
 }
+const freeze = async (page: Page) =>
+  page.clock.pauseAt(await page.evaluate(() => Date.now() + 60_000));
 const amount = (page: Page) => page.getByLabel("Amount in dollars");
 const title = (page: Page, name: string) =>
   page.getByRole("heading", { level: 1, name, exact: true });
@@ -100,6 +102,7 @@ const places = {
   },
   waiting: async (page: Page) => {
     await places.paying(page);
+    await freeze(page);
     await press(page, "Send $40.00 privately");
     await page.getByText("Waiting for Solana to confirm.").waitFor();
   },
@@ -159,6 +162,40 @@ test("every picture loads at the start and moving around asks the host for nothi
   }
 });
 
+test("the strict page rules are in force", async () => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto(site.url);
+  const colour = await page.evaluate(() => {
+    document.body.setAttribute("style", "color: red");
+    return getComputedStyle(document.body).color;
+  });
+  expect(colour).not.toBe("rgb(255, 0, 0)");
+  await context.close();
+});
+
+test("the look is eight colours, seven sizes and one font", async () => {
+  const css = await readFile("packages/look/src/look.css", "utf8");
+  const [, set = "", rest = ""] = /:root \{([^}]*)\}([\s\S]*)/.exec(css) ?? [];
+  expect(set.match(/#[\da-f]{3,8}/gi)).toHaveLength(8);
+  expect(rest).not.toMatch(
+    /#[\da-f]{3,8}\b|\b(?:rgb|hsl|oklch|white(?!-)|black|red)\b/i,
+  );
+  expect(css.match(/@font-face/g)).toHaveLength(1);
+  const names = "small|body|large|title|headline|hero|amount";
+  expect(set.match(new RegExp(`--(?:${names}):`, "g"))).toHaveLength(7);
+  const sizes = [...rest.matchAll(/font-size:\s*([^;]+);/g)].map(
+    ([, value = ""]) => value,
+  );
+  expect(
+    sizes.filter(
+      (value) =>
+        value !== "0.48em" &&
+        !new RegExp(`var\\(--(?:${names})\\)`).test(value),
+    ),
+  ).toEqual([]);
+});
+
 test.each(["Enter", "Space"])("holding %s presses once", async (key) => {
   await visit(async (page) => {
     await places.room(page);
@@ -193,7 +230,7 @@ test("a button that just appeared or changed its words ignores every press for h
   await visit(async (page) => {
     await places.paying(page);
     await page.clock.fastForward(500);
-    await page.clock.pauseAt(Date.now() + 3_600_000);
+    await freeze(page);
     await amount(page).fill("41");
     const send = button(page, "Send $41.00 privately");
     const assist = () =>
@@ -211,6 +248,18 @@ test("a button that just appeared or changed its words ignores every press for h
     await page.clock.runFor(1);
     await assist();
     await page.getByText("Waiting for Solana to confirm.").waitFor();
+  });
+});
+
+test("a button that was there from the start waits half a second too", async () => {
+  await visit(async (page) => {
+    await freeze(page);
+    await page.reload();
+    await button(page, "Open Obscura").click();
+    expect(await button(page, "Open Obscura").count()).toBe(1);
+    await page.clock.runFor(500);
+    await button(page, "Open Obscura").click();
+    await button(page, "Hide").waitFor();
   });
 });
 
@@ -243,6 +292,11 @@ test("typed amounts that aren't amounts stay as they are, with a message and no 
       await places.room(page);
       await press(page, "Maya");
       const box = amount(page);
+      const alerts = page.locator("[role=alert]");
+      expect(await alerts.allInnerTexts()).toEqual(["", ""]);
+      await alerts.first().evaluate((node) => {
+        node.setAttribute("data-same", "yes");
+      });
       const wrong = [
         "1,000",
         "1e3",
@@ -269,6 +323,7 @@ test("typed amounts that aren't amounts stay as they are, with a message and no 
         await message.waitFor();
         expect(await box.inputValue()).toBe(text);
         expect(await box.getAttribute("aria-invalid")).toBe("true");
+        expect(await message.getAttribute("data-same")).toBe("yes");
         expect(await box.getAttribute("aria-describedby")).toBe(
           await message.getAttribute("id"),
         );
@@ -381,6 +436,28 @@ test("strangers' words change nothing but themselves", async () => {
   });
 });
 
+test("names from all over Europe are drawn in our own font", async () => {
+  await visit(async (page) => {
+    await places.strangers(page);
+    const session = await page.context().newCDPSession(page);
+    await session.send("DOM.enable");
+    await session.send("CSS.enable");
+    const { root } = await session.send("DOM.getDocument");
+    const { nodeIds } = await session.send("DOM.querySelectorAll", {
+      nodeId: root.nodeId,
+      selector: ".rows b bdi",
+    });
+    const fonts = await Promise.all(
+      nodeIds.map((nodeId) =>
+        session.send("CSS.getPlatformFontsForNode", { nodeId }),
+      ),
+    );
+    const names = await page.locator(".rows b bdi").allInnerTexts();
+    const lukasz = fonts[names.indexOf("Łukasz")]?.fonts;
+    expect(lukasz?.map((font) => font.familyName)).toEqual(["Instrument Sans"]);
+  });
+});
+
 test("a long name leaves the amount beside it whole, and letters keep their tails and marks", async () => {
   await visit(async (page) => {
     await places.strangers(page);
@@ -405,11 +482,11 @@ test("a long name leaves the amount beside it whole, and letters keep their tail
       });
       return (padding ?? 0) / (font ?? 1);
     });
-    expect(above).toBeGreaterThan(0.15);
+    expect(above).toBeGreaterThan(0.29);
   });
 });
 
-test("the payment button waits again when its lines change, not when the page renders again", async () => {
+test("the payment button waits again when its lines change, not when a note changes or the page renders again", async () => {
   await visit(async (page) => {
     await places.paying(page);
     await page.clock.fastForward(500);
@@ -424,6 +501,10 @@ test("the payment button waits again when its lines change, not when the page re
     expect(await send.count()).toBe(1);
     await page.clock.fastForward(500);
     await page.getByLabel("Private note for").fill("Icons");
+    await page.getByText("They may see it came from you").evaluate((node) => {
+      if (node.firstChild !== null)
+        node.firstChild.nodeValue = "9 seconds left";
+    });
     await send.click();
     await page.getByText("Waiting for Solana to confirm.").waitFor();
   });
@@ -632,6 +713,7 @@ test.concurrent.each(screens)(
   async (name) => {
     await visit(async (page) => {
       await places[name](page);
+      await page.clock.resume();
       await page.evaluate(axe.source);
       const result = await page.evaluate<AxeResults>(
         "axe.run({ rules: { 'color-contrast': { enabled: false } } })",
@@ -790,6 +872,11 @@ test.concurrent.each([
           );
         });
         expect(covered).toEqual([]);
+        expect(
+          await page
+            .locator(".scene")
+            .evaluate((node) => getComputedStyle(node).opacity),
+        ).toBe("0");
         const edges = await page
           .locator("#app main button:visible")
           .evaluateAll((nodes) =>
