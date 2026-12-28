@@ -1,6 +1,6 @@
-import type { Page } from "playwright";
+import type { Page } from "playwright-core";
 
-type Box = Readonly<{
+export type Box = Readonly<{
   text: string;
   x: number;
   y: number;
@@ -56,22 +56,17 @@ async function words(page: Page): Promise<Box[]> {
       for (const area of range.getClientRects())
         add(text, area, getComputedStyle(node).color, node);
     }
-    for (const box of root.querySelectorAll<HTMLInputElement>(
-      "input, textarea",
-    )) {
+    for (const box of root.querySelectorAll("textarea")) {
       const text = box.value === "" ? box.placeholder : box.value;
       const area = box.getBoundingClientRect();
       if (text !== "") add(text, area, getComputedStyle(box).color, box);
-      const line = box.matches("textarea") ? box : box.parentElement;
-      if (line === null) continue;
-      const { x, width, bottom } = line.getBoundingClientRect();
-      const { borderBottomColor, borderBottomWidth } = getComputedStyle(line);
-      const thick = borderBottomWidth === "0px" ? 0 : 3;
+      const { x, width, bottom } = area;
+      const { borderBottomColor, borderBottomWidth } = getComputedStyle(box);
       add(
         `line under ${text}`,
-        new DOMRect(x, bottom - 1, width, thick),
-        thick === 0 ? "transparent" : borderBottomColor,
-        3,
+        new DOMRect(x, bottom - 1, width, 3),
+        borderBottomColor,
+        borderBottomWidth === "0px" ? Infinity : 3,
       );
     }
     return found;
@@ -79,13 +74,14 @@ async function words(page: Page): Promise<Box[]> {
 }
 
 const quiet =
-  "#app *, #app *::placeholder { color: transparent !important; caret-color: transparent !important; border-color: transparent !important; } #app svg { visibility: hidden !important; }";
+  "#app *, #app *::placeholder { color: transparent !important; caret-color: transparent !important; border-color: transparent !important; outline-color: transparent !important; } #app svg { visibility: hidden !important; }";
 
-export async function readable(page: Page): Promise<string[]> {
-  const boxes = await words(page);
-  if (boxes.length === 0) return ["no words found"];
-  const reader = await page.context().browser()?.newPage();
-  if (reader === undefined) throw new Error("no browser");
+export async function readable(
+  page: Page,
+  more: readonly Box[] = [],
+): Promise<string[]> {
+  const found = await words(page);
+  if (found.length === 0) return ["no words found"];
   await page.evaluate((rules) => {
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(rules);
@@ -96,7 +92,7 @@ export async function readable(page: Page): Promise<string[]> {
     height: innerHeight,
   }));
   const faint: string[] = [];
-  const left = new Set(boxes);
+  const left = new Set([...found, ...more]);
   for (let top = 0; left.size > 0 && top < tall; top += height / 2) {
     const at = await page.evaluate((y) => {
       scrollTo(0, y);
@@ -105,21 +101,21 @@ export async function readable(page: Page): Promise<string[]> {
     const here = [...left].filter(
       (box) => box.y >= at && box.y + box.height <= at + height,
     );
+    if (here.length === 0) continue;
     for (const box of here) left.delete(box);
     const picture = await page.screenshot({ animations: "disabled" });
     const shown = here.map((box) => ({ ...box, y: box.y - at }));
-    faint.push(...(await compare(reader, picture, shown)));
+    faint.push(...(await compare(page, picture, shown)));
   }
   await page.evaluate(() => {
     document.adoptedStyleSheets = [];
     scrollTo(0, 0);
   });
-  await reader.close();
   return [...faint, ...[...left].map((box) => `${box.text}: never seen`)];
 }
 
-async function compare(reader: Page, picture: Buffer, all: Box[]) {
-  return reader.evaluate(
+async function compare(page: Page, picture: Buffer, all: Box[]) {
+  return page.evaluate(
     async ({ png, boxes }) => {
       const bytes = Uint8Array.from(atob(png), (letter) =>
         letter.charCodeAt(0),

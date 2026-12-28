@@ -8,7 +8,7 @@ import {
   type BrowserContextOptions,
   chromium,
   type Page,
-} from "playwright";
+} from "playwright-core";
 import { build } from "vite";
 
 const types: Record<string, string> = {

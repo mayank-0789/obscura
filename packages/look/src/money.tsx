@@ -36,45 +36,34 @@ function readAs(words: string, shown: ReactNode, characters?: number) {
   );
 }
 
-function AmountText({
-  amount,
-  kind,
-}: Amount & { kind: "inline" | "balance" | Direction }) {
-  if (useContext(HideAmounts)) return readAs("Amount hidden", "•••");
-  const value = dollars(amount);
-  if (kind === "inline") return value;
-  if (kind === "balance") {
-    const point = value.indexOf(".");
-    const decimals = value.slice(point);
-    return readAs(
-      `${value} USDC`,
-      <>
-        {value.slice(0, point)}
-        <small>{decimals}</small>
-      </>,
-      point + decimals.length / 2,
-    );
-  }
-  const incoming = kind === "in";
-  return readAs(
-    `${incoming ? "plus" : "minus"} ${value}`,
-    (incoming ? "+" : "−") + value,
-    value.length + 1,
-  );
+function AmountText({ children }: { children: ReactNode }) {
+  return useContext(HideAmounts) ? readAs("Amount hidden", "•••") : children;
 }
 
 export function Money({ amount }: Amount) {
   return (
     <b>
-      <AmountText amount={amount} kind="inline" />
+      <AmountText>{dollars(amount)}</AmountText>
     </b>
   );
 }
 
 export function Balance({ amount }: Amount) {
+  const value = dollars(amount);
+  const point = value.indexOf(".");
+  const decimals = value.slice(point);
   return (
     <p className="amount">
-      <AmountText amount={amount} kind="balance" />
+      <AmountText>
+        {readAs(
+          `${value} USDC`,
+          <>
+            {value.slice(0, point)}
+            <small>{decimals}</small>
+          </>,
+          point + decimals.length / 2,
+        )}
+      </AmountText>
     </p>
   );
 }
@@ -83,9 +72,16 @@ export function LineAmount({
   amount,
   direction,
 }: Amount & { direction: Direction }) {
+  const value = dollars(amount);
+  const incoming = direction === "in";
   return (
     <strong>
-      <AmountText amount={amount} kind={direction} />
+      <AmountText>
+        {readAs(
+          `${incoming ? "plus" : "minus"} ${value}`,
+          (incoming ? "+" : "−") + value,
+        )}
+      </AmountText>
     </strong>
   );
 }

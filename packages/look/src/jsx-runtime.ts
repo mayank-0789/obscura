@@ -4,6 +4,5 @@ export { Fragment, jsx, jsxs } from "react/jsx-runtime";
 export declare namespace JSX {
   type Element = ReactJSX.Element;
   type ElementType = Exclude<ReactJSX.ElementType, string>;
-  type ElementChildrenAttribute = ReactJSX.ElementChildrenAttribute;
   type IntrinsicAttributes = ReactJSX.IntrinsicAttributes;
 }

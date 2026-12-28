@@ -81,7 +81,10 @@
       }
     },
     {
-      "files": ["apps/**/*.{ts,tsx}", "packages/look/page/**/*.{ts,tsx}"],
+      "files": [
+        "apps/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}",
+        "packages/look/page/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}"
+      ],
       "rules": {
         "no-restricted-imports": [
           "error",
@@ -95,7 +98,7 @@
               },
               "react/jsx-runtime",
               "react/jsx-dev-runtime",
-              "@obscura/look/jsx-runtime",
+              { "name": "@obscura/money", "importNames": ["formatUsdc"] },
               "react-dom",
               "react-dom/client"
             ],
@@ -104,6 +107,7 @@
                 "group": ["@solana/*"],
                 "importNames": ["decimalFixedPointToNumber"]
               },
+              { "group": ["**/look/src/**", "@obscura/look/*"] },
               { "regex": "\\.css(\\?.*)?$" }
             ]
           }

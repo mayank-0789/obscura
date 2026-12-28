@@ -40,6 +40,7 @@ const latest = [
   line("Dev", "Website, part 2", "in", usdcUnits(320_000_000n)),
   line("Maya", "Sketches", "out", usdcUnits(25_000_000n)),
   line("Nila", "Photos", "out", usdcUnits(125_000_001n)),
+  line("Omar", "House", "out", usdcUnits(1_000_000_000_123_456n)),
   line("\u202eayaM", "Refund", "in", usdcUnits(1_000_000n)),
   line("Łukasz", "a".repeat(128), "in", usdcUnits(2_000_000n)),
   line(
@@ -305,7 +306,14 @@ function App() {
             </>
           ))}
       </Status>
-      {transfer?.phase === "done" && <Button onPress={room}>Done</Button>}
+      {transfer?.phase === "done" && (
+        <>
+          <Button onPress={room}>Done</Button>
+          <Button quiet onPress={() => start(transfer.target)}>
+            Once more
+          </Button>
+        </>
+      )}
     </House>
   );
 }

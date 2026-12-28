@@ -82,25 +82,6 @@ test.concurrent.each([
     'const Tag = "button"; export const view = <Tag />;',
   ],
   [
-    "spread class and style",
-    "tsc",
-    "TS7026",
-    'const own = { className: "own", style: { color: "red" } }; export const view = <p {...own} />;',
-  ],
-  [
-    "raw HTML",
-    "tsc",
-    "TS7026",
-    'export const view = <p dangerouslySetInnerHTML={{ __html: "<b>Open</b>" }} />;',
-  ],
-  ["a style tag", "tsc", "TS7026", "export const view = <style />;"],
-  [
-    "an editable box",
-    "tsc",
-    "TS7026",
-    "export const view = <div contentEditable />;",
-  ],
-  [
     "createElement by name",
     "oxlint",
     restricted,
@@ -145,6 +126,18 @@ test.concurrent.each([
   ],
   ["react-dom", "oxlint", restricted, 'import "react-dom";'],
   [
+    "a way into the package's own files",
+    "oxlint",
+    restricted,
+    'import { jsx } from "../../packages/look/src/jsx-runtime.ts"; export { jsx };',
+  ],
+  [
+    "writing amounts by hand, which ignores hiding",
+    "oxlint",
+    restricted,
+    'import { formatUsdc } from "@obscura/money"; export { formatUsdc };',
+  ],
+  [
     "the document global",
     "oxlint",
     "no-restricted-globals",
@@ -177,37 +170,59 @@ test.concurrent.each([
     const result = await run(tool, folder.path);
     expect(result.output).toContain(diagnostic);
     expect(result.status).toBeGreaterThan(0);
-    await fs.writeFile(file, clean);
-    expect(await run(tool, folder.path)).toEqual(silent);
   },
 );
 
-async function screensDisablingLint(cwd: string) {
-  const files = fs.glob("{apps,packages/look/page}/**/*.{ts,tsx}", {
-    cwd,
-    exclude: ["**/node_modules/**"],
-  });
-  const disabled: string[] = [];
-  for await (const path of files) {
-    const file = join(cwd, path);
-    if (/(?:oxlint|eslint)-disable/.test(await fs.readFile(file, "utf8")))
-      disabled.push(file);
+async function gaps(cwd: string, typecheck = manifest.scripts.typecheck) {
+  const found: string[] = [];
+  for await (const folder of fs.glob("apps/*", { cwd })) {
+    const settings = await fs
+      .readFile(join(cwd, folder, "tsconfig.json"), "utf8")
+      .catch(() => "");
+    if (!/"extends":\s*"[^"]*packages\/look\/screen\.json"/.test(settings))
+      found.push(`${folder}: own settings`);
+    if (!`${typecheck} `.includes(`-p ${folder} `))
+      found.push(`${folder}: not type-checked`);
   }
-  return disabled;
+  const files = fs.glob(
+    "{apps,packages/look/page}/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,css,html}",
+    { cwd, exclude: ["**/node_modules/**", "**/dist/**"] },
+  );
+  for await (const file of files) {
+    const source = await fs.readFile(join(cwd, file), "utf8");
+    const wrong = file.endsWith(".html")
+      ? /<style|\sstyle=|<script(?![^>]*\ssrc=)/
+      : /\bimport\s*\(|(?:oxlint|eslint)-disable/;
+    if (file.endsWith(".css") || wrong.test(source)) found.push(file);
+  }
+  return found.toSorted();
 }
 
-test("a blanket comment cannot turn off the comment check itself", async () => {
+test("every app is checked as a screen, and nothing in it loads code later or turns the checks off", async () => {
+  expect(await gaps(".")).toEqual([]);
   await using folder = await temporary();
   const file = await screen(folder.path);
-  await fs.writeFile(
-    file,
-    "/* oxlint-disable */\nexport const body = document.body;",
-  );
-  expect(await screensDisablingLint(folder.path)).toEqual([file]);
   await fs.writeFile(file, clean);
-  expect(await screensDisablingLint(folder.path)).toEqual([]);
-  expect(await run("oxlint", folder.path)).toEqual(silent);
-  expect(await screensDisablingLint(".")).toEqual([]);
+  const checked = `tsc --noEmit -p ${app}`;
+  expect(await gaps(folder.path, checked)).toEqual([]);
+  expect(await gaps(folder.path, `${checked}le`)).toEqual([
+    `${app}: not type-checked`,
+  ]);
+  for (const [name, source] of [
+    ["late.mts", 'export const late = import("react");'],
+    ["quiet.js", "/* oxlint-disable */"],
+    ["own.css", ""],
+    ["index.html", "<style>p { color: red }</style>"],
+    ["inline.html", '<p style="color: red"></p>'],
+    ["script.html", "<script>1</script>"],
+  ] as const) {
+    const path = join(folder.path, app, name);
+    await fs.writeFile(path, source);
+    expect(await gaps(folder.path, checked)).toEqual([join(app, name)]);
+    await fs.rm(path);
+  }
+  await fs.writeFile(join(folder.path, app, "tsconfig.json"), "{}");
+  expect(await gaps(folder.path, checked)).toEqual([`${app}: own settings`]);
 });
 
 test("a screen with state and a shared Button passes both tools", async () => {

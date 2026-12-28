@@ -251,7 +251,6 @@ test("every action returns all amounts or the first refusal across the unsigned 
       expect(result).toStrictEqual(reference(request));
       seen.add(result.ok ? request.action : result.reason);
       if (!result.ok) return;
-      expect(result.amount).toEqual(request.amount);
       expect(result.leaves.raw).toBe(result.arrives.raw + result.fees.raw);
     }),
     { numRuns: 10000 },

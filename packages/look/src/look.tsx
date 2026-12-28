@@ -38,12 +38,14 @@ export function PublicStep({ children }: Content) {
   );
 }
 
-function usePress(onPress: () => void) {
+function usePress<T extends HTMLElement = HTMLButtonElement>(
+  onPress: () => void,
+) {
   const ready = useRef(0);
   const reset = useCallback(() => {
     ready.current = performance.now() + 500;
   }, []);
-  const ref = useWords<HTMLButtonElement>(reset);
+  const ref = useWords<T>(reset);
   return {
     ref,
     onKeyDown(event: KeyboardEvent) {
@@ -122,8 +124,9 @@ export function Pay({
   after?: string;
   children?: ReactNode;
 }) {
+  const { ref, ...press } = usePress<HTMLDivElement>(onPress);
   return (
-    <>
+    <div className="pay" ref={ref}>
       <dl className="lines">
         <div>
           <dt>Fees</dt>
@@ -139,10 +142,10 @@ export function Pay({
         </div>
       </dl>
       {children}
-      <Button onPress={onPress}>
+      <button type="button" className="button" {...press}>
         {`${before} ${dollars(payment.amount)} ${after}`.trim()}
-      </Button>
-    </>
+      </button>
+    </div>
   );
 }
 

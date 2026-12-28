@@ -46,7 +46,7 @@ async function visit(
   page.on("request", (request) => requests.push(request.url()));
   await prepare?.(page);
   await page.clock.install();
-  await page.goto(site.url, { waitUntil: "networkidle" });
+  await page.goto(site.url);
   await use(page, requests);
   await context.close();
   expect(
@@ -103,6 +103,23 @@ const places = {
     await press(page, "Send $40.00 privately");
     await page.getByText("Waiting for Solana to confirm.").waitFor();
   },
+  done: async (page: Page) => {
+    await places.waiting(page);
+    await page.clock.fastForward(3000);
+    await button(page, "Once more").waitFor();
+  },
+  mistyped: async (page: Page) => {
+    await places.room(page);
+    await press(page, "Maya");
+    await amount(page).fill("1,000");
+    await page.getByText("Type an amount like 1250.50").waitFor();
+  },
+  long: async (page: Page) => {
+    await places.room(page);
+    await press(page, "Maya");
+    await amount(page).fill("1000.123456");
+    await button(page, "Send $1,000.123456 privately").waitFor();
+  },
 } satisfies Record<string, (page: Page) => Promise<void>>;
 type Place = keyof typeof places;
 const screens: Place[] = [
@@ -113,6 +130,8 @@ const screens: Place[] = [
   "problems",
   "strangers",
   "waiting",
+  "done",
+  "mistyped",
 ];
 
 test("every picture loads at the start and moving around asks the host for nothing", async () => {
@@ -121,6 +140,7 @@ test("every picture loads at the start and moving around asks the host for nothi
     for (const go of [places.strangers, places.waiting, places.door]) {
       await visit(
         async (page, requests) => {
+          await page.waitForLoadState("networkidle");
           const start = [...requests];
           await go(page);
           await page.waitForLoadState("networkidle");
@@ -146,7 +166,7 @@ test.each(["Enter", "Space"])("holding %s presses once", async (key) => {
     await button(page, "Hide").focus();
     for (let i = 0; i < 20; i++) {
       await page.keyboard.down(key);
-      await page.waitForTimeout(40);
+      await page.clock.fastForward(40);
     }
     await page.keyboard.up(key);
     expect(await button(page, "Show").count()).toBe(1);
@@ -217,36 +237,50 @@ test("Enter in a box presses nothing and adds no line, and boxes keep browsers f
   });
 });
 
-test.each(["1,000", "1e3", "-5", "1.0000001", "12\n34", " 5", "$5", "５", "."])(
-  "typed amount %j stays as it is, with a message and no payment",
-  async (text) => {
-    await visit(
-      async (page) => {
-        await places.room(page);
-        await press(page, "Maya");
-        await amount(page).focus();
+test("typed amounts that aren't amounts stay as they are, with a message and no payment", async () => {
+  await visit(
+    async (page) => {
+      await places.room(page);
+      await press(page, "Maya");
+      const box = amount(page);
+      const wrong = [
+        "1,000",
+        "1e3",
+        "-5",
+        "1.0000001",
+        "12\n34",
+        " 5",
+        "$5",
+        "５",
+        ".",
+      ];
+      for (const text of wrong) {
+        await box.fill("40");
+        await button(page, "Send $40.00 privately").waitFor();
         await page.evaluate(
           (words) => navigator.clipboard.writeText(words),
           text,
         );
-        await page.keyboard.press("Control+V");
-        expect(await amount(page).inputValue()).toBe(text.replace("\n", " "));
+        await box.press("Control+A");
+        await box.press("Control+V");
         const message = page
           .getByRole("alert")
           .filter({ hasText: "Type an amount like 1250.50" });
-        expect(await message.count()).toBe(1);
-        expect(await amount(page).getAttribute("aria-invalid")).toBe("true");
-        const id = await message.getAttribute("id");
-        expect(await amount(page).getAttribute("aria-describedby")).toBe(id);
+        await message.waitFor();
+        expect(await box.inputValue()).toBe(text);
+        expect(await box.getAttribute("aria-invalid")).toBe("true");
+        expect(await box.getAttribute("aria-describedby")).toBe(
+          await message.getAttribute("id"),
+        );
         expect(await page.getByText("Leaves your balance").count()).toBe(0);
         expect(await page.getByRole("button", { name: /Send/ }).count()).toBe(
           0,
         );
-      },
-      { permissions: ["clipboard-read", "clipboard-write"] },
-    );
-  },
-);
+      }
+    },
+    { permissions: ["clipboard-read", "clipboard-write"] },
+  );
+});
 
 test.each([
   ["40", "$0.19", "$40.15", "$39.96", "Send $40.00 privately"],
@@ -289,6 +323,14 @@ test("hidden amounts are nowhere in the page, for eyes, screen readers or copyin
       };
       await places.room(page);
       for (const text of await everything()) expect(text).toMatch(digits);
+      for (const spoken of [
+        "Dev Website, part 2 plus $320.00",
+        "Maya Sketches minus $25.00",
+      ])
+        expect(await button(page, spoken).count()).toBe(1);
+      expect(await page.locator("main").ariaSnapshot()).toContain(
+        "paragraph: $1,248.20 USDC",
+      );
       await press(page, "Hide");
       for (const text of await everything()) expect(text).not.toMatch(digits);
       expect(await page.getByText("Amount hidden").count()).toBe(4);
@@ -315,7 +357,9 @@ test("strangers' words change nothing but themselves", async () => {
     const amounts = (await lines.allInnerTexts()).map((text) =>
       text.slice(text.search(/[+−]/u)),
     );
-    expect(amounts.join(" ")).toContain("+$1.00 +$2.00 +$3.00 +$4.00");
+    expect(amounts.join(" ")).toContain(
+      "−$1,000,000,000.123456 +$1.00 +$2.00 +$3.00 +$4.00",
+    );
     expect(await page.locator("#app").innerText()).not.toMatch(
       /[\u202A-\u202E\u2066-\u2069]/u,
     );
@@ -337,6 +381,54 @@ test("strangers' words change nothing but themselves", async () => {
   });
 });
 
+test("a long name leaves the amount beside it whole, and letters keep their tails and marks", async () => {
+  await visit(async (page) => {
+    await places.strangers(page);
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.clock.fastForward(500);
+    await page.getByRole("button", { name: /onerror/ }).click();
+    await amount(page).fill("40");
+    await button(page, "Send $40.00 privately").waitFor();
+    const lines = await page.getByRole("definition").evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return range.getClientRects().length;
+      }),
+    );
+    expect(lines).toEqual([1, 1, 1]);
+    const above = await page.locator("h1 bdi").evaluate((node) => {
+      const styles = node.computedStyleMap();
+      const [font, padding] = ["font-size", "padding-top"].map((name) => {
+        const value = styles.get(name);
+        return value instanceof CSSUnitValue ? value.value : 0;
+      });
+      return (padding ?? 0) / (font ?? 1);
+    });
+    expect(above).toBeGreaterThan(0.15);
+  });
+});
+
+test("the payment button waits again when its lines change, not when the page renders again", async () => {
+  await visit(async (page) => {
+    await places.paying(page);
+    await page.clock.fastForward(500);
+    const send = button(page, "Send $40.00 privately");
+    await page
+      .getByRole("definition")
+      .first()
+      .evaluate((node) => {
+        if (node.firstChild !== null) node.firstChild.nodeValue = "$0.20";
+      });
+    await send.click();
+    expect(await send.count()).toBe(1);
+    await page.clock.fastForward(500);
+    await page.getByLabel("Private note for").fill("Icons");
+    await send.click();
+    await page.getByText("Waiting for Solana to confirm.").waitFor();
+  });
+});
+
 const sizes = [
   [1440, 900],
   [1280, 585],
@@ -344,7 +436,9 @@ const sizes = [
   [965, 560],
   [1280, 1024],
   [1920, 950],
-  [2560, 1300],
+  [1024, 1366],
+  [1080, 1920],
+  [1100, 1000],
   [720, 450],
   [360, 640],
   [320, 640],
@@ -355,6 +449,7 @@ test.concurrent.each(screens)(
   async (name) => {
     await visit(async (page) => {
       await places[name](page);
+      await page.waitForLoadState("networkidle");
       for (const [width, height] of sizes) {
         await page.setViewportSize({ width, height });
         expect({ width, faint: await readable(page) }).toEqual({
@@ -383,8 +478,8 @@ test.concurrent.each(screens)(
   },
 );
 
-async function sideways(page: Page) {
-  return page.evaluate(() => {
+async function sideways(page: Page, font = true) {
+  return page.evaluate((exact) => {
     const wrong: string[] = [];
     if (document.documentElement.scrollWidth > innerWidth) wrong.push("page");
     for (const node of document.querySelectorAll<HTMLElement>("#app *")) {
@@ -394,14 +489,17 @@ async function sideways(page: Page) {
       if (area.width > 2 && (area.right > innerWidth + 1 || area.left < -1))
         wrong.push(node.outerHTML.slice(0, 80));
       if (
-        node.scrollWidth > node.clientWidth + 2 &&
+        (node.scrollWidth > node.clientWidth + 2 ||
+          (exact &&
+            node.matches("textarea") &&
+            node.scrollHeight > node.clientHeight + 2)) &&
         node.clientWidth > 2 &&
         getComputedStyle(node).overflowX !== "visible"
       )
         wrong.push(`cut off: ${node.outerHTML.slice(0, 80)}`);
     }
     return wrong;
-  });
+  }, font);
 }
 
 test.concurrent.each([
@@ -410,6 +508,8 @@ test.concurrent.each([
   ["paying", 1440, 900],
   ["door", 1440, 900],
   ["door", 1920, 950],
+  ["long", 1280, 720],
+  ["strangers", 1920, 1200],
 ] as const)(
   "every text on the %s screen in a %i by %i window grows at every zoom step",
   async (name, width, height) => {
@@ -425,10 +525,15 @@ test.concurrent.each([
         const found = await page.evaluate(() =>
           [
             ...document.querySelectorAll(
-              "h1, h2, dt, dd, label, input, textarea, button, p, p > span",
+              "h1, h2, dt, dd, label, textarea, button, p, p > span, strong > span",
             ),
           ]
-            .filter((node) => node.checkVisibility() && node.textContent !== "")
+            .filter(
+              (node) =>
+                node.checkVisibility() &&
+                node.clientWidth !== 1 &&
+                node.textContent !== "",
+            )
             .map((node) => {
               const font = node.computedStyleMap().get("font-size");
               return font instanceof CSSUnitValue ? font.value : 0;
@@ -461,15 +566,49 @@ test("an amount of a billion with six decimals fits its column on the widest and
     for (const size of [wide, { width: 320, height: 640 }]) {
       await page.setViewportSize(size);
       expect(await sideways(page)).toEqual([]);
-      const cut = await amount(page).evaluate(
-        (box: HTMLInputElement) => box.scrollWidth - box.clientWidth,
-      );
-      expect(cut).toBeLessThanOrEqual(1);
+      const lines = await amount(page).evaluate((box) => {
+        const font = box.computedStyleMap().get("font-size");
+        return (
+          box.clientHeight / (font instanceof CSSUnitValue ? font.value : 1)
+        );
+      });
+      expect(lines).toBeLessThan(1.5);
       const unit = await page.getByText("USDC", { exact: true }).boundingBox();
       expect((unit?.x ?? 999) + (unit?.width ?? 0)).toBeLessThan(size.width);
     }
   });
 });
+
+test.each(["wide text spacing", "no font"])(
+  "with %s every digit stays in view",
+  async (what) => {
+    await visit(
+      async (page) => {
+        for (const place of ["room", "long"] as const) {
+          await page.reload();
+          await places[place](page);
+          if (what === "wide text spacing")
+            await page.evaluate(() => {
+              const sheet = new CSSStyleSheet();
+              sheet.replaceSync(
+                "* { letter-spacing: 0.12em !important; word-spacing: 0.16em !important; line-height: 1.5 !important; }",
+              );
+              document.adoptedStyleSheets = [sheet];
+            });
+          for (const size of [wide, { width: 320, height: 640 }]) {
+            await page.setViewportSize(size);
+            expect(await sideways(page, what !== "no font")).toEqual([]);
+          }
+        }
+      },
+      {},
+      (page) =>
+        page.route("**/*.woff2", (route) =>
+          what === "no font" ? route.abort() : route.continue(),
+        ),
+    );
+  },
+);
 
 test("a payment screen shows its button on a small laptop without scrolling", async () => {
   await visit(
@@ -524,11 +663,10 @@ test.concurrent.each([
         });
         await page.mouse.click(3, 3);
         const parts = await page
-          .locator(
-            "#app button:visible, #app input:visible, #app textarea:visible",
-          )
+          .locator("#app button:visible, #app textarea:visible")
           .count();
         const seen = new Set<string>();
+        const colours: string[] = [];
         for (let i = 0; i < parts; i++) {
           await page.keyboard.press("Tab");
           const mark = await page.evaluate(() => {
@@ -536,15 +674,12 @@ test.concurrent.each([
             if (!(node instanceof HTMLElement)) return null;
             const area = node.getBoundingClientRect();
             const style = getComputedStyle(node);
-            const box = node.matches("input, textarea");
-            const line = [node, node.parentElement].some(
-              (at) =>
-                at !== null && getComputedStyle(at).borderBottomWidth === "3px",
-            );
+            const box = node.matches("textarea");
             return {
               id: `${node.tagName} ${node.innerText} ${area.x.toString()} ${area.y.toString()}`,
+              colour: box ? null : style.outlineColor,
               shown: box
-                ? line
+                ? style.borderBottomWidth === "3px"
                 : style.outlineStyle === "solid" &&
                   style.outlineWidth === "3px",
               inside: area.top >= -1 && area.bottom <= innerHeight + 1,
@@ -552,8 +687,30 @@ test.concurrent.each([
           });
           expect(mark).toMatchObject({ shown: true, inside: true });
           seen.add(mark?.id ?? "");
+          if (mark?.colour != null) colours.push(mark.colour);
         }
         expect(seen.size).toBe(parts);
+        const rings = await page
+          .locator("#app button:visible")
+          .evaluateAll((nodes, seenColours) => {
+            scrollTo(0, 0);
+            return nodes.map((node, i) => {
+              const { x, bottom, width } = node.getBoundingClientRect();
+              const colour = seenColours[i] ?? "";
+              const text = `ring around ${node.textContent}`;
+              return {
+                text,
+                x,
+                y: bottom + 4,
+                width,
+                height: 3,
+                colour,
+                needs: 3,
+              };
+            });
+          }, colours);
+        expect(rings.length).toBe(colours.length);
+        expect(await readable(page, rings)).toEqual([]);
       }
     });
   },
@@ -578,14 +735,21 @@ test("the new title takes over when the pressed button is gone", async () => {
   });
 });
 
-test.concurrent.each(["room", "paying", "door", "strangers"] as const)(
+test.concurrent.each([
+  "street",
+  "room",
+  "paying",
+  "door",
+  "strangers",
+] as const)(
   "with high contrast on, no words on the %s screen cover others and buttons have an edge",
   async (name) => {
     await visit(
       async (page) => {
         await places[name](page);
         const covered = await page.evaluate(() => {
-          const areas: { text: string; area: DOMRect; node: Element }[] = [];
+          const areas: { text: Node; area: DOMRect; near: Element | null }[] =
+            [];
           const root = document.querySelector("#app");
           if (root === null) return ["no page"];
           const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -602,9 +766,9 @@ test.concurrent.each(["room", "paying", "door", "strangers"] as const)(
             for (const area of range.getClientRects())
               if (area.width > 2)
                 areas.push({
-                  text: walker.currentNode.textContent ?? "",
+                  text: walker.currentNode,
                   area,
-                  node,
+                  near: node.parentElement,
                 });
           }
           return areas.flatMap((one, i) =>
@@ -617,8 +781,10 @@ test.concurrent.each(["room", "paying", "door", "strangers"] as const)(
                 Math.max(one.area.top, two.area.top);
               return across > 2 &&
                 down > 4 &&
-                one.node.parentElement !== two.node.parentElement
-                ? [`${one.text} and ${two.text}`]
+                (one.text === two.text || one.near !== two.near)
+                ? [
+                    `${one.text.nodeValue ?? ""} and ${two.text.nodeValue ?? ""}`,
+                  ]
                 : [];
             }),
           );
@@ -642,28 +808,25 @@ test.concurrent.each(["room", "paying", "door", "strangers"] as const)(
   },
 );
 
-const moving = (page: Page) =>
-  page.evaluate(
-    () =>
-      document.getAnimations().filter((move) => move.playState === "running")
-        .length,
+const lasts = (page: Page) =>
+  page.evaluate(() =>
+    document
+      .getAnimations()
+      .map((move) => move.effect?.getComputedTiming().endTime),
   );
 
-test("the waiting sign rests after five seconds and never moves with reduced motion", async () => {
+test("the waiting sign moves for at most five seconds and never with reduced motion", async () => {
   await visit(async (page) => {
     await places.waiting(page);
-    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
-    expect(await moving(page)).toBeGreaterThan(0);
-    await page.waitForTimeout(5_000);
-    expect(await page.getByText("Waiting for Solana to confirm.").count()).toBe(
-      1,
-    );
-    expect(await moving(page)).toBe(0);
+    const [ends, ...more] = await lasts(page);
+    expect(ends).toBeGreaterThan(1000);
+    expect(ends).toBeLessThanOrEqual(5000);
+    expect(more).toEqual([]);
   });
   await visit(
     async (page) => {
       await places.waiting(page);
-      expect(await moving(page)).toBe(0);
+      expect(await lasts(page)).toEqual([]);
     },
     { reducedMotion: "reduce" },
   );
@@ -677,6 +840,8 @@ test("status changes land in a region that was there before", async () => {
       node.setAttribute("data-same", "yes");
     });
     await press(page, "Send $40.00 privately");
+    await page.getByText("Waiting for Solana to confirm.").waitFor();
+    await page.clock.fastForward(3000);
     await page.getByText("Maya has it").waitFor();
     expect(await region.getAttribute("data-same")).toBe("yes");
     expect(await region.innerText()).toBe("Maya has it");
@@ -684,7 +849,7 @@ test("status changes land in a region that was there before", async () => {
 });
 
 test("nothing typed is left in the browser's files or comes back", async () => {
-  const words = ["zebrafinch", "quokkanote"];
+  const words = ["48151.62342", "zebrafinch", "quokkanote"] as const;
   const typeAndSearch = async (safe: boolean) => {
     await using folder = await mkdtempDisposable(join(tmpdir(), "profile-"));
     const context = await chromium.launchPersistentContext(folder.path, {
@@ -700,12 +865,13 @@ test("nothing typed is left in the browser's files or comes back", async () => {
       await page.locator("textarea").evaluateAll((boxes) => {
         for (const box of boxes) box.removeAttribute("autocomplete");
       });
-    await page.getByLabel("Their address").pressSequentially(words[0] ?? "");
-    await page.getByLabel("Private note for").pressSequentially(words[1] ?? "");
+    await amount(page).pressSequentially(words[0]);
+    await page.getByLabel("Their address").pressSequentially(words[1]);
+    await page.getByLabel("Private note for").pressSequentially(words[2]);
     await page.goto("about:blank");
     await page.waitForTimeout(3_500);
     await context.close();
-    const found: string[] = [];
+    const found = new Set<string>();
     for (const file of await readdir(folder.path, {
       recursive: true,
       withFileTypes: true,
@@ -717,14 +883,14 @@ test("nothing typed is left in the browser's files or comes back", async () => {
           bytes.includes(word) ||
           bytes.includes(Buffer.from(word, "utf16le"))
         )
-          found.push(`${word} in ${file.name}`);
+          found.add(word);
     }
-    return found;
+    return [...found].toSorted();
   };
   const [kept, unsafe] = await Promise.all([
     typeAndSearch(true),
     typeAndSearch(false),
   ]);
-  expect(unsafe.length).toBeGreaterThan(0);
+  expect(unsafe).toEqual(words.toSorted());
   expect(kept).toEqual([]);
 });

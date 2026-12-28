@@ -2,7 +2,6 @@
 import {
   createContext,
   type ReactNode,
-  type RefObject,
   useContext,
   useLayoutEffect,
   useRef,
@@ -69,7 +68,7 @@ export function Status({
   );
 }
 
-const Mounted = createContext<RefObject<boolean> | null>(null);
+const Mounted = createContext({ current: false });
 
 export function House({
   place,
@@ -85,9 +84,6 @@ export function House({
   const ready = useRef(false);
   useLayoutEffect(() => {
     ready.current = true;
-    return () => {
-      ready.current = false;
-    };
   }, []);
   return (
     <HideAmounts value={hideAmounts}>
@@ -128,7 +124,7 @@ export function Title({
   const ready = useContext(Mounted);
   const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
-    if (ready?.current === true && document.activeElement === document.body)
+    if (ready.current && document.activeElement === document.body)
       heading.current?.focus();
   }, [ready]);
   const title = (
