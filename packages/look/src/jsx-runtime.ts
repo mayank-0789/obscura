@@ -5,14 +5,5 @@ export declare namespace JSX {
   type Element = ReactJSX.Element;
   type ElementType = Exclude<ReactJSX.ElementType, string>;
   type ElementChildrenAttribute = ReactJSX.ElementChildrenAttribute;
-  type IntrinsicAttributes = ReactJSX.IntrinsicAttributes & {
-    [
-      key in
-        | "class"
-        | "className"
-        | "style"
-        | "dangerouslySetInnerHTML"
-        | "contentEditable"
-    ]?: never;
-  };
+  type IntrinsicAttributes = ReactJSX.IntrinsicAttributes;
 }

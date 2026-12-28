@@ -12,7 +12,7 @@
   },
   "scripts": {
     "lint": "oxlint --disable-nested-config --no-ignore=cli --max-warnings=0 && prettier --check .",
-    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p packages/look",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p packages/look && tsc --noEmit -p packages/look/page",
     "test": "vitest run",
     "test:changed": "vitest run"
   },
