@@ -47,7 +47,9 @@ export type Quote = Readonly<{
 }>;
 
 export type Result = Readonly<
+  /** This try sent nothing. This says nothing about earlier tries. */
   | { state: "untouched"; reason: Refusal }
+  /** Includes a relayer reporting "failed". landBy is a slot, never a block height. */
   | { state: "pending"; landBy: bigint | null }
   | { state: "moved"; transaction: string }
   | { state: "unknown" }
@@ -123,6 +125,7 @@ export function packMessage(
   text = "",
 ): Uint8Array | "bad-id" | "message-too-long" {
   if (!paymentId.test(id)) return "bad-id";
+  // Umbra carries at most 128 message bytes.
   const bytes = new Uint8Array(128);
   const { read, written } = new TextEncoder().encodeInto(
     text,
@@ -170,18 +173,31 @@ export function noteValue(
   return usdcUnits(note.units);
 }
 
-export function quoteMatches(quote: Quote, rules: Rules): boolean {
-  const { order, leaves, protocolFee, relayerFee, arrives } = quote;
-  const { action } = order;
+export function quoteMatches(
+  quote: Quote,
+  order: Order,
+  rules: Rules,
+): boolean {
+  if (quote.landBy !== null && quote.landBy < quote.expires) return false;
+  const { order: offered, leaves, protocolFee, relayerFee, arrives } = quote;
+  const { action } = offered;
   if (action === "merge") {
     return (
+      order.action === "merge" &&
+      arrives.raw > 0n &&
       protocolFee.raw === 0n &&
       relayerFee.raw === rules.merge.relayerFee.raw &&
       leaves.raw === arrives.raw + relayerFee.raw
     );
   }
+  if (
+    order.action !== action ||
+    offered.amount.raw !== order.amount.raw ||
+    offered.to !== order.to
+  )
+    return false;
   const expected = payment({
-    amount: order.amount,
+    amount: offered.amount,
     balance: leaves,
     ...(action === "deposit"
       ? { action, terms: rules.deposit, withdrawal: rules.withdraw }

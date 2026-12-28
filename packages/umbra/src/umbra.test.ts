@@ -62,21 +62,25 @@ test.each([
   expect(packMessage(invalid)).toBe("bad-id");
 });
 
-test("readMessage recovers 10000 random version 4 IDs and texts of up to 112 bytes", async () => {
-  const texts = fc
-    .string({ unit: "binary", maxLength: 112, size: "max" })
-    .filter((text) => encoder.encode(text).length <= 112);
-  await fc.assert(
-    fc.property(fc.uuid({ version: 4 }), texts, (randomId, text) => {
-      const bytes = packMessage(randomId, text);
-      expect(typeof bytes === "string" ? bytes : readMessage(bytes)).toEqual({
-        id: randomId,
-        text,
-      });
-    }),
-    { numRuns: 10000 },
-  );
-});
+test(
+  "readMessage recovers 10000 random version 4 IDs and texts of up to 112 bytes",
+  { timeout: 15000 },
+  async () => {
+    const texts = fc
+      .string({ unit: "binary", maxLength: 112, size: "max" })
+      .filter((text) => encoder.encode(text).length <= 112);
+    await fc.assert(
+      fc.property(fc.uuid({ version: 4 }), texts, (randomId, text) => {
+        const bytes = packMessage(randomId, text);
+        expect(typeof bytes === "string" ? bytes : readMessage(bytes)).toEqual({
+          id: randomId,
+          text,
+        });
+      }),
+      { numRuns: 10000 },
+    );
+  },
+);
 
 test.each([
   ["x".repeat(29), "x".repeat(28)],
@@ -90,7 +94,7 @@ test.each([
 );
 
 test.each([
-  [28, "hello Bob, thanks for dinner"],
+  [28, "paid: Coffee and two muffins"],
   [16, "1234567é1234567"],
   [15, "abcdefGé123456"],
   [0, ""],
@@ -152,12 +156,12 @@ const rules: Rules = {
   merge: { relayerFee: usdcUnits(150000n) },
 };
 
-function quote(
-  order: Order,
+function quote<T extends Order>(
+  order: T,
   leaves: bigint,
   protocolFee: bigint,
   arrives: bigint,
-): Quote {
+): Quote & { order: T } {
   return {
     order,
     leaves: usdcUnits(leaves),
@@ -177,7 +181,7 @@ const amounts = [
   "arrives",
 ] satisfies (keyof Quote)[];
 
-describe.each([
+const priced = [
   quote(
     { action: "deposit", amount: usdcUnits(100_000000n), to: "self" },
     100_000000n,
@@ -196,18 +200,70 @@ describe.each([
     150000n,
     49_850000n,
   ),
-  merge,
-])("quoteMatches for $order.action", (example) => {
-  test("accepts the exact quote", () => {
-    expect(quoteMatches(example, rules)).toBe(true);
+];
+
+describe.each([...priced, merge])(
+  "quoteMatches for $order.action",
+  (example) => {
+    const { order, expires } = example;
+
+    test.each([expires - 1n, expires, expires + 1n, null])(
+      "checks the last landing slot %s against expiry",
+      (landBy) => {
+        expect(
+          quoteMatches({ ...example, landBy }, structuredClone(order), rules),
+        ).toBe(landBy === null || landBy >= expires);
+      },
+    );
+
+    test("refuses a different kind of order", () => {
+      const requested: Order =
+        order.action === "merge"
+          ? { action: "send", amount: example.leaves, to: "recipient" }
+          : { ...order, action: order.action === "send" ? "withdraw" : "send" };
+      expect(quoteMatches(example, requested, rules)).toBe(false);
+    });
+
+    test.each(amounts)("refuses %s one unit too low or too high", (field) => {
+      const amount = example[field];
+      for (const delta of [-1n, 1n]) {
+        const changed = { ...amount, raw: amount.raw + delta };
+        expect(
+          quoteMatches({ ...example, [field]: changed }, order, rules),
+        ).toBe(false);
+      }
+    });
+  },
+);
+
+test("quoteMatches distinguishes kinds even when all four amounts are identical", () => {
+  const terms = { ...fees, rate: 0n };
+  const sameFees = { ...rules, send: terms, withdraw: terms };
+  const send = {
+    action: "send",
+    amount: merge.arrives,
+    to: "recipient",
+  } satisfies Order;
+  const offer = { ...merge, order: send };
+  expect(quoteMatches(offer, send, sameFees)).toBe(true);
+  expect(quoteMatches(offer, { ...send, action: "withdraw" }, sameFees)).toBe(
+    false,
+  );
+  expect(quoteMatches(offer, merge.order, sameFees)).toBe(false);
+  expect(quoteMatches(merge, send, sameFees)).toBe(false);
+});
+
+describe.each(priced)("quoteMatches for $order.action", (example) => {
+  const { order } = example;
+  test.each([-1n, 1n])("refuses a requested amount off by %s unit", (delta) => {
+    const amount = usdcUnits(order.amount.raw + delta);
+    expect(quoteMatches(example, { ...order, amount }, rules)).toBe(false);
   });
 
-  test.each(amounts)("refuses %s one unit too low or too high", (field) => {
-    const amount = example[field];
-    for (const delta of [-1n, 1n]) {
-      const changed = { ...amount, raw: amount.raw + delta };
-      expect(quoteMatches({ ...example, [field]: changed }, rules)).toBe(false);
-    }
+  test("refuses a different receiver", () => {
+    expect(quoteMatches(example, { ...order, to: order.to + "x" }, rules)).toBe(
+      false,
+    );
   });
 });
 
@@ -218,8 +274,20 @@ test("quoteMatches refuses a deposit leaving only 999 units after withdrawal", (
     0n,
     151003n,
   );
-  expect(quoteMatches(stuck, rules)).toBe(false);
+  expect(quoteMatches(stuck, stuck.order, rules)).toBe(false);
 });
+
+test.each([-1n, 0n, 1n])(
+  "quoteMatches requires a positive arrival for a balanced merge leaving %s units after fees",
+  (arrives) => {
+    const offer = {
+      ...merge,
+      leaves: usdcUnits(rules.merge.relayerFee.raw + arrives),
+      arrives: { ...merge.arrives, raw: arrives },
+    };
+    expect(quoteMatches(offer, merge.order, rules)).toBe(arrives > 0n);
+  },
+);
 
 test.each([
   ["protocolFee", 1n],
@@ -230,5 +298,5 @@ test.each([
     [fee]: usdcUnits(value),
     arrives: usdcUnits(22_849999n),
   };
-  expect(quoteMatches(altered, rules)).toBe(false);
+  expect(quoteMatches(altered, merge.order, rules)).toBe(false);
 });

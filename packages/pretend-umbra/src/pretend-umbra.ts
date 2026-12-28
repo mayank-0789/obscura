@@ -54,7 +54,6 @@ type Reservation = {
 };
 
 type Computer = {
-  tabs: number;
   payments: Reservation[];
 };
 
@@ -72,12 +71,6 @@ type Plan = {
   quote: Quote;
   notes: Note[];
   receiver: Person | null;
-};
-
-type Submission = {
-  plan: Plan;
-  bytes: Uint8Array | null;
-  reservation: Reservation;
 };
 
 type Step = "proving" | "sent";
@@ -117,24 +110,6 @@ function addressName(value: string, start: string) {
 
 function sum(notes: readonly Note[]) {
   return notes.reduce((units, note) => units + note.units, 0n);
-}
-
-function pick(
-  free: Note[],
-  all: Note[],
-  needed: bigint | null,
-): Note[] | Refusal {
-  if (needed === null) {
-    if (free.length >= 2) return free.slice(0, maxNotes);
-    return all.length >= 2 ? "busy" : "nothing-to-merge";
-  }
-  const picked: Note[] = [];
-  for (const note of free.slice(0, maxNotes)) {
-    picked.push(note);
-    if (sum(picked) >= needed) return picked;
-  }
-  if (sum(all.slice(0, maxNotes)) >= needed) return "busy";
-  return sum(free) >= needed ? "too-many-notes" : "not-enough";
 }
 
 export function pretendUmbra(settings: Partial<Settings> = {}) {
@@ -184,10 +159,7 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
   }
 
   function held({ sent }: Reservation) {
-    if (sent === null) return true;
-    return sent.landed === null
-      ? through() <= sent.end
-      : through() < sent.landed;
+    return sent === null || (sent.landed === null && slot <= sent.end);
   }
 
   function unused(history: Entry[], at: bigint) {
@@ -225,6 +197,7 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
         return needed === null ? "nothing-to-merge" : "not-enough";
       return own.notes;
     }
+    if (needed === 0n) return [];
     const all = unused(visible(owner), through())
       .filter((note) => usable(owner, note))
       .toSorted((a, b) =>
@@ -234,7 +207,17 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
       computer.payments.filter(held).flatMap((p) => p.notes),
     );
     const free = all.filter((note) => !reserved.has(note));
-    return pick(free, all, needed);
+    if (needed === null) {
+      if (free.length >= 2) return free.slice(0, maxNotes);
+      return all.length >= 2 ? "busy" : "nothing-to-merge";
+    }
+    const picked: Note[] = [];
+    for (const note of free.slice(0, maxNotes)) {
+      picked.push(note);
+      if (sum(picked) >= needed) return picked;
+    }
+    if (sum(all.slice(0, maxNotes)) >= needed) return "busy";
+    return sum(free) >= needed ? "too-many-notes" : "not-enough";
   }
 
   function calculate(
@@ -320,7 +303,11 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
       offer.arrives.raw !== fresh.arrives.raw
     )
       return "terms-changed";
-    if (own === undefined && !options.parallel && computer.payments.some(held))
+    if (
+      own === undefined &&
+      !options.parallel &&
+      [...owner.computers.values()].some((device) => device.payments.some(held))
+    )
       return "busy";
     return plan;
   }
@@ -401,16 +388,16 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
       ...entry,
       spent: inputs,
       received,
+      // Umbra lets the payer read back only the first 44 message bytes.
       message: receiver === owner ? bytes : (bytes?.slice(0, 44) ?? null),
     });
     return true;
   }
 
-  function advance(until: bigint, blocked?: () => boolean) {
+  function advance(until: bigint) {
     while (events[0] !== undefined && events[0].slot <= until) {
-      if (blocked?.() === true) return;
       slot = events[0].slot;
-      while (events.at(0)?.slot === slot) events.shift()?.land();
+      events.shift()?.land();
     }
     if (slot < until) slot = until;
   }
@@ -446,14 +433,10 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
 
   async function open(name: string, device = "laptop"): Promise<Umbra> {
     const owner = person(name);
-    const computer: Computer = owner.computers.get(device) ?? {
-      tabs: 0,
-      payments: [],
-    };
+    const computer: Computer = owner.computers.get(device) ?? { payments: [] };
     owner.computers.set(device, computer);
-    if (computer.tabs === 0)
+    if (![...tabs.values()].includes(computer))
       computer.payments = computer.payments.filter((p) => p.sent !== null);
-    computer.tabs++;
 
     function active() {
       if (!tabs.has(app)) throw new Error("Closed tab");
@@ -467,9 +450,16 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
       return null;
     }
 
-    async function send(submission?: Submission): Promise<Result> {
-      const plan = submission?.plan ?? null;
-      const bytes = submission?.bytes ?? null;
+    async function run(step: Step): Promise<void> {
+      await hooks[step].shift()?.();
+      if (!tabs.has(app)) await new Promise<never>(() => {});
+    }
+
+    async function send(
+      plan: Plan | null = null,
+      bytes: Uint8Array | null = null,
+      reservation?: Reservation,
+    ): Promise<Result> {
       const fate = fates.shift() ?? { answer: "moved", lands: 5n };
       const action = plan?.quote.order.action ?? "register";
       const end = slot + windows[action];
@@ -483,15 +473,14 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
         repeat = next;
       }
       const sent = schedule(owner, end, at, plan, bytes);
-      if (submission !== undefined) submission.reservation.sent = sent;
+      if (reservation !== undefined) reservation.sent = sent;
       if (repeat !== null) schedule(owner, end, at, repeat, bytes);
       else if (fate.again !== undefined) sendings++;
       advance(slot);
-      await hooks.sent.shift()?.();
-      if (!tabs.has(app)) return new Promise<never>(() => {});
+      await run("sent");
       if (fate.answer === "none") return { state: "unknown" };
       if (fate.answer === "moved" && at !== null) {
-        advance(at, () => plan?.notes.some(used) === true);
+        advance(at);
         if (sent.landed !== null)
           return { state: "moved", transaction: sent.transaction };
       }
@@ -513,8 +502,7 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
         active();
         const reason = registration();
         if (reason !== null) return untouched(reason);
-        await hooks.proving.shift()?.();
-        if (!tabs.has(app)) return new Promise<never>(() => {});
+        await run("proving");
         const refusal = registration();
         return refusal === null ? send() : untouched(refusal);
       },
@@ -538,8 +526,7 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
         const keys = plan.receiver?.keys;
         const reservation: Reservation = { id, notes: plan.notes, sent: null };
         computer.payments.push(reservation);
-        await hooks.proving.shift()?.();
-        if (!tabs.has(app)) return new Promise<never>(() => {});
+        await run("proving");
         const fresh = check(owner, computer, offer, reservation);
         function refuse(reason: Refusal) {
           computer.payments.splice(computer.payments.indexOf(reservation), 1);
@@ -549,7 +536,7 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
         if (plan.receiver?.keys !== keys) return refuse("recipient-changed");
         if (action === "deposit" && conditions.declines)
           return refuse("declined");
-        return send({ plan, bytes: messages ? bytes : null, reservation });
+        return send(plan, messages ? bytes : null, reservation);
       },
       async account() {
         active();
@@ -582,23 +569,22 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
     ) {
       const wallet = `wallet_${name}`;
       const address = prefix + name;
-      people.set(name, {
-        wallet,
-        address,
-        sol,
-        registered: null,
-        keys: 0,
-        history: [],
-        computers: new Map(),
-      });
-      wallets.set(wallet, units);
+      if (!people.has(name)) {
+        people.set(name, {
+          wallet,
+          address,
+          sol,
+          registered: null,
+          keys: 0,
+          history: [],
+          computers: new Map(),
+        });
+      }
+      wallets.set(wallet, walletUnits(wallet) + units);
       return { wallet, address };
     },
     async close(app: Umbra) {
-      const computer = tabs.get(app);
-      if (computer === undefined) throw new Error("Closed tab");
-      computer.tabs--;
-      tabs.delete(app);
+      if (!tabs.delete(app)) throw new Error("Closed tab");
     },
     async wait(slots: bigint) {
       advance(slot + slots);
@@ -650,7 +636,9 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
       for (const value of wallets.values()) units += value;
       for (const owner of people.values()) {
         units += sum(
-          unused(owner.history, slot).filter((input) => usable(owner, input)),
+          unused(owner.history, slot).filter((input) =>
+            usable(owner, { ...input, opens: slot, closes: null }),
+          ),
         );
       }
       return units;

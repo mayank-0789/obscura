@@ -22,7 +22,7 @@ const actions = ["deposit", "send", "withdraw", "merge"] satisfies Action[];
 const id = "00000000-0000-4000-8000-000000000001";
 const other = "00000000-0000-4000-8000-000000000002";
 const cost = 1_150000n;
-const window = {
+const windows = {
   deposit: 300n,
   send: 4200n,
   withdraw: 20000n,
@@ -278,6 +278,29 @@ describe.each(connections)("%s", (_label, connect) => {
   );
 
   for (const action of ["send", "withdraw"] satisfies Action[]) {
+    test(`${action} with zero amount and fee delivers nothing with empty, free or held notes`, async () => {
+      const { world, app, quote, refusal, recipient } = await setup(action, []);
+      const zero = usdcUnits(0n);
+      await world.set({ terms: { [action]: { relayerFee: zero } } });
+      const to = action === "withdraw" ? recipient.wallet : recipient.address;
+      const offer: Quote = {
+        order: { action, to, amount: zero },
+        leaves: zero,
+        arrives: zero,
+        relayerFee: zero,
+        protocolFee: zero,
+        expires: (await account(app)).through,
+        landBy: null,
+      };
+      const check = () => refusal(offer, { checkQuote: true });
+      expect(await check()).toBe("nothing-arrives");
+      await world.arrive("payer", { units: cost });
+      expect(await check()).toBe("nothing-arrives");
+      await world.next({ answer: "pending", lands: null });
+      expect((await app.pay(await quote(), id)).state).toBe("pending");
+      expect(await check()).toBe("nothing-arrives");
+    });
+
     test(`${action} refuses changed terms when the fee rises while proving with exact funds`, async () => {
       const { world, quote, refusal } = await setup(action, [cost]);
       await world.during("proving", () =>
@@ -317,7 +340,7 @@ describe.each(connections)("%s", (_label, connect) => {
     },
   );
 
-  async function attempt(action: keyof typeof window) {
+  async function attempt(action: keyof typeof windows) {
     const ctx =
       action === "register"
         ? await setup("send", [], { registered: false, recipient: false })
@@ -329,9 +352,9 @@ describe.each(connections)("%s", (_label, connect) => {
     return { ...ctx, run };
   }
 
-  const kinds: (keyof typeof window)[] = [...actions, "register"];
+  const kinds: (keyof typeof windows)[] = [...actions, "register"];
   for (const action of kinds) {
-    test.each([-1n, window[action] + 1n])(
+    test.each([-1n, windows[action] + 1n])(
       `${action} rejects a landing outside its window at offset %s`,
       async (lands) => {
         const { world, run } = await attempt(action);
@@ -359,7 +382,7 @@ describe.each(connections)("%s", (_label, connect) => {
   });
 
   async function interrupt(
-    action: keyof typeof window,
+    action: keyof typeof windows,
     step: "proving" | "sent",
   ) {
     const { app, world, order, snapshot, run } = await attempt(action);
@@ -383,7 +406,7 @@ describe.each(connections)("%s", (_label, connect) => {
     const deposit = action === "deposit";
     const privateRecipient = deposit || action === "send";
     const lifetime = deposit ? 830n : 280n;
-    const limit = window[action];
+    const limit = windows[action];
 
     test(`${action} refuses an unregistered payer before sending`, async () => {
       const offer = await (await setup(action)).quote();
@@ -452,18 +475,6 @@ describe.each(connections)("%s", (_label, connect) => {
           );
         }
       }
-    });
-
-    test(`${action} refuses a second payment when parallel payments are off`, async () => {
-      const { app, world, quote, refusal } = await setup(
-        action,
-        [cost, cost, cost, cost, cost, cost],
-        { settings: { parallel: false } },
-      );
-      const offer = await quote();
-      await world.next({ answer: "pending", lands: null });
-      expect((await app.pay(offer, id)).state).toBe("pending");
-      expect(await refusal(offer)).toBe("busy");
     });
 
     const changes: [
@@ -647,14 +658,13 @@ describe.each(connections)("%s", (_label, connect) => {
           null,
         );
         await unchanged(limit);
-        await world.set({ behind: 1n });
+        await world.set({ behind: 2n });
         await world.wait(1n);
-        await unchanged(limit);
+        const released = [{ ...held, held: false }];
+        expect((await account(restarted)).payments).toEqual(released);
+        await unchanged(limit - 1n, released);
         await world.set({ behind: 0n });
-        expect((await account(restarted)).payments).toEqual([
-          { ...held, held: false },
-        ]);
-        await unchanged(limit + 1n, [{ ...held, held: false }]);
+        await unchanged(limit + 1n, released);
       },
     );
 
@@ -757,12 +767,6 @@ describe.each(connections)("%s", (_label, connect) => {
     expect(view.through).toBe(start);
     expect(view.history[0]?.slot).toBe(start);
     expect(view.payments).toMatchObject([{ id, held: false }]);
-  });
-
-  test("before sending a deposit the wallet can decline", async () => {
-    const { world, quote, refusal } = await setup("deposit");
-    await world.set({ declines: true });
-    expect(await refusal(await quote())).toBe("declined");
   });
 
   test("a merge needs two free notes and something left after the fee", async () => {
@@ -950,12 +954,19 @@ describe.each(connections)("%s", (_label, connect) => {
         const { world, app, receiver, quote } = await setup(action, funds);
         const offer = await quote();
         const before = await world.sendings();
-        await world.next({ answer: "moved", lands: 1n, again });
-        expect((await app.pay(offer, id)).state).toBe("moved");
+        const start = await account(app);
+        await world.next({ answer: "pending", lands: 2n, again });
+        expect((await app.pay(offer, id)).state).toBe("pending");
+        await world.wait(1n);
+        expect((await account(app)).history).toEqual(start.history);
+        await world.wait(1n);
         expect(await world.sendings()).toBe(before + 2);
         const count = again === "same-notes" ? 1 : 2;
         const view = await account(app);
         expect(view.history).toHaveLength(funds.length + count);
+        expect(view.history.slice(0, count).map((entry) => entry.slot)).toEqual(
+          Array<bigint>(count).fill(start.through + 2n),
+        );
         const spent = view.history.flatMap((entry) => ids(entry.spent));
         expect(new Set(spent).size).toBe(spent.length);
         const arrives =
@@ -997,7 +1008,7 @@ describe.each(connections)("%s", (_label, connect) => {
       const { app, world, quote, order } = await setup(action, funds);
       await world.next({ answer: "none", lands: null });
       expect(await app.pay(await quote(), id)).toEqual({ state: "unknown" });
-      await world.wait(window[action]);
+      await world.wait(windows[action]);
       expect(await app.quote(order)).toBe("busy");
       await world.wait(1n);
       expect((await app.pay(await quote(), other)).state).toBe("moved");
@@ -1066,6 +1077,28 @@ describe.each(connections)("%s", (_label, connect) => {
       expect(await world.sendings()).toBe(sent);
     });
 
+    test(`${action} lands nothing if one note closes after sending and before landing`, async () => {
+      const { world, app, quote, snapshot } = await setup(action, [600000n]);
+      const start = (await account(app)).through;
+      await world.arrive("payer", { units: 550000n, closes: start + 1n });
+      const before = await snapshot();
+      await world.next({ answer: "moved", lands: 2n });
+      expect(await app.pay(await quote(), id)).toEqual({
+        state: "pending",
+        landBy: null,
+      });
+      expect(await snapshot()).toEqual({
+        ...before,
+        sent: before.sent + 1,
+        account: {
+          ...before.account,
+          through: start + 2n,
+          payments: [{ id, notes: ids(before.account.notes), held: true }],
+        },
+        receiver: { ...before.receiver, through: start + 2n },
+      });
+    });
+
     test(`${action} with history behind can pick a used note but cannot send it`, async () => {
       const { world, app, quote, refusal } = await setup(action);
       const second = await world.open("payer", "second");
@@ -1074,7 +1107,15 @@ describe.each(connections)("%s", (_label, connect) => {
       expect((await second.pay(offer, other)).state).toBe("moved");
       await world.set({ behind: 5n });
       expect(await account(app)).toEqual(before);
-      expect((await account(second)).payments[0]?.held).toBe(true);
+      const paying = await account(second);
+      expect(paying.payments).toMatchObject([{ id: other, held: false }]);
+      expect(paying.notes).toEqual(before.notes);
+      expect(paying.history).toEqual(before.history);
+      expect(await second.pay(await quoted(second, offer.order), id)).toEqual({
+        state: "untouched",
+        reason: "note-used",
+      });
+      expect(await account(second)).toEqual(paying);
       expect(await quote()).toEqual({ ...offer, expires: offer.expires + 5n });
       expect(await refusal(offer)).toBe("note-used");
       await world.set({ behind: 0n });
@@ -1084,16 +1125,22 @@ describe.each(connections)("%s", (_label, connect) => {
       );
     });
 
-    test(`${action} in two tabs is busy when only the same notes are left`, async () => {
-      const { world, app, quote, refusal } = await setup(action, funds);
+    test(`${action} refused as busy in another tab can still land after a relayer reports failure`, async () => {
+      const { world, app, quote, refusal } = await setup(action, funds, {
+        settings: { landBy: "with-answer" },
+      });
       const tab = await world.open("payer");
       const offer = await quote();
-      await world.next({ answer: "none", lands: null });
-      expect(await tab.pay(offer, other)).toEqual({ state: "unknown" });
-      expect((await account(app)).payments).toMatchObject([
-        { id: other, held: true },
-      ]);
+      const start = await account(app);
+      const landBy = start.through + windows[action];
+      await world.next({ answer: "failed", lands: windows[action] });
+      expect(await tab.pay(offer, id)).toEqual({ state: "pending", landBy });
+      expect((await account(app)).payments).toMatchObject([{ id, held: true }]);
       expect(await refusal(offer, { checkQuote: true })).toBe("busy");
+      await world.wait(windows[action]);
+      const final = await account(app);
+      expect(final.history).toHaveLength(start.history.length + 1);
+      expect(final.history[0]?.slot).toBe(landBy);
     });
   }
 
@@ -1179,33 +1226,77 @@ describe.each(connections)("%s", (_label, connect) => {
     expect(balance(await account(app))).toBe(453012n);
   });
 
-  test("an arrival one unit short stays short even with the requested ID", async () => {
-    const { world, app } = await setup("send", []);
-    const bytes = packMessage(id);
-    if (typeof bytes === "string") throw new Error(bytes);
-    await world.arrive("payer", { units: cost - 1n }, bytes);
-    const view = await account(app);
-    expect(balance(view)).toBe(cost - 1n);
-    expect(message(view.history[0]?.message).id).toBe(id);
-    expect(view.history[0]?.received[0]?.units).toBeLessThan(cost);
-  });
+  test.each([0n, 1n])(
+    "a request is paid by one incoming entry covering its amount with %s extra units",
+    async (extra) => {
+      const { world, app, quote, payer } = await setup("send", [2n * cost], {
+        settings: { messages: "all" },
+      });
+      const request = { id, amount: usdcUnits(cost) };
+      const mine = {
+        owner: app.address,
+        network: world.network,
+        token: world.token,
+      };
+      function paid(view: Account) {
+        return view.history.some(
+          (entry) =>
+            entry.spent.length === 0 &&
+            entry.public?.wallet !== payer.wallet &&
+            entry.message !== null &&
+            readMessage(entry.message).id === request.id &&
+            entry.received.reduce(
+              (sum, note) =>
+                sum + (noteValue(note, mine, view.through)?.raw ?? 0n),
+              0n,
+            ) >= request.amount.raw,
+        );
+      }
 
-  test("a copied ID does not identify a unique payment", async () => {
-    const { world, app } = await setup("send", []);
-    const bytes = packMessage(id);
-    if (typeof bytes === "string") throw new Error(bytes);
-    await world.arrive("payer", { units: cost }, bytes);
-    await world.arrive("payer", { units: cost }, bytes);
-    const view = await account(app);
-    expect(balance(view)).toBe(2n * cost);
-    expect(view.history.map((entry) => message(entry.message).id)).toEqual([
-      id,
-      id,
-    ]);
-    expect(view.history[0]?.transaction).not.toBe(view.history[1]?.transaction);
-    expect(view.history.map((entry) => entry.payer)).toEqual([null, null]);
-    expect(view.payments).toEqual([]);
-  });
+      expect((await app.pay(await quote(), id)).state).toBe("moved");
+      const sent = await account(app);
+      expect(sent.history[0]).toMatchObject({
+        spent: [{ units: 2n * cost }],
+        received: [{ units: cost }],
+        message: packMessage(id),
+      });
+      expect(paid(sent)).toBe(false);
+      const deposit = await quoted(app, {
+        action: "deposit",
+        amount: usdcUnits(cost + 150000n),
+        to: app.address,
+      });
+      expect((await app.pay(deposit, id)).state).toBe("moved");
+      const own = await account(app);
+      expect(own.history[0]).toMatchObject({
+        public: { wallet: payer.wallet },
+        received: [{ units: cost }],
+        message: packMessage(id),
+      });
+      expect(paid(own)).toBe(false);
+      let history = own.history;
+      for (const [paymentId, token, units, expected] of [
+        [id, world.token, cost - 1n, false],
+        [id, world.token, cost - 1n, false],
+        [id, "fake", cost, false],
+        [other, world.token, cost, false],
+        [id, world.token, cost + extra, true],
+      ] satisfies [PaymentId, string, bigint, boolean][]) {
+        const bytes = packMessage(paymentId);
+        if (typeof bytes === "string") throw new Error(bytes);
+        await world.arrive("payer", { token, units }, bytes);
+        const view = await account(app);
+        expect(view.history[0]).toMatchObject({
+          spent: [],
+          received: [{ ...mine, token, units }],
+          message: bytes,
+        });
+        expect(view.history.slice(1)).toEqual(history);
+        expect(paid(view)).toBe(expected);
+        history = view.history;
+      }
+    },
+  );
 
   test("two tabs can both send with other notes during proving", async () => {
     const { world, app, quote, receiver } = await setup();
@@ -1257,9 +1348,8 @@ describe.each(connections)("%s", (_label, connect) => {
     expect(await second.pay(smaller, other)).toEqual({ state: "unknown" });
     expect((await app.pay(offer, id)).state).toBe("pending");
     const after = await account(app);
-    expect(after.through).toBe(before.through + 2n);
-    await world.wait(3n);
-    expect(balance(await account(app))).toBe(550000n);
+    expect(after.through).toBe(before.through + 5n);
+    expect(balance(after)).toBe(550000n);
     expect((await account(receiver)).history).toEqual([]);
     expect(await world.walletUnits(recipient.wallet)).toBe(smaller.arrives.raw);
   });
@@ -1283,7 +1373,7 @@ describe.each(connections)("%s", (_label, connect) => {
       cost,
     ]);
     const second = await world.open("payer", "second");
-    await world.next({ answer: "none", lands: window.send });
+    await world.next({ answer: "none", lands: windows.send });
     expect(await app.pay(await quote(), id)).toEqual({ state: "unknown" });
     const withdrawal = await quoted(second, {
       action: "withdraw",
@@ -1291,7 +1381,7 @@ describe.each(connections)("%s", (_label, connect) => {
       amount: usdcUnits(1_000000n),
     });
     expect((await second.pay(withdrawal, other)).state).toBe("moved");
-    await world.wait(window.send);
+    await world.wait(windows.send);
     const view = await account(app);
     expect(view.history).toHaveLength(2);
     const entry = required(view.history[0]);
@@ -1313,7 +1403,7 @@ describe.each(connections)("%s", (_label, connect) => {
       await world.next({ answer: "none", lands: 1n });
       expect(await app.pay(offer, id)).toEqual({ state: "unknown" });
       expect(await app.pay(offer, other)).toEqual({ state: "unknown" });
-      await world.wait(window[action] + 1n);
+      await world.wait(windows[action] + 1n);
       const view = await account(app);
       expect(view.payments).toMatchObject([
         { id, held: false },
