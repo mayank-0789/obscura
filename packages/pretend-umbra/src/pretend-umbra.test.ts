@@ -807,7 +807,7 @@ test.each(mistakes)(
   },
 );
 
-test.each(["kind", "wallet", "amount"])(
+test.each(["kind", "wallet", "amount", "arrival"])(
   "the withdrawal app ignores a final entry with different %s",
   async (difference) => {
     const { world, app, payer, order } = await setup({ landBy: "before" });
@@ -819,7 +819,9 @@ test.each(["kind", "wallet", "amount"])(
         ? order("send")
         : difference === "wallet"
           ? { ...order("withdraw"), to: payer.wallet }
-          : order("withdraw", 900000n);
+          : order("withdraw", difference === "amount" ? 900000n : 1_000000n);
+    if (difference === "arrival")
+      await world.set({ terms: { withdraw: { rate: 40n } } });
     await submit(other, different);
     expect(await resolve(app, pending, withdrew)).toBe("unresolved");
     await world.wait(windows.withdraw + spendQuoteLifetime);
@@ -937,6 +939,20 @@ test.each(["before", "never"] satisfies Settings["landBy"][])(
       expect(await resolve(app, attempt, withdrew)).toBe("unresolved");
   },
 );
+
+test("an equal withdrawal sharing one of two notes stays unresolved", async () => {
+  const ctx = await setup({ landBy: "before", picks: "largest" }, [
+    600000n,
+    550000n,
+  ]);
+  const { app, world, order } = ctx;
+  await world.next({ answer: "none", lands: null });
+  const attempt = await submit(app, order("withdraw"));
+  await world.arrive("payer", { units: 575000n });
+  await submit(await world.open("payer", "second"), order("withdraw"));
+  expect(await received(ctx, "withdraw")).toBe(attempt.quote.arrives.raw);
+  expect(await resolve(app, attempt, withdrew)).toBe("unresolved");
+});
 
 test.each(["earlier", "later"])(
   "an equal withdrawal on another computer %s than the landing window permits retry",

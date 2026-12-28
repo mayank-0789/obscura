@@ -338,11 +338,14 @@ describe.each(connections)("%s", (_label, connect) => {
     },
   );
 
-  test.each(actions)(
-    "the payer reads 44 bytes of a %s message and private receivers read it all",
-    async (action) => {
+  test.each([
+    ...actions.map((action) => [action, "all"] as const),
+    ["send", "sends"] as const,
+  ])(
+    "the payer reads 44 bytes of a %s message with messages %s and private receivers read it all",
+    async (action, messages) => {
       const { app, receiver, quote } = await setup(action, [cost, cost], {
-        settings: { messages: "all" },
+        settings: { messages },
       });
       const text = "é".repeat(56);
       expect((await app.pay(await quote(), id, text)).state).toBe("moved");
