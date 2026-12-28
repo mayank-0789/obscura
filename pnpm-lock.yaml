@@ -216,6 +216,15 @@ importers:
         specifier: 8.7.0
         version: 8.7.0(typescript@7.1.2)
 
+  packages/pretend-umbra:
+    dependencies:
+      '@obscura/money':
+        specifier: workspace:*
+        version: link:../money
+      '@obscura/umbra':
+        specifier: workspace:*
+        version: link:../umbra
+
   packages/umbra:
     dependencies:
       '@obscura/money':
