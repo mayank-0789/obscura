@@ -30,15 +30,19 @@ type Request = Readonly<
   )
 >;
 
+export type PaymentQuote = Readonly<{
+  ok: true;
+  amount: Usdc;
+  leaves: Usdc;
+  fees: Usdc;
+  protocolFee: Usdc;
+  relayerFee: Usdc;
+  arrives: Usdc;
+  left: Usdc;
+}>;
+
 type Payment =
-  | {
-      ok: true;
-      leaves: Usdc;
-      protocolFee: Usdc;
-      relayerFee: Usdc;
-      arrives: Usdc;
-      left: Usdc;
-    }
+  | PaymentQuote
   | {
       ok: false;
       reason:
@@ -106,7 +110,9 @@ export function payment(request: Request): Payment {
   const leaves = add(amount, extra);
   return {
     ok: true,
+    amount,
     leaves,
+    fees: add(protocolFee, relayerFee),
     protocolFee,
     relayerFee,
     arrives,

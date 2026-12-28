@@ -7,6 +7,7 @@ import {
   formatUsdc,
   parseUsdc,
   payment,
+  type PaymentQuote,
   type Terms,
   type Usdc,
   usdcUnits,
@@ -136,15 +137,18 @@ function outcome(result: ReturnType<typeof payment>) {
 }
 
 function success(
+  amount: bigint,
   leaves: bigint,
   protocolFee: bigint,
   relayerFee: bigint,
   arrives: bigint,
   left: bigint,
-) {
+): PaymentQuote {
   return {
     ok: true,
+    amount: usdcUnits(amount),
     leaves: usdcUnits(leaves),
+    fees: usdcUnits(protocolFee + relayerFee),
     protocolFee: usdcUnits(protocolFee),
     relayerFee: usdcUnits(relayerFee),
     arrives: usdcUnits(arrives),
@@ -162,26 +166,30 @@ test("deposit terms exclude rates and only ok is readable before narrowing", () 
 
 test("depositing 100 from 100 delivers 99.85 after the relayer fee", () => {
   expect(deposit(100_000000n, terms(30n, 150000n), 150000n)).toEqual(
-    success(100_000000n, 0n, 150000n, 99_850000n, 0n),
+    success(100_000000n, 100_000000n, 0n, 150000n, 99_850000n, 0n),
   );
 });
 
 test("sending 100 from 150 includes the protocol fee and adds the relayer fee", () => {
   expect(spend("send", 100_000000n, 150_000000n, terms(10n, 150000n))).toEqual(
-    success(100_150000n, 100000n, 150000n, 99_900000n, 49_850000n),
+    success(100_000000n, 100_150000n, 100000n, 150000n, 99_900000n, 49_850000n),
   );
 });
 
 test("withdrawing 100 from 150 delivers 99.70", () => {
   expect(
     spend("withdraw", 100_000000n, 150_000000n, terms(30n, 150000n)),
-  ).toEqual(success(100_150000n, 300000n, 150000n, 99_700000n, 49_850000n));
+  ).toEqual(
+    success(100_000000n, 100_150000n, 300000n, 150000n, 99_700000n, 49_850000n),
+  );
 });
 
 test("withdrawing 50 from 80 leaves 29.85", () => {
   expect(
     spend("withdraw", 50_000000n, 80_000000n, terms(30n, 150000n)),
-  ).toEqual(success(50_150000n, 150000n, 150000n, 49_850000n, 29_850000n));
+  ).toEqual(
+    success(50_000000n, 50_150000n, 150000n, 150000n, 49_850000n, 29_850000n),
+  );
 });
 
 function roundedFee(amount: bigint, rate: bigint) {
@@ -208,7 +216,7 @@ function reference(request: Request) {
     if (net <= 0n || net < request.withdrawal.minimum.raw)
       return { ok: false, reason: "stuck" };
   }
-  return success(leaves, fee, relayer, arrives, balance - leaves);
+  return success(amount, leaves, fee, relayer, arrives, balance - leaves);
 }
 
 const small = fc.bigInt({ min: 0n, max: 1000n });
@@ -242,6 +250,9 @@ test("every action returns all amounts or the first refusal across the unsigned 
       const result = payment(request);
       expect(result).toStrictEqual(reference(request));
       seen.add(result.ok ? request.action : result.reason);
+      if (!result.ok) return;
+      expect(result.amount).toEqual(request.amount);
+      expect(result.leaves.raw).toBe(result.arrives.raw + result.fees.raw);
     }),
     { numRuns: 10000 },
   );
@@ -381,9 +392,9 @@ test.each([10n, 30n, 9999n])(
   (rate) => {
     const policy = terms(rate);
     const fee = roundedFee(maxUnits, rate);
-    const expected = success(maxUnits, fee, 0n, maxUnits - fee, 0n);
+    const expected = success(maxUnits, maxUnits, fee, 0n, maxUnits - fee, 0n);
     expect(deposit(maxUnits, policy)).toEqual(
-      success(maxUnits, 0n, 0n, maxUnits, 0n),
+      success(maxUnits, maxUnits, 0n, 0n, maxUnits, 0n),
     );
     expect(spend("send", maxUnits, maxUnits, policy)).toEqual(expected);
     expect(spend("withdraw", maxUnits, maxUnits, policy)).toEqual(expected);

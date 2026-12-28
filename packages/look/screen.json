@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["es2024", "dom"],
+    "types": [],
+    "jsx": "react-jsx",
+    "jsxImportSource": "@obscura/look",
+    "noUncheckedSideEffectImports": false
+  }
+}

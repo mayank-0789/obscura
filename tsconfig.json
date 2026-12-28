@@ -17,5 +17,5 @@
     "isolatedModules": true,
     "erasableSyntaxOnly": true
   },
-  "exclude": ["tools/workflow"]
+  "exclude": ["tools/workflow", "packages/look", "apps"]
 }

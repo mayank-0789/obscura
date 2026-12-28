@@ -1,11 +1,21 @@
 {
   "options": { "typeAware": true },
-  "plugins": ["typescript", "unicorn", "oxc", "import", "promise", "vitest"],
+  "plugins": [
+    "typescript",
+    "unicorn",
+    "oxc",
+    "import",
+    "promise",
+    "vitest",
+    "react",
+    "jsx-a11y"
+  ],
   "categories": {
     "correctness": "error",
     "suspicious": "error"
   },
   "rules": {
+    "react/react-in-jsx-scope": "off",
     "typescript/no-explicit-any": "error",
     "typescript/no-unsafe-argument": "error",
     "typescript/no-unsafe-assignment": "error",
@@ -59,6 +69,60 @@
                 "group": ["@solana/*"],
                 "importNames": ["decimalFixedPointToNumber"]
               }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["packages/look/src/look.tsx"],
+      "rules": {
+        "import/no-unassigned-import": ["error", { "allow": ["./look.css"] }]
+      }
+    },
+    {
+      "files": ["apps/**/*.{ts,tsx}", "packages/look/page/**/*.{ts,tsx}"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              "vitest",
+              "node:test",
+              {
+                "name": "react",
+                "importNames": ["createElement", "cloneElement", "default"]
+              },
+              "react/jsx-runtime",
+              "react/jsx-dev-runtime",
+              "@obscura/look/jsx-runtime",
+              "react-dom",
+              "react-dom/client"
+            ],
+            "patterns": [
+              {
+                "group": ["@solana/*"],
+                "importNames": ["decimalFixedPointToNumber"]
+              },
+              { "regex": "\\.css(\\?.*)?$" }
+            ]
+          }
+        ],
+        "no-restricted-globals": [
+          "error",
+          { "globals": ["document"], "checkGlobalObject": true }
+        ],
+        "no-warning-comments": [
+          "error",
+          {
+            "location": "anywhere",
+            "terms": [
+              "jsxImportSource",
+              "jsxRuntime",
+              "jsx",
+              "@ts-",
+              "oxlint-disable",
+              "eslint-disable"
             ]
           }
         ]
