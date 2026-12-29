@@ -12,7 +12,7 @@ import {
   Status,
   Title,
 } from "@obscura/look";
-import { isSafe, type WalletState, watchWallets } from "@obscura/safe-page";
+import { isSafe, type RoomState, watchRoom } from "@obscura/safe-page";
 import { type ReactNode, useState, useSyncExternalStore } from "react";
 
 function reload() {
@@ -97,18 +97,54 @@ function Asking({ wallet, cancel }: { wallet: string; cancel: () => void }) {
   );
 }
 
-function Connected({
-  address,
-  cancel,
-}: {
-  address: string;
-  cancel: () => void;
-}) {
+type Room = ReturnType<typeof watchRoom>;
+type Screen<S extends RoomState["step"]> = {
+  state: Extract<RoomState, { step: S }>;
+  room: Room;
+};
+
+function Connected({ state, room }: Screen<"connected" | "shut">) {
+  const { address, wallet } = state;
   return (
     <>
       <Address>{address}</Address>
       <Say>Check that it's the account you want to use here.</Say>
-      <Link onPress={cancel}>Use another wallet</Link>
+      <Note>
+        {wallet} will ask you to sign a message. It opens your test room and
+        moves no money. Only sign it on {location.host}.
+      </Note>
+      <Button onPress={room.open}>Open my room</Button>
+      <Link onPress={room.forget}>Use another wallet</Link>
+    </>
+  );
+}
+
+const time = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "long",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+function Open({ state, room }: Screen<"open">) {
+  const { before, closing } = state;
+  return (
+    <>
+      {closing && <Button onPress={room.stay}>Stay</Button>}
+      <Say>
+        {before === "nothing"
+          ? "Nothing is saved here for this wallet yet."
+          : before === "trouble"
+            ? "This browser can't read or save your data. If your disk is full, free up some space."
+            : `You last opened it here on ${time.format(before)}.`}
+      </Say>
+      <Note>
+        It locks when you close this page, switch wallets, or step away for 15
+        minutes.
+      </Note>
+      <Button quiet={closing} onPress={room.lock}>
+        Lock
+      </Button>
     </>
   );
 }
@@ -129,21 +165,35 @@ function Twins() {
   );
 }
 
-function message(state: WalletState) {
+const [arrival] = performance.getEntriesByType("navigation");
+const returned =
+  arrival instanceof PerformanceNavigationTiming && arrival.type !== "navigate";
+
+function message(state: RoomState) {
   if (state.step === "asking")
     return `${state.wallet} is asking if this page may see your address.`;
-  if (state.step !== "choose" || state.last === undefined) return "";
-  const { wallet, how } = state.last;
+  if (state.step === "signing") return `${state.wallet} is asking you to sign.`;
+  if (state.step === "open")
+    return state.closing && "Still here? Your room locks in a minute.";
+  const ended = state.step === "choose" ? state.last : state;
+  if (ended === undefined)
+    return returned && "If your room was open, it's locked now.";
+  if (!("how" in ended)) return "";
+  const { wallet, how } = ended;
+  const verb = state.step === "choose" ? "connect" : "sign";
   return {
     declined: `You said no in ${wallet}, or closed it. Nothing moved.`,
-    failed: `${wallet} didn't connect. If you didn't say no, open it and check that it's ready, then try again.`,
+    failed: `${wallet} didn't ${verb}. If you didn't say no, open it and check that it's ready, then try again.`,
     switched: `You switched accounts in ${wallet}. Choose it again.`,
     disconnected: `${wallet} disconnected.`,
+    "not-yours":
+      "That answer came from another account or wallet. Turn off your other wallets, then load this page again. Hardware wallets don't work here yet.",
+    busy: "Your room is open in another tab. Close that tab, then try again.",
   }[how];
 }
 
-function Wallets({ store }: { store: ReturnType<typeof watchWallets> }) {
-  const state = useSyncExternalStore(store.subscribe, store.state);
+function App({ room }: { room: Room }) {
+  const state = useSyncExternalStore(room.subscribe, room.state);
   const [missing, setMissing] = useState(false);
 
   const canGoBack =
@@ -160,43 +210,61 @@ function Wallets({ store }: { store: ReturnType<typeof watchWallets> }) {
         body = (
           <Choose
             wallets={state.wallets}
-            choose={store.choose}
+            choose={room.choose}
             missing={() => setMissing(true)}
           />
         );
       }
       break;
     case "asking":
+    case "signing":
       title = `Look for ${state.wallet}`;
-      body = <Asking wallet={state.wallet} cancel={store.cancel} />;
+      body = (
+        <Asking
+          wallet={state.wallet}
+          cancel={state.step === "asking" ? room.forget : room.cancel}
+        />
+      );
       break;
     case "connected":
+    case "shut":
       title = `${state.wallet} is connected`;
-      body = <Connected address={state.address} cancel={store.cancel} />;
+      body = <Connected state={state} room={room} />;
+      break;
+    case "open":
+      title = "Your room is open";
+      body = <Open state={state} room={room} />;
+      break;
+    case "locked":
+      title = "Your room is locked";
       break;
     case "twins":
       title = `Two extensions call themselves ${state.wallet}`;
       body = <Twins />;
       break;
   }
+  const open = state.step === "open";
   return (
-    <>
+    <House place={open ? "room" : "street"}>
       {canGoBack && <Back onPress={() => setMissing(false)} />}
-      <Title key={title} size="headline">
+      <Title key={title} size={open ? "title" : "headline"}>
         {title}
       </Title>
-      <Status waiting={state.step === "asking"}>
+      <Status waiting={state.step === "asking" || state.step === "signing"}>
         {!canGoBack && message(state)}
       </Status>
       {body}
-    </>
+    </House>
   );
 }
 
-const store = (await isSafe()) ? watchWallets() : undefined;
-if (store !== undefined) addEventListener("pagehide", store.cancel);
+const room = (await isSafe()) ? watchRoom() : undefined;
 mount(
-  <House place="street">
-    {store === undefined ? <Unsafe /> : <Wallets store={store} />}
-  </House>,
+  room === undefined ? (
+    <House place="street">
+      <Unsafe />
+    </House>
+  ) : (
+    <App room={room} />
+  ),
 );

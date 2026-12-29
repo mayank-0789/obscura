@@ -1,4 +1,5 @@
 import { getWallets, type Wallets } from "@wallet-standard/app";
+import { isFrom, keyOf } from "./signature.ts";
 
 type Ending = "declined" | "failed" | "switched" | "disconnected";
 type Last = { wallet: string; how: Ending };
@@ -10,15 +11,16 @@ export type WalletState =
 
 type Wallet = ReturnType<Wallets["get"]>[number];
 type Change = () => void;
+type Input = { account: Wallet["accounts"][number]; message: Uint8Array };
 type Usable = Wallet & {
   features: {
     "standard:connect": { connect(): Promise<Pick<Wallet, "accounts">> };
     "standard:events": { on(event: "change", listener: Change): () => void };
+    "solana:signMessage": { signMessage: (input: Input) => Promise<unknown> };
   };
 };
 
 const names = ["Phantom", "Backpack", "Solflare"];
-const base58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 function attempt<T>(read: () => T) {
   try {
@@ -31,22 +33,35 @@ function attempt<T>(read: () => T) {
 const field = (obj: unknown, key: string): unknown =>
   typeof obj === "object" && obj !== null ? Reflect.get(obj, key) : undefined;
 
-const usable = (wallet: Wallet): wallet is Usable =>
-  typeof field(wallet.features["standard:connect"], "connect") === "function" &&
-  typeof field(wallet.features["standard:events"], "on") === "function";
+const refusal = (error: unknown) =>
+  attempt(() => field(error, "code")) === 4001 ? "declined" : "failed";
+
+const usable = (wallet: Wallet): wallet is Usable => {
+  const { features } = wallet;
+  return (
+    typeof field(features["standard:connect"], "connect") === "function" &&
+    typeof field(features["standard:events"], "on") === "function" &&
+    typeof field(features["solana:signMessage"], "signMessage") === "function"
+  );
+};
 
 const solana = ({ chains }: Pick<Wallet, "chains">) =>
   chains.some((chain) => chain.startsWith("solana:"));
 
-function addressOf(wallet: Wallet | undefined) {
-  const value = attempt(() => wallet?.accounts.find(solana)?.address);
-  return typeof value === "string" && base58.test(value) ? value : undefined;
+function live(wallet: Wallet | undefined) {
+  return attempt(() => {
+    const account = wallet?.accounts.find(solana);
+    if (account === undefined) return undefined;
+    const { address } = account;
+    return typeof address === "string" && keyOf(address) !== undefined
+      ? { account, address }
+      : undefined;
+  });
 }
 
-export function watchWallets() {
+export function watchWallets(changed: () => void) {
   const registry = getWallets();
   let entries = new Map<string, Usable | undefined>();
-  const listeners = new Set<() => void>();
   let wallets: string[] = [];
   let current: WalletState = { step: "choose", wallets };
   const state = () => current;
@@ -57,7 +72,7 @@ export function watchWallets() {
     const remove = off;
     off = unsubscribe;
     if (remove !== undefined) attempt(remove);
-    for (const listener of listeners) listener();
+    changed();
   }
 
   function finish(how?: Ending) {
@@ -92,11 +107,13 @@ export function watchWallets() {
   }
 
   function check() {
-    if (current.step !== "connected") return;
+    if (current.step !== "connected") return undefined;
     const connected = current;
-    const address = addressOf(entries.get(connected.wallet));
-    if (current === connected && address !== connected.address)
-      finish(address === undefined ? "disconnected" : "switched");
+    const held = live(entries.get(connected.wallet));
+    if (current !== connected) return undefined;
+    if (held?.address === connected.address) return held.account;
+    finish(held === undefined ? "disconnected" : "switched");
+    return undefined;
   }
 
   async function ask(name: string) {
@@ -106,15 +123,14 @@ export function watchWallets() {
     publish(request);
     if (current !== request) return;
     try {
-      const answer = await wallet.features["standard:connect"].connect();
+      const { accounts } = await wallet.features["standard:connect"].connect();
       if (current !== request) return;
-      const addresses = Array.from(answer.accounts, ({ address }) => address);
-      if (current !== request) return;
+      const addresses = accounts.map((account) => account.address);
       let connected: WalletState | undefined;
       const remove = wallet.features["standard:events"].on("change", () => {
         if (current === connected) check();
       });
-      const address = addressOf(wallet);
+      const address = live(wallet)?.address;
       const held = address !== undefined && addresses.includes(address);
       if (current === request && held && typeof remove === "function") {
         connected = { step: "connected", wallet: name, address };
@@ -124,9 +140,38 @@ export function watchWallets() {
         if (current === request) finish("failed");
       }
     } catch (error) {
-      if (current !== request) return;
-      const code = attempt(() => field(error, "code"));
-      if (current === request) finish(code === 4001 ? "declined" : "failed");
+      if (current === request) finish(refusal(error));
+    }
+  }
+
+  async function sign(message: Uint8Array<ArrayBuffer>) {
+    const connected = current;
+    let signature: Uint8Array<ArrayBuffer> | undefined;
+    try {
+      if (connected.step !== "connected") return "failed";
+      const wallet = entries.get(connected.wallet);
+      const account = check();
+      if (wallet === undefined || account === undefined) return "failed";
+      const result = await wallet.features["solana:signMessage"].signMessage({
+        account,
+        message: message.slice(),
+      });
+      const bytes = Array.isArray(result)
+        ? field(result[0], "signature")
+        : undefined;
+      if (!(bytes instanceof Uint8Array)) return "failed";
+      signature = new Uint8Array(bytes);
+      bytes.fill(0);
+      if (current === connected) {
+        const valid = await isFrom(connected.address, message, signature);
+        check();
+        if (current === connected && valid) return signature;
+      }
+      signature.fill(0);
+      return current === connected ? "not-yours" : "failed";
+    } catch (error) {
+      signature?.fill(0);
+      return refusal(error);
     }
   }
 
@@ -139,11 +184,9 @@ export function watchWallets() {
   });
   return {
     state,
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      return () => void listeners.delete(listener);
-    },
     choose: (wallet: string) => void ask(wallet),
     cancel: () => finish(),
+    check: () => void check(),
+    sign,
   };
 }

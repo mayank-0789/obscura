@@ -10,9 +10,21 @@ import {
   wide,
   withoutPictures,
 } from "./checks.ts";
-import { withWallets } from "./fake-wallets.ts";
+import { person, withWallets } from "./fake-wallets.ts";
 import { headers } from "./headers.ts";
 import { serve } from "./serve.ts";
+import {
+  ask,
+  askToSign,
+  button,
+  connect as connectWith,
+  openRoom,
+  press,
+  says,
+  title,
+  withClock,
+  words,
+} from "./steps.ts";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -37,6 +49,11 @@ afterAll(async () => {
 const first = "9fQ2nXbK5tRzYw7mVd3LpGcH8sJeAu4WkT6vNq1M3kL8";
 const second = "4Zw8hYtRpVn6KcQ2mXbD7sLfJ9gEaUuH3rNoWx5yPiTk";
 const phantom = { name: "Phantom" };
+const [owner, stranger] = [person(), person()];
+const signing = {
+  ...phantom,
+  keys: { [owner.address]: owner.key, [stranger.address]: stranger.key },
+};
 const backpack = { name: "Backpack" };
 type Kinds = Parameters<typeof withWallets>[1];
 
@@ -56,7 +73,7 @@ async function open(
   page.on("request", (request) => requests.push(request.url()));
   await prepare?.(page);
   await withWallets(page, kinds);
-  await page.clock.install();
+  await withClock(context);
   await page.goto(url);
   await page.getByRole("heading", { level: 1 }).waitFor();
   await use(page, requests);
@@ -70,30 +87,9 @@ async function open(
   ).toEqual([]);
 }
 
-const button = (page: Page, name: string) =>
-  page.getByRole("button", { name, exact: true });
-async function press(page: Page, name: string) {
-  await button(page, name).waitFor();
-  await page.clock.fastForward(500);
-  await button(page, name).click();
-}
-const title = (page: Page, name: string) =>
-  page.getByRole("heading", { level: 1, name, exact: true }).waitFor();
-const says = async (page: Page, line: string) =>
-  page.getByRole("status").getByText(line, { exact: true }).waitFor();
 const calls = async (page: Page) => page.evaluate(() => window.calls);
-const words = async (page: Page) =>
-  page.evaluate(() => document.body.innerText);
-
-async function ask(page: Page, name = "Phantom") {
-  await press(page, name);
-  await title(page, `Look for ${name}`);
-}
-async function connect(page: Page, address = first) {
-  await ask(page);
-  await page.evaluate((one) => window.fakes[0]?.answer(one), address);
-  await title(page, "Phantom is connected");
-}
+const connect = async (page: Page, address = first) =>
+  connectWith(page, address);
 
 test("a wallet connects after a click and a yes, and its address can be copied exactly", async () => {
   await open(
@@ -208,7 +204,7 @@ test("a wallet that says no by throwing is understood, and one that answers at o
 });
 
 test("a translated page keeps working", async () => {
-  await open([phantom], async (page) => {
+  await open([signing], async (page) => {
     const translate = async () =>
       page.evaluate(() => {
         const root = document.querySelector("#app");
@@ -233,6 +229,26 @@ test("a translated page keeps working", async () => {
     await page.evaluate(() => window.fakes[0]?.switchTo(null));
     await says(page, "Phantom disconnected.");
     expect(await button(page, "Phantom").count()).toBe(1);
+    await translate();
+    await connect(page, owner.address);
+    await translate();
+    await askToSign(page);
+    await translate();
+    await page.evaluate(async () => window.fakes[0]?.sign("another account"));
+    await title(page, "Phantom is connected");
+    await translate();
+    await askToSign(page);
+    await page.evaluate(async () => window.fakes[0]?.sign("yes"));
+    await title(page, "Your room is open");
+    await translate();
+    await page.clock.fastForward("14:01");
+    await says(page, "Still here? Your room locks in a minute.");
+    await translate();
+    await press(page, "Stay");
+    await button(page, "Stay").waitFor({ state: "detached" });
+    await translate();
+    await press(page, "Lock");
+    await title(page, "Which wallet is yours?");
   });
 });
 
@@ -394,16 +410,19 @@ test("only the three wallets we test are listed, in one order, and only with wha
   );
 });
 
-test("a wallet without events is not listed, and next to a complete one with its name it counts as a second one", async () => {
-  const partial = { name: "Phantom", without: "standard:events" };
-  await open([partial], async (page) => {
-    await title(page, "You'll need a wallet first");
-  });
-  await open([partial, phantom], async (page) => {
-    await title(page, "Two extensions call themselves Phantom");
-    expect(await calls(page)).toEqual([]);
-  });
-});
+test.each(["standard:events", "solana:signMessage"])(
+  "a wallet without %s is not listed, and next to a complete one with its name it counts as a second one",
+  async (without) => {
+    const partial = { name: "Phantom", without };
+    await open([partial], async (page) => {
+      await title(page, "You'll need a wallet first");
+    });
+    await open([partial, phantom], async (page) => {
+      await title(page, "Two extensions call themselves Phantom");
+      expect(await calls(page)).toEqual([]);
+    });
+  },
+);
 
 test("a wallet that leaves while it is asked is let go, and its late yes changes nothing", async () => {
   await open([phantom, backpack], async (page) => {
@@ -444,7 +463,7 @@ test.each([
 });
 
 test("the screen reader hears every change from one status that is always there, and the new title gets the focus", async () => {
-  await open([phantom], async (page) => {
+  await open([signing], async (page) => {
     const status = page.getByRole("status");
     await status.evaluate((node) => {
       node.setAttribute("data-same", "yes");
@@ -460,6 +479,10 @@ test("the screen reader hears every change from one status that is always there,
     expect(await focused()).toBe("Phantom is connected");
     await page.evaluate(() => window.fakes[0]?.switchTo(null));
     await title(page, "Which wallet is yours?");
+    await openRoom(page, owner.address);
+    expect(await focused()).toBe("Your room is open");
+    await page.clock.fastForward("14:01");
+    await says(page, "Still here? Your room locks in a minute.");
     expect(await status.getAttribute("data-same")).toBe("yes");
   });
 });
@@ -549,6 +572,41 @@ const screens: Record<string, readonly [Kinds, (page: Page) => Promise<void>]> =
     ],
     connected: [[phantom], async (page) => connect(page)],
     twins: [[phantom, phantom], async () => {}],
+    signing: [
+      [signing],
+      async (page) => {
+        await connect(page, owner.address);
+        await askToSign(page);
+      },
+    ],
+    "wrong account": [
+      [signing],
+      async (page) => {
+        await connect(page, owner.address);
+        await askToSign(page);
+        await page.evaluate(async () =>
+          window.fakes[0]?.sign("another account"),
+        );
+        await title(page, "Phantom is connected");
+      },
+    ],
+    open: [[signing], async (page) => openRoom(page, owner.address)],
+    closing: [
+      [signing],
+      async (page) => {
+        await openRoom(page, owner.address);
+        await page.clock.fastForward("14:01");
+        await button(page, "Stay").waitFor();
+      },
+    ],
+    locked: [
+      [signing],
+      async (page) => {
+        await openRoom(page, owner.address);
+        await press(page, "Lock");
+        await says(page, "If your room was open, it's locked now.");
+      },
+    ],
   };
 test.concurrent.each([
   [
@@ -598,7 +656,60 @@ test.concurrent.each([
       "Phantom is connected",
       first,
       "Check that it's the account you want to use here.",
+      "Phantom will ask you to sign a message. It opens your test room and moves no money. Only sign it on HOST.",
+      "Open my room",
       "Use another wallet",
+    ],
+  ],
+  [
+    "signing",
+    [
+      "Look for Phantom",
+      "Phantom is asking you to sign.",
+      "Cancel",
+      "I don't see it",
+    ],
+  ],
+  [
+    "wrong account",
+    [
+      "Phantom is connected",
+      "That answer came from another account or wallet. Turn off your other wallets, then load this page again. Hardware wallets don't work here yet.",
+      owner.address,
+      "Check that it's the account you want to use here.",
+      "Phantom will ask you to sign a message. It opens your test room and moves no money. Only sign it on HOST.",
+      "Open my room",
+      "Use another wallet",
+    ],
+  ],
+  [
+    "open",
+    [
+      "Your room is open",
+      "Nothing is saved here for this wallet yet.",
+      "It locks when you close this page, switch wallets, or step away for 15 minutes.",
+      "Lock",
+    ],
+  ],
+  [
+    "closing",
+    [
+      "Your room is open",
+      "Still here? Your room locks in a minute.",
+      "Stay",
+      "Nothing is saved here for this wallet yet.",
+      "It locks when you close this page, switch wallets, or step away for 15 minutes.",
+      "Lock",
+    ],
+  ],
+  [
+    "locked",
+    [
+      "Which wallet is yours?",
+      "If your room was open, it's locked now.",
+      "Phantom",
+      "Only you can move your money. We never hold it.",
+      "Mine isn't here",
     ],
   ],
   [
@@ -620,7 +731,10 @@ test.concurrent.each([
       async (page) => {
         await go(page);
         const text = await page.locator("main").innerText();
-        expect(text.split(/\n+/).filter((line) => line !== "")).toEqual(lines);
+        const { host } = new URL(site.url);
+        expect(text.split(/\n+/).filter((line) => line !== "")).toEqual(
+          lines.map((line) => line.replace("HOST", host)),
+        );
       },
       {},
       undefined,

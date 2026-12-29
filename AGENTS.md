@@ -39,7 +39,7 @@ Follow the [workflow map](tools/workflow/README.md).
 - Require strict isolation, CSP and Trusted Types on money origins.
 - Exclude third-party scripts, third-party telemetry and unsafe HTML.
 - Keep unlock material in memory.
-- Persist only authenticated ciphertext wrapped using a passkey PRF.
+- Persist only authenticated ciphertext. Its key comes from the unlock secret and is never stored. Wrap any copy of that secret using a passkey PRF.
 - Lock on wallet change or disconnect.
 - Never put vault data in web storage.
 - Keep credentials, seeds, unlock signatures, link and refund secrets out of source, fixtures, prompts, logs, errors, screenshots, commits and PRs.
