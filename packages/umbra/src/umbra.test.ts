@@ -124,14 +124,16 @@ const note: Note = {
   closes: null,
 };
 
-test.each([{}, { opens: 42n }, { closes: 43n }])(
-  "noteValue counts the usable note at slot 42 with %o",
-  (change) => {
-    expect(noteValue({ ...note, ...change }, mine, 42n)).toEqual(
-      usdcUnits(5_000000n),
-    );
-  },
-);
+test.each([
+  {},
+  { opens: 42n },
+  { closes: 43n },
+  { units: 18446744073709551614n },
+  { units: 18446744073709551615n },
+])("noteValue counts the usable note at slot 42 with %o", (change) => {
+  const counted = { ...note, ...change };
+  expect(noteValue(counted, mine, 42n)).toEqual(usdcUnits(counted.units));
+});
 
 test.each([
   { owner: "other" },
@@ -241,12 +243,62 @@ describe.each([...priced, merge])(
     test.each(amounts)("refuses %s one unit too low or too high", (field) => {
       const amount = example[field];
       for (const delta of [-1n, 1n]) {
-        const changed = { ...amount, raw: amount.raw + delta };
+        const changed = Object.assign({}, amount, { raw: amount.raw + delta });
         expect(
           quoteMatches({ ...example, [field]: changed }, order, rules),
         ).toBe(false);
       }
     });
+  },
+);
+
+test.each([...priced, merge])(
+  "quoteMatches refuses two wrong fees that add up for $order.action",
+  (example) => {
+    for (const unit of [-1n, 1n]) {
+      const offer = {
+        ...example,
+        protocolFee: Object.assign({}, example.protocolFee, {
+          raw: example.protocolFee.raw + unit,
+        }),
+        relayerFee: usdcUnits(example.relayerFee.raw - unit),
+      };
+      expect(quoteMatches(offer, example.order, rules)).toBe(false);
+    }
+  },
+);
+
+const tooLarge = 2n ** 64n;
+test.each([...priced, merge])(
+  "quoteMatches refuses amounts for $order.action that don't fit, and never throws",
+  (example) => {
+    for (const field of amounts)
+      for (const raw of [tooLarge, tooLarge ** 2n, -tooLarge])
+        expect(
+          quoteMatches(
+            {
+              ...example,
+              [field]: Object.assign({}, example[field], { raw }),
+            },
+            example.order,
+            rules,
+          ),
+        ).toBe(false);
+  },
+);
+
+test.each([-1n, 0n])(
+  "quoteMatches knows a balanced merge of the largest amount from one unit more (%s)",
+  (off) => {
+    const leaves = tooLarge + off;
+    const offer = {
+      ...merge,
+      leaves: Object.assign({}, merge.leaves, { raw: leaves }),
+      arrives: Object.assign({}, merge.arrives, {
+        raw: leaves - rules.merge.relayerFee.raw,
+      }),
+    };
+    expect(quoteMatches(offer, merge.order, rules)).toBe(off < 0n);
   },
 );
 
@@ -297,7 +349,7 @@ test.each([-1n, 0n, 1n])(
     const offer = {
       ...merge,
       leaves: usdcUnits(rules.merge.relayerFee.raw + arrives),
-      arrives: { ...merge.arrives, raw: arrives },
+      arrives: Object.assign({}, merge.arrives, { raw: arrives }),
     };
     expect(quoteMatches(offer, merge.order, rules)).toBe(arrives > 0n);
   },

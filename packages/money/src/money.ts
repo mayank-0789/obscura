@@ -11,7 +11,9 @@ import {
   subtractDecimalFixedPoint as subtract,
 } from "@solana/fixed-points";
 
-export type Usdc = DecimalFixedPoint<"unsigned", 64, 6>;
+type Units = DecimalFixedPoint<"unsigned", 64, 6>;
+/** The symbol half never exists. It makes `<`, `>` and `>=` on two amounts a type error. */
+export type Usdc = Units | (Units & symbol);
 
 export type Terms = Readonly<{
   rate: bigint;
@@ -53,7 +55,11 @@ type Payment =
         | "stuck";
     };
 
-export const usdcUnits = rawDecimalFixedPoint("unsigned", 64, 6);
+export const usdcUnits: (units: bigint) => Usdc = rawDecimalFixedPoint(
+  "unsigned",
+  64,
+  6,
+);
 const readUsdc = decimalFixedPoint("unsigned", 64, 6);
 const share = rawDecimalFixedPoint("unsigned", 64, 4);
 const zero = usdcUnits(0n);
@@ -61,7 +67,7 @@ const largest = usdcUnits(18446744073709551615n);
 const basisPoints = 10000n;
 
 export function parseUsdc(text: string): Usdc | null {
-  if (!/^\d*\.?\d{0,6}$/.test(text)) return null;
+  if (text.length > 40 || !/^\d*\.?\d{0,6}$/.test(text)) return null;
   try {
     return readUsdc(text);
   } catch {

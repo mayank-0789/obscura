@@ -44,12 +44,14 @@ test.each([
   ["007", 7000000n],
   ["18446744073709.551615", 18446744073709551615n],
   ["0018446744073709.551615", 18446744073709551615n],
+  ["1".padStart(40, "0"), 1_000000n],
 ])("reads %s as %s units", (text, raw) => {
   expect(parseUsdc(text)).toEqual(usdcUnits(raw));
 });
 
 test.each([
   "",
+  "1".padStart(41, "0"),
   ".",
   "abc",
   "1,000",

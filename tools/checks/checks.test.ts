@@ -60,6 +60,8 @@ const numberImport = (source: string) =>
   `import { decimalFixedPointToNumber as convert } from "${source}"; export { convert };`;
 const stringImport = (source: string) =>
   `import { decimalFixedPointToString as convert } from "${source}"; export { convert };`;
+const compared = (first: string, sign: string, second = first) =>
+  `import { usdcUnits } from "${resolve("packages/money/src/money.ts")}"; const [balance, price] = [usdcUnits(5n), usdcUnits(10n)]; export const enough = ${first.replace("$", "balance")} ${sign} ${second.replace("$", "price")};`;
 const imports = 'import { test, expect } from "vitest";\n';
 const passing = "test('works', () => expect(true).toBe(true));";
 const nodeTest =
@@ -140,6 +142,16 @@ test.concurrent.each([
         "const amount = amounts[0]; if (amount !== undefined) pay(amount);",
     },
   ],
+  ...(["<", ">", "<=", ">="] as const).map(
+    (sign) =>
+      [
+        `two amounts compared with ${sign}`,
+        "tsc",
+        "TS2469",
+        { "index.mts": compared("$", sign) },
+        { "index.mts": compared("$.raw", sign) },
+      ] as const,
+  ),
   [
     "an unknown type in a declaration file",
     "tsc",
