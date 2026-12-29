@@ -125,11 +125,15 @@ export interface Umbra {
 const paymentId =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
+export function isPaymentId(value: unknown): value is PaymentId {
+  return typeof value === "string" && paymentId.test(value);
+}
+
 export function packMessage(
   id: string,
   text = "",
 ): Uint8Array | "bad-id" | "message-too-long" {
-  if (!paymentId.test(id)) return "bad-id";
+  if (!isPaymentId(id)) return "bad-id";
   // Umbra carries at most 128 message bytes.
   const bytes = new Uint8Array(128);
   const { read, written } = new TextEncoder().encodeInto(
@@ -152,7 +156,7 @@ export function readMessage(
       byte.toString(16).padStart(2, "0"),
     ).join("");
   const candidate: PaymentId = `${hex(0, 4)}-${hex(4, 6)}-${hex(6, 8)}-${hex(8, 10)}-${hex(10, 16)}`;
-  const id = paymentId.test(candidate) ? candidate : null;
+  const id = isPaymentId(candidate) ? candidate : null;
   const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
   const text = decoder.decode(id === null ? bytes : bytes.subarray(16), {
     stream: true,

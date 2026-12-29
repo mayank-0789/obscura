@@ -668,6 +668,11 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
     async during(step: Step, act: Hook) {
       hooks[step].push(act);
     },
+    async forget() {
+      fates.length = 0;
+      hooks.proving.length = 0;
+      hooks.sent.length = 0;
+    },
     async set(changes: Changes) {
       const { terms: update, ...change } = structuredClone(changes);
       Object.assign(conditions, change);

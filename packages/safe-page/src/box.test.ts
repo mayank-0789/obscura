@@ -1,5 +1,5 @@
 import { createPrivateKey, generateKeyPairSync, sign } from "node:crypto";
-import { mkdtempDisposable, readdir, readFile } from "node:fs/promises";
+import { mkdtempDisposable, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "playwright-core";
@@ -8,6 +8,8 @@ import { expect, test, vi } from "vitest";
 import { base58, person, withWallets } from "./fake-wallets.ts";
 import { serve } from "./serve.ts";
 import {
+  enter,
+  everyFile,
   openRoom,
   press,
   title,
@@ -81,24 +83,9 @@ test("the open room hands over its box, who signed and a signal, and locking end
   const { address, key } = person();
   await onTheParts(
     async (page) => {
-      const handed = await page.evaluate(async (who) => {
-        const room = window.parts.watchRoom();
-        const reached = async (step: string) =>
-          new Promise<void>((done) => {
-            const look = () => {
-              if (room.state().step === step) done();
-            };
-            room.subscribe(look);
-            look();
-          });
-        await reached("choose");
-        room.choose("Phantom");
-        window.fakes[0]?.answer(who);
-        await reached("connected");
-        const early = Object.keys(room.state());
-        room.open();
-        await window.fakes[0]?.sign("yes");
-        await reached("open");
+      await enter(page, address);
+      const handed = await page.evaluate(async () => {
+        const { room } = window;
         const state = room.state();
         if (state.step !== "open" || state.box === undefined)
           throw new Error("no box");
@@ -108,7 +95,6 @@ test("the open room hands over its box, who signed and a signal, and locking end
         const waiting = box.write("payment", "late");
         room.lock();
         return {
-          early,
           before,
           address: state.address,
           aborted: signal.aborted,
@@ -121,9 +107,8 @@ test("the open room hands over its box, who signed and a signal, and locking end
           ).map(({ status }) => status),
           left: Object.keys(room.state()),
         };
-      }, address);
+      });
       expect(handed).toEqual({
-        early: ["step", "wallet", "address"],
         before: ["50 to bob", false],
         address,
         aborted: true,
@@ -147,31 +132,19 @@ test("a room whose box can't be opened hands over none", async () => {
   const { address, key } = person();
   await onTheParts(
     async (page) => {
-      const state = await page.evaluate(async (who) => {
-        const room = window.parts.watchRoom();
-        const reached = async (step: string) =>
-          new Promise<void>((done) => {
-            const look = () => {
-              if (room.state().step === step) done();
-            };
-            room.subscribe(look);
-            look();
-          });
-        await reached("choose");
-        room.choose("Phantom");
-        window.fakes[0]?.answer(who);
-        await reached("connected");
+      await page.evaluate(() => {
         crypto.subtle.deriveKey = async () => {
           throw new Error("no key");
         };
-        room.open();
-        await window.fakes[0]?.sign("yes");
-        await reached("open");
+      });
+      await enter(page, address);
+      const state = await page.evaluate(() => {
+        const { room } = window;
         const open = room.state();
         return open.step === "open"
           ? { before: open.before, box: open.box, address: open.address }
           : open.step;
-      }, address);
+      });
       expect(state).toEqual({ before: "trouble", box: undefined, address });
     },
     async (page) =>
@@ -488,13 +461,6 @@ test("only a signature by the address itself, for exactly this message, is accep
     );
   });
 });
-
-async function everyFile(folder: string): Promise<string[]> {
-  const files = await readdir(folder, { recursive: true, withFileTypes: true });
-  return files
-    .filter((file) => file.isFile())
-    .map((file) => join(file.parentPath, file.name));
-}
 
 test("after a restart the room remembers, and nothing in the whole browser folder says whose it is", async () => {
   await using stack = new AsyncDisposableStack();

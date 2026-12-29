@@ -74,7 +74,7 @@ Crash == /\ view # "locked" /\ crashes < Crashes /\ crashes' = crashes + 1
 Takeover == /\ view # "locked" /\ crashes < Crashes /\ crashes' = crashes + 1
             /\ view' = "locked" /\ late' = late \cup run /\ run' = {}
             /\ UNCHANGED <<tryVars, chain, um, listVars, strangers, floor, copy>>
-(* The app stops waiting. The request may still leave, and its answer is ignored. *)
+(* The app stops waiting. The request may still leave, and may still be answered. *)
 StopWaiting(i) == /\ view = "ready" /\ i \in run /\ st[i] \in {"proving", "sent"}
                   /\ run' = run \ {i} /\ late' = late \cup {i}
                   /\ UNCHANGED <<tryVars, chain, um, listVars, strangers, view, floor, crashes, copy>>
@@ -141,24 +141,28 @@ Refuse(i) == /\ i \in run \cup late /\ st[i] = "proving"
              /\ UNCHANGED <<n, order, by, note, since, chain, listVars, strangers, view, run, late,
                             floor, crashes, copy>>
 
-(* An answer only changes an entry that is still open. No answer is the second case. *)
+(* An answer only changes an entry that is still open, and never counts a landing
+   that counts for another one. No answer is the second case. *)
+Claimed(i) == {tx[k] : k \in {x \in T \ {i} : list[x] = "paid"}}
 Close(i, s, t) == IF list[i] \in Open
                     THEN list' = [list EXCEPT ![i] = s] /\ tx' = [tx EXCEPT ![i] = t]
                     ELSE UNCHANGED <<list, tx>>
 Answer(i) ==
-  /\ i \in run /\ run' = run \ {i}
+  /\ \/ i \in run
+     \/ i \in late /\ view = "ready" /\ run = {}
+  /\ run' = run \ {i} /\ late' = late \ {i}
   /\ \/ /\ st[i] = "refused" /\ Close(i, "gone", 0) /\ UNCHANGED due
         /\ floor' = IF Fault = "OldHistory" THEN floor ELSE Now
      \/ /\ st[i] = "sent" /\ UNCHANGED floor
         /\ \/ Close(i, "pending", 0)
               /\ due' = IF list[i] \in Open /\ LandBy # "never" THEN [due EXCEPT ![i] = Last] ELSE due
            \/ UNCHANGED <<list, tx, due>>
-           \/ i \in Landed /\ Close(i, "paid", i) /\ UNCHANGED due
-  /\ UNCHANGED <<tryVars, chain, um, known, strangers, view, late, crashes>>
+           \/ i \in Landed /\ (i \notin Claimed(i) \/ Fault = "LateTwice")
+              /\ Close(i, "paid", i) /\ UNCHANGED due
+  /\ UNCHANGED <<tryVars, chain, um, known, strangers, view, crashes>>
   /\ IF <<list, tx, due>>' = <<list, tx, due>> THEN UNCHANGED copy ELSE Remember
 
 (* ---------------- reading history and settling the list ---------------- *)
-Claimed(i) == {tx[k] : k \in {x \in T \ {i} : list[x] = "paid"}}
 Found(i, h) ==
   CASE Kind = "send" -> {i} \cap LandedBy(h)
     [] ByNotes       -> {j \in LandedBy(h) : /\ i \in known /\ note[j] = note[i]

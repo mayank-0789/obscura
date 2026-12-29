@@ -48,5 +48,6 @@ The operator runs `.claude/skills/ob-formal/run.sh "$TLA2TOOLS_JAR"` with a trus
 | BothPaid | counts one landing for two tries on one note | CountedOnce |
 | WhileWaiting | settles while a payment waits for its answer | CountedOnce |
 | Forgets | deletes paid entries | CountedOnce |
+| LateTwice | counts a late answer for money that already counts | CountedOnce |
 
 Two limits also have to fail NobodyPaidTwice: a second computer paying at the same time, and an older copy of both our list and Umbra's.

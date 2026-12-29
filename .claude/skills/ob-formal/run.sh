@@ -82,6 +82,7 @@ list_case PaidIsTrue 'Fault="NotesOnly"' "$home" 'Want="two"' "$during"
 list_case CountedOnce 'Fault="BothPaid"' "$home"
 list_case CountedOnce 'Fault="WhileWaiting"' "$home"
 list_case CountedOnce 'Fault="Forgets"' "$home" Tries=3
+list_case CountedOnce 'Fault="LateTwice"' "$home"
 
 # What no list can prevent.
 list_case NobodyPaidTwice "$during"

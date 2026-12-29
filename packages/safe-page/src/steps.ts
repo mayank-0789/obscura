@@ -1,3 +1,5 @@
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
 import type { BrowserContext, Page } from "playwright-core";
 import type { Answer } from "./fake-wallets.ts";
 
@@ -35,6 +37,35 @@ export async function openRoom(page: Page, address: string): Promise<void> {
   await askToSign(page);
   await answer(page);
   await title(page, "Your room is open");
+}
+
+/** Opens the room on the page with the parts, using the first fake wallet. */
+export const enter = async (page: Page, address: string): Promise<void> =>
+  page.evaluate(async (who) => {
+    const room = window.parts.watchRoom();
+    window.room = room;
+    const reached = async (step: string) =>
+      new Promise<void>((done) => {
+        const look = () => {
+          if (room.state().step === step) done();
+        };
+        room.subscribe(look);
+        look();
+      });
+    await reached("choose");
+    room.choose("Phantom");
+    window.fakes[0]?.answer(who);
+    await reached("connected");
+    room.open();
+    await window.fakes[0]?.sign("yes");
+    await reached("open");
+  }, address);
+
+export async function everyFile(folder: string): Promise<string[]> {
+  const files = await readdir(folder, { recursive: true, withFileTypes: true });
+  return files
+    .filter((file) => file.isFile())
+    .map((file) => join(file.parentPath, file.name));
 }
 
 export async function withClock(
@@ -113,6 +144,7 @@ export async function withTools(context: BrowserContext): Promise<void> {
 declare global {
   interface Window {
     arrival: PerformanceEntryList;
+    room: ReturnType<Window["parts"]["watchRoom"]>;
     tools: Tools;
   }
 }
