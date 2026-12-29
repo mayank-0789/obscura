@@ -139,10 +139,9 @@ class Rules(unittest.TestCase):
         self.assertFalse(rules("new Date(2030, 2, 1)", "date.test.ts"))
         self.assertIn("literal-date-in-code", rules('let u = "https://a"; new Date(2031, 3, 1)'))
         self.assertIn("date-in-comment", rules("// February 3, 2031"))
-        for focus in ("test('pays once', { fails: true }, run)", "test('pays once', {timeout: 5, only: true}, run)", "it.only.each(rows)(fn)", "test.fails('pays once', run)", "test.concurrent.fails.each(rows)(fn)"):
+        for focus in ("it.only.each(rows)(fn)", "test.fails('pays once', run)", "test.concurrent.fails.each(rows)(fn)"):
             self.assertIn("focused-test", rules(focus, "e2e/retry.ts"))
-        for honest in ("test.each(rows)('fails', run)", "expect(state).toEqual({ fails: 2, only: false })", "const rows = [{ name: 'a', fails: true }]",
-                       "test.each([{ name: 'a' }, { name: 'b', fails: true }])('%o', run)"):
+        for honest in ("test.each(rows)('fails', run)", "const rows = [{ name: 'a', fails: true }]"):
             self.assertNotIn("focused-test", rules(honest, "e2e/retry.ts"))
 
     def test_suppressions(self):

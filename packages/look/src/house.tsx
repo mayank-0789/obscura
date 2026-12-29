@@ -49,15 +49,22 @@ export function useWords<T extends HTMLElement>(
 
 type TextPart = string | TextPart[];
 
-function textPart(child: ReactNode): TextPart {
-  if (typeof child !== "object") return String(child);
-  return isValidElement<{ children?: ReactNode }>(child)
-    ? [child.key ?? "", Children.toArray(child.props.children).map(textPart)]
-    : [];
+function textParts(children: ReactNode) {
+  const parts: TextPart[] = [];
+  Children.forEach(children, (child) => {
+    parts.push(
+      isValidElement<{ children?: ReactNode }>(child)
+        ? [child.key ?? "", ...textParts(child.props.children)]
+        : typeof child === "object"
+          ? ""
+          : String(child),
+    );
+  });
+  return parts;
 }
 
 export function Words({ children }: { children: ReactNode }) {
-  const parts = Children.toArray(children).map(textPart);
+  const parts = textParts(children);
   if (parts.every((part) => part === "")) return null;
   return <span key={JSON.stringify(parts)}>{children}</span>;
 }

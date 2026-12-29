@@ -90,6 +90,7 @@ function expected(step: number, hidden: boolean) {
     note: [
       `${hidden ? secret : amount} in your ${even ? "room" : "balance"}`,
       `Sent ${hidden ? secret : amount}`,
+      `Moved ${hidden ? secret : amount}`,
     ],
     status: [`${name} has ${hidden ? secret : amount} now`],
     row: [`${name}Sketches${hidden ? secret : signed}`],

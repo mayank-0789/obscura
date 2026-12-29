@@ -252,6 +252,44 @@ test("its key can't be taken out, and once it's stopped it reads and writes noth
   });
 });
 
+test("a read that's stopped at any moment gives back nothing", async () => {
+  await onTheParts(async (page) => {
+    const results = await page.evaluate(async (bytes) => {
+      const box = await window.parts.openBox(
+        new Uint8Array(bytes),
+        new AbortController().signal,
+      );
+      await box.write("kept", 1);
+      let stop = new AbortController();
+      let moment = "";
+      const { wrap } = window.tools;
+      wrap(IDBObjectStore.prototype, "get", (call) => {
+        const request = call();
+        if (moment === "found" && request instanceof IDBRequest)
+          request.addEventListener("success", () => stop.abort());
+        return request;
+      });
+      wrap(crypto.subtle, "decrypt", async (call) => {
+        const plain = await call();
+        if (moment === "opened") stop.abort();
+        return plain;
+      });
+      const outcomes: string[] = [];
+      for (moment of ["never", "found", "opened"]) {
+        stop = new AbortController();
+        const one = await window.parts.openBox(
+          new Uint8Array(bytes),
+          stop.signal,
+        );
+        const [read] = await Promise.allSettled([one.read("kept")]);
+        outcomes.push(read.status);
+      }
+      return outcomes;
+    }, secret);
+    expect(results).toEqual(["fulfilled", "rejected", "rejected"]);
+  });
+});
+
 test("a box sealed by the first version still opens", async () => {
   await onTheParts(async (page) => {
     const kept = await page.evaluate(

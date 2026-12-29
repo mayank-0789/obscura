@@ -177,8 +177,7 @@ def scan(path, source, changed, parents=()):
                 report("long-comment", n, "Keep the constraint in one or two lines.", "WARN")
 
     if test:
-        matches(r"\b(?:it|test|describe)(?:\s*\.\s*\w+)*\s*\.\s*(?:only|fails)\b"
-                r"|\b(?:it|test|describe)\b[^\n;\[]*,\s*\{[^{}]*\b(?:only|fails)\s*:\s*true\b", "focused-test",
+        matches(r"\b(?:it|test|describe)(?:\s*\.\s*\w+)*\s*\.\s*(?:only|fails)\b", "focused-test",
                 "Remove .only or .fails and run the full suite.")
     elif js:
         if not path.startswith(("scripts/", "tools/")):

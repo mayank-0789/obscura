@@ -76,6 +76,7 @@ export async function openBox(
       if (!(entry instanceof ArrayBuffer)) throw new TypeError("Damaged entry");
       const [nonce, sealed] = [entry.slice(0, 12), entry.slice(12)];
       const plain = await subtle.decrypt(gcm(nonce, id), key, sealed);
+      signal.throwIfAborted();
       return JSON.parse(new TextDecoder().decode(plain));
     },
     async write(name: string, value: unknown, limit = signal) {

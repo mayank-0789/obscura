@@ -53,6 +53,10 @@ function Changing() {
           Sent <Money amount={amount} />
         </Fragment>
       </Note>
+      <Note>
+        {even && "Moved"}
+        {!even && "Moved"} <Money amount={amount} />
+      </Note>
       <Status>
         <TheirText>{name}</TheirText> has <Money amount={amount} /> now
       </Status>

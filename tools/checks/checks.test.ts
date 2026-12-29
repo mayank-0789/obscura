@@ -223,6 +223,13 @@ test.concurrent.each([
     1,
     "Unexpected .only modifier",
   ],
+  [
+    "rejects a test that is meant to fail",
+    passing +
+      "test('broken', { fails: true }, () => expect(true).toBe(false));",
+    1,
+    "1 expected fail",
+  ],
   ["rejects an empty folder", "", 1, "No test files found"],
 ])("Vitest %s", async (_, source, status, reason) => {
   const files = source === "" ? {} : { "sample.test.ts": imports + source };
