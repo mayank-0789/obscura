@@ -362,11 +362,6 @@ function createPayments(umbra: U.Umbra, room: Room, token: string) {
   function query<T>(call: () => Promise<T>) {
     return wait(response(call), () => null, 30_000);
   }
-  async function rulesNow() {
-    const rules = await query(() => umbra.rules());
-    if (rules === null || rules.slot >= through) return rules;
-    return { ...rules, slot: through };
-  }
   function run<T>(work: () => Promise<T>, failed: T) {
     queue ??= Promise.resolve().then(load);
     const done = queue.then(async () => (await response(work)) ?? failed);
@@ -374,11 +369,11 @@ function createPayments(umbra: U.Umbra, room: Room, token: string) {
     return wait<T, "locked">(done, () => "locked");
   }
 
-  /** Unless it's required, an entry that can't be saved still counts. */
+  /** Unless it's required, what can't be saved still counts. */
   async function save(next: List, required = false) {
     const disk = saved;
     const known = paymentIds(disk ?? []);
-    const added = next.filter((p) => !known.has(p.id));
+    const adds = next.some((p) => !known.has(p.id));
     const timeout = new AbortController();
     const limit = AbortSignal.any([signal, timeout.signal]);
     const write = response(async () => {
@@ -389,22 +384,24 @@ function createPayments(umbra: U.Umbra, room: Room, token: string) {
     });
     const done = await wait(write, () => timeout.abort(), diskTimeout);
     signal.throwIfAborted();
-    if (added.length > 0) appendFailed = done !== true;
-    if (done === true) saved = list = next;
-    else if (!required) list = [...(disk ?? []), ...added];
-    show({ payments: saved === null ? null : list, unsaved: done !== true });
-    return done === true;
+    const worked = done === true;
+    if (adds) appendFailed = !worked;
+    if (worked) saved = next;
+    if (worked || !required) list = next;
+    show({ payments: saved === null ? null : list, unsaved: !worked });
+    return worked;
   }
 
   async function settle() {
     const view = await query(() => umbra.account());
-    through = view?.through ?? through;
-    const rules = await rulesNow();
+    const rules = await query(() => umbra.rules());
     signal.throwIfAborted();
+    through = view?.through ?? through;
     let held = state.held;
     let next = list;
     let behind = true;
-    if (view !== null && rules !== null) {
+    // A slot older than the history can't say what time it is.
+    if (view !== null && rules !== null && rules.slot >= through) {
       const known = paymentIds(list);
       const unknown = view.payments.filter((p) => !known.has(p.id));
       const holding = unknown.some((p) => p.held);
@@ -478,17 +475,18 @@ function createPayments(umbra: U.Umbra, room: Room, token: string) {
     const seen = offers.get(offer);
     if (seen?.paid !== now.paid) return "changed";
     if (changed(now.details, seen.details)) return "changed";
-    const rules = await rulesNow();
-    if (rules === null) return { state: "untouched", reason: "unavailable" };
+    const told = await query(() => umbra.rules());
+    if (told === null) return { state: "untouched", reason: "unavailable" };
+    const slot = told.slot > through ? told.slot : through;
+    const rules = { ...told, slot };
     if (!U.quoteMatches(quote, seen.order, rules)) {
-      const reason =
-        rules.slot > quote.expires ? "quote-expired" : "terms-changed";
+      const reason = slot > quote.expires ? "quote-expired" : "terms-changed";
       return { state: "untouched", reason };
     }
     const id = crypto.randomUUID();
     const { order } = seen;
     const { leaves, arrives, landBy } = quote;
-    const terms = { order, leaves, arrives, landBy, since: rules.slot };
+    const terms = { order, leaves, arrives, landBy, since: slot };
     const entry: Payment = { ...terms, id, state: "open", notes: null };
     const required = !seen.details.unsaved;
     const written = await save([...list, entry], required);

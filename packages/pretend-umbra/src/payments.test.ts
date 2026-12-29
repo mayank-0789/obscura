@@ -907,19 +907,50 @@ describe("settling", () => {
     expect(events).toContain("account");
   });
 
-  test("what the list learned is saved before it's shown", async () => {
+  test("what the list learned counts at once, and is saved as soon as that works", async () => {
     const { enter, order, world, shelf } = await desk();
     const { list } = enter();
     await world.next({ answer: "none", lands: 1n });
     await pay(list, order("send"));
     await world.wait(1n);
+    const { saved } = shelf;
     shelf.full = true;
     await list.settle();
-    expect(states(list)).toEqual(["open"]);
+    expect(states(list)).toEqual(["paid"]);
     expect(list.state().unsaved).toBe(true);
+    expect(shelf.saved).toBe(saved);
     shelf.full = false;
     await list.settle();
-    expect(states(list)).toEqual(["paid"]);
+    expect(list.state().unsaved).toBe(false);
+    expect(shelf.saved).toContain('"paid"');
+  });
+
+  test("two tries on one note stay consistent while saving fails", async () => {
+    const { enter, order, world, shelf, app } = await desk({}, [1_200000n]);
+    const first = enter();
+    await world.during("proving", async () => {
+      first.lock();
+      await world.close(app);
+    });
+    await pay(first.list, order("home"));
+    const tab = await world.open("payer");
+    const { list } = enter(tab);
+    await list.settle();
+    shelf.room = (shelf.saved?.length ?? 0) + 10;
+    await pay(list, order("home"));
+    await world.next({ answer: "pending", lands: 1n });
+    const offer = await offered(list, order("home"));
+    expect(offer).toMatchObject({ unsaved: true, open: [{}] });
+    await list.pay(offer);
+    await list.settle();
+    await world.wait(1n);
+    await list.settle();
+    expect(states(list)).toEqual(["paid", "not-paid"]);
+    delete shelf.room;
+    await list.settle();
+    const again = enter(tab).list;
+    await again.settle();
+    expect(states(again)).toEqual(["paid", "not-paid"]);
   });
 
   test("settling again without news writes nothing", async () => {
@@ -1233,23 +1264,46 @@ describe("what counts as arrived", () => {
     expect(states(list)).toEqual(["open"]);
   });
 
-  test("a slot that lags behind the history doesn't let an old arrival count", async () => {
+  test("a slot older than the history isn't believed: only the way out goes on, and no old arrival counts", async () => {
     const { enter, order, world, see, app } = await desk({ landBy: "before" });
-    const quote = await app.quote(order("deposit"));
+    const quote = await app.quote(order("home"));
     if (typeof quote === "string") throw new Error(quote);
     await app.pay(quote, other);
     await world.wait(10n);
     const { list } = enter();
     see.rules = (rules) => ({ ...rules, slot: rules.slot - 50n });
+    for (const kind of others)
+      expect(await list.ask(order(kind))).toBe("behind");
     await world.next(lost);
-    const offer = await offered(list, order("deposit"));
-    expect(offer.unknown).toHaveLength(1);
+    const offer = await offered(list, order("home"));
+    expect(offer.behind).toBe(true);
     expect(await list.pay(offer)).toEqual({ state: "unknown" });
     see.rules = (rules) => rules;
     see.account = (view) => ({ ...view, payments: [] });
     await world.wait(50_000n);
     await list.settle();
     expect(states(list)).toEqual(["not-paid"]);
+  });
+
+  test("an outdated slot doesn't end the wait for a payment Umbra let go", async () => {
+    const { enter, order, world, shelf, see } = await desk();
+    await world.next({ answer: "none", lands: 100n });
+    await pay(enter().list, order("send"));
+    delete shelf.saved;
+    const { list } = enter();
+    await list.settle();
+    expect(list.state().held).toBe(true);
+    await world.wait(100n);
+    await world.set({ behind: 30n });
+    see.rules = (rules) => ({ ...rules, slot: rules.slot - 50n });
+    await list.settle();
+    see.rules = (rules) => rules;
+    for (let step = 0; step < 3; step++) {
+      await world.wait(9n);
+      expect(await list.ask(order("send"))).toBe("held");
+    }
+    await world.set({ behind: 0n });
+    expect((await offered(list, order("send"))).unknown).toHaveLength(1);
   });
 
   test("a payment Umbra knows on other notes doesn't cast doubt", async () => {
