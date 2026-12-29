@@ -3,6 +3,7 @@ import { formatUsdc, type Usdc } from "@obscura/money";
 import {
   createContext,
   type CSSProperties,
+  Fragment,
   type ReactNode,
   useContext,
 } from "react";
@@ -15,16 +16,25 @@ export function fit(
   return { "--characters": characters };
 }
 
-export function dollars(amount: Usdc) {
+function formatDollars(amount: Usdc) {
   return `$${formatUsdc(amount)}`;
 }
 
 type Amount = { amount: Usdc };
 type Direction = "in" | "out";
 
+export function Dollars({ amount }: Amount) {
+  const value = formatDollars(amount);
+  return (
+    <span translate="no">
+      <span key={value}>{value}</span>
+    </span>
+  );
+}
+
 function readAs(words: string, shown: ReactNode, characters?: number) {
   return (
-    <>
+    <Fragment key={words}>
       <span className="spoken">{words}</span>
       <span
         aria-hidden="true"
@@ -32,7 +42,7 @@ function readAs(words: string, shown: ReactNode, characters?: number) {
       >
         {shown}
       </span>
-    </>
+    </Fragment>
   );
 }
 
@@ -42,18 +52,20 @@ function AmountText({ children }: { children: ReactNode }) {
 
 export function Money({ amount }: Amount) {
   return (
-    <b>
-      <AmountText>{dollars(amount)}</AmountText>
+    <b translate="no">
+      <AmountText>
+        <Dollars amount={amount} />
+      </AmountText>
     </b>
   );
 }
 
 export function Balance({ amount }: Amount) {
-  const value = dollars(amount);
+  const value = formatDollars(amount);
   const point = value.indexOf(".");
   const decimals = value.slice(point);
   return (
-    <p className="amount">
+    <p className="amount" translate="no">
       <AmountText>
         {readAs(
           `${value} USDC`,
@@ -72,10 +84,10 @@ export function LineAmount({
   amount,
   direction,
 }: Amount & { direction: Direction }) {
-  const value = dollars(amount);
+  const value = formatDollars(amount);
   const incoming = direction === "in";
   return (
-    <strong>
+    <strong translate="no">
       <AmountText>
         {readAs(
           `${incoming ? "plus" : "minus"} ${value}`,

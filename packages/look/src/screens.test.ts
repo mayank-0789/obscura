@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { expect, test, vi } from "vitest";
 import manifest from "../../../package.json" with { type: "json" };
 
@@ -151,6 +151,18 @@ test.concurrent.each([
     "export const body = document.body;",
   ],
   [
+    "the document taken out of the window",
+    "oxlint",
+    "no-restricted-globals",
+    "const { document: page } = window; export const body = page.body;",
+  ],
+  [
+    "the document taken out of globalThis",
+    "oxlint",
+    "no-restricted-globals",
+    "const { document: page } = globalThis; export const body = page.body;",
+  ],
+  [
     "a comment that switches the JSX source",
     "oxlint",
     comment,
@@ -180,35 +192,59 @@ test.concurrent.each([
   },
 );
 
-const shell =
-  /^<!doctype html>\s*<html lang="en">\s*<head>(?:\s*<meta [^>]*>|\s*<title>[^<]*<\/title>)*\s*<\/head>\s*<body>\s*<div id="app"><\/div>\s*<script type="module" src="[^"]+"><\/script>\s*<\/body>\s*<\/html>\s*$/i;
-
-async function appSettings() {
-  const page = await fs.readFile("packages/look/page/tsconfig.json", "utf8");
-  return page.replace("../screen.json", "../../packages/look/screen.json");
+const shell = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>NAME</title>
+  </head>
+  <body>
+    <div id="app">
+      <p>
+        Nothing here yet? Load this page again. If that doesn't help, turn on
+        JavaScript for this page.
+      </p>
+    </div>
+    <script type="module" src="FILE"></script>
+  </body>
+</html>
+`;
+const settings = (base: string) => `{
+  "extends": "${base}",
+  "include": ["."],
+  "exclude": []
 }
+`;
 
 async function gaps(cwd: string, typecheck = manifest.scripts.typecheck) {
   const found: string[] = [];
-  for await (const folder of fs.glob("apps/*", { cwd })) {
-    const settings = await fs
-      .readFile(join(cwd, folder, "tsconfig.json"), "utf8")
-      .catch(() => "");
-    if (settings !== (await appSettings()))
+  const read = async (file: string) =>
+    fs.readFile(join(cwd, file), "utf8").catch(() => "");
+  const projects = ["packages/look/page"];
+  for await (const folder of fs.glob("apps/*", { cwd })) projects.push(folder);
+  for (const folder of projects) {
+    const base = relative(folder, "packages/look/screen.json");
+    if ((await read(join(folder, "tsconfig.json"))) !== settings(base))
       found.push(`${folder}: own settings`);
-    if (!`${typecheck} `.includes(`-p ${folder} `))
+    if (!typecheck.split(" && ").includes(`tsc --noEmit -p ${folder}`))
       found.push(`${folder}: not type-checked`);
   }
   const files = fs.glob(
     "{apps,packages/look/page}/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,html,css,pcss,postcss,scss,sass,less,styl,stylus}",
-    { cwd, exclude: ["**/node_modules/**", "**/dist/**"] },
+    { cwd, exclude: ["**/node_modules/**"] },
   );
   for await (const file of files) {
-    const source = await fs.readFile(join(cwd, file), "utf8");
+    const source = await read(file);
+    const plain = source
+      .replace(/(?<=<title>)[\w ]+(?=<)/, "NAME")
+      .replace(/(?<=src=")\.\/(?:\w+\/)*\w+\.tsx(?=")/, "FILE");
+    const later = /\bimport\s*(?:\/\*[^]*?\*\/\s*|\/\/.*\s*)*\(/;
     const fine = file.endsWith(".html")
-      ? shell.test(source)
+      ? plain === shell
       : !/ss$|styl(?:us)?$/.test(file) &&
-        !/\bimport\s*\(|(?:oxlint|eslint)-disable/.test(source);
+        !later.test(source) &&
+        !/(?:oxlint|eslint)-disable/.test(source);
     if (!fine) found.push(file);
   }
   return found.toSorted();
@@ -217,45 +253,61 @@ async function gaps(cwd: string, typecheck = manifest.scripts.typecheck) {
 test("every app is checked as a screen, and nothing in it loads code later or turns the checks off", async () => {
   expect(await gaps(".")).toEqual([]);
   await using folder = await temporary();
+  const page = "packages/look/page";
+  const checked = `tsc --noEmit -p ${page} && tsc --noEmit -p ${app}`;
   await fs.writeFile(await screen(folder.path), clean);
-  const settings = join(folder.path, app, "tsconfig.json");
-  const right = await appSettings();
-  await fs.writeFile(settings, right);
-  const html = await fs.readFile("packages/look/page/index.html", "utf8");
+  await fs.mkdir(join(folder.path, page), { recursive: true });
+  const right: Record<string, string> = {
+    [app]: settings("../../packages/look/screen.json"),
+    [page]: settings("../screen.json"),
+  };
+  for (const [project, text] of Object.entries(right))
+    await fs.writeFile(join(folder.path, project, "tsconfig.json"), text);
+  const html = shell.replace("NAME", "Obscura").replace("FILE", "./screen.tsx");
   await fs.writeFile(join(folder.path, app, "index.html"), html);
-  const checked = `tsc --noEmit -p ${app}`;
   expect(await gaps(folder.path, checked)).toEqual([]);
-  expect(await gaps(folder.path, `${checked}le`)).toEqual([
-    `${app}: not type-checked`,
-  ]);
-  for (const text of [
-    "{}",
-    right.replace('["."]', '["src"]'),
-    right.replace("{", '{"compilerOptions":{"jsxImportSource":"react"},'),
-  ]) {
-    await fs.writeFile(settings, text);
-    expect(await gaps(folder.path, checked)).toEqual([`${app}: own settings`]);
+  for (const command of [`${checked}le`, `${checked} --noCheck`, "tsc"])
+    expect(await gaps(folder.path, command)).toContain(
+      `${app}: not type-checked`,
+    );
+  for (const [project, text] of Object.entries(right)) {
+    const file = join(folder.path, project, "tsconfig.json");
+    for (const wrong of [
+      "{}",
+      text.replace('["."]', '["src"]'),
+      text.replace("{", '{"compilerOptions":{"jsxImportSource":"react"},'),
+    ]) {
+      await fs.writeFile(file, wrong);
+      expect(await gaps(folder.path, checked)).toEqual([
+        `${project}: own settings`,
+      ]);
+    }
+    await fs.writeFile(file, text);
   }
-  await fs.writeFile(settings, right);
-  const body = (text: string) => html.replace("<body>", `<body>${text}`);
+  const inBody = (text: string) => html.replace("<body>", `<body>${text}`);
+  const inHead = (text: string) => html.replace("<title>", `${text}<title>`);
   for (const [name, source] of [
     ["late.mts", 'export const late = import("react");'],
+    ["hidden.mts", 'export const late = import /* now */ ("react");'],
+    ["line.mts", 'export const late = import // now\n("react");'],
     ["quiet.js", "/* oxlint-disable */"],
     ["own.css", ""],
     ["own.stylus", ""],
-    ["words.html", body('<div role="status">Offline</div>')],
-    ["button.html", body("<button>Send</button>")],
+    ["dist/late.js", 'import("react");'],
+    ["dist/index.html", "<button>Send</button>"],
+    ["words.html", inBody('<div role="status">Offline</div>')],
+    ["button.html", inBody("<button>Send</button>")],
     ["inline.html", html.replace("<body>", '<body style="color: red">')],
-    ["script.html", body("<script>1</script>")],
-    [
-      "sheet.html",
-      html.replace(
-        "<title>",
-        '<link rel="stylesheet" href="./own.pcss"><title>',
-      ),
-    ],
+    ["script.html", inBody("<script>1</script>")],
+    ["sheet.html", inHead('<link rel="stylesheet" href="./own.pcss">')],
+    ["away.html", inHead('<meta http-equiv="refresh" content="0;//x.test">')],
+    ["base.html", inHead('<base href="//x.test">')],
+    ["outside.html", html.replace("./screen.tsx", "../../outside/screen.tsx")],
+    ["elsewhere.html", html.replace("./screen.tsx", "//x.test/screen.tsx")],
+    ["silent.html", html.replace(/<p>[^]*<\/p>/, "")],
   ] as const) {
     const path = join(folder.path, app, name);
+    await fs.mkdir(dirname(path), { recursive: true });
     await fs.writeFile(path, source);
     expect(await gaps(folder.path, checked)).toEqual([join(app, name)]);
     await fs.rm(path);

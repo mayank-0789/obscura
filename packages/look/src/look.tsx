@@ -1,9 +1,16 @@
 /** @jsxImportSource react */
 import type { PaymentQuote, Usdc } from "@obscura/money";
-import { type KeyboardEvent, type ReactNode, useCallback, useRef } from "react";
+import {
+  Fragment,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+  useCallback,
+  useRef,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { TheirText, useWords } from "./house.tsx";
-import { dollars, LineAmount } from "./money.tsx";
+import { Dollars, LineAmount } from "./money.tsx";
 import "./look.css";
 
 export { AmountBox, TextBox } from "./boxes.tsx";
@@ -27,12 +34,24 @@ export function Note({ children }: Content) {
   return <p className="note">{children}</p>;
 }
 
+function Icon({ path }: { path: string }) {
+  return (
+    <svg
+      className="icon"
+      width="24"
+      height="24"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+    >
+      <path d={path} />
+    </svg>
+  );
+}
+
 export function PublicStep({ children }: Content) {
   return (
     <p className="public">
-      <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 14.7a2.7 2.7 0 1 0 0-5.4 2.7 2.7 0 0 0 0 5.4z" />
-      </svg>
+      <Icon path="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 14.7a2.7 2.7 0 1 0 0-5.4 2.7 2.7 0 0 0 0 5.4z" />
       <span>Anyone can see this step on Solana: {children}</span>
     </p>
   );
@@ -48,8 +67,9 @@ function usePress(onPress: () => void) {
     onKeyDown(event: KeyboardEvent) {
       if (event.repeat) event.preventDefault();
     },
-    onClick({ detail }: { detail: number }) {
-      if (detail <= 1 && performance.now() >= ready.current) onPress();
+    onClick(event: MouseEvent) {
+      event.stopPropagation();
+      if (event.detail <= 1 && event.timeStamp >= ready.current) onPress();
     },
   };
   return { button, reset };
@@ -74,7 +94,7 @@ export function Button({
 }: Pressable & Content & { quiet?: boolean }) {
   return (
     <Press kind={quiet ? "button soft" : "button"} onPress={onPress}>
-      {children}
+      <span>{children}</span>
     </Press>
   );
 }
@@ -90,10 +110,8 @@ export function Link({ onPress, children }: Pressable & Content) {
 export function Back({ onPress }: Pressable) {
   return (
     <Press kind="back" onPress={onPress}>
-      <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M14.5 5.5L8 12l6.5 6.5" />
-      </svg>
-      Back
+      <Icon path="M14.5 5.5L8 12l6.5 6.5" />
+      <span>Back</span>
     </Press>
   );
 }
@@ -129,20 +147,29 @@ export function Pay({
       <dl className="lines" ref={lines}>
         <div>
           <dt>Fees</dt>
-          <dd>{dollars(payment.fees)}</dd>
+          <dd>
+            <Dollars amount={payment.fees} />
+          </dd>
         </div>
         <div>
           <dt>{leaves}</dt>
-          <dd>{dollars(payment.leaves)}</dd>
+          <dd>
+            <Dollars amount={payment.leaves} />
+          </dd>
         </div>
         <div>
           <dt>{arrives}</dt>
-          <dd>{dollars(payment.arrives)}</dd>
+          <dd>
+            <Dollars amount={payment.arrives} />
+          </dd>
         </div>
       </dl>
       {children}
       <button type="button" className="button" {...button}>
-        {`${before} ${dollars(payment.amount)} ${after}`.trim()}
+        <span>
+          {before} <Dollars amount={payment.amount} />
+          {after !== "" && ` ${after}`}
+        </span>
       </button>
     </div>
   );
@@ -168,12 +195,14 @@ export function Choices({ choices }: { choices: readonly Person[] }) {
 export function Address({ children }: { children: string }) {
   return (
     <p className="address" translate="no">
-      {children.match(/.{1,4}/g)?.map((group, index) => (
-        <span key={index}>
-          {group}
-          <wbr />
-        </span>
-      ))}
+      <Fragment key={children}>
+        {children.match(/.{1,4}/g)?.map((group, index) => (
+          <span key={index}>
+            {group}
+            <wbr />
+          </span>
+        ))}
+      </Fragment>
     </p>
   );
 }
@@ -226,7 +255,7 @@ export function People({
         ))}
         <Press kind="window" onPress={onNew}>
           <i data-window="off" className="plus" aria-hidden="true" />
-          Someone new
+          <span>Someone new</span>
         </Press>
       </div>
     </nav>

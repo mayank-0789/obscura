@@ -13,7 +13,7 @@ import { HideAmounts } from "./money.tsx";
 
 function Sign() {
   return (
-    <svg viewBox="0 0 19 32" aria-hidden="true">
+    <svg width="19" height="32" viewBox="0 0 19 32" aria-hidden="true">
       <rect width="19" height="32" rx="9.5" />
       <rect
         className="slit"
@@ -34,13 +34,7 @@ export function useWords<T extends HTMLElement>(
   useLayoutEffect(() => {
     const element = ref.current;
     if (element === null) return undefined;
-    let previous: string | undefined;
-    const read = () => {
-      if (element.textContent !== previous) {
-        previous = element.textContent;
-        onChange(previous);
-      }
-    };
+    const read = () => onChange(element.textContent);
     read();
     const observer = new MutationObserver(read);
     observer.observe(element, {
@@ -167,6 +161,10 @@ export function Subtitle({ action, children }: Heading) {
 
 export function TheirText({ children }: { children: string }) {
   return (
-    <bdi>{children.replace(/[\u202a-\u202e\u2066-\u2069]/g, "\ufffd")}</bdi>
+    <bdi translate="no">
+      <span key={children}>
+        {children.replace(/[\u202a-\u202e\u2066-\u2069]/g, "\ufffd")}
+      </span>
+    </bdi>
   );
 }

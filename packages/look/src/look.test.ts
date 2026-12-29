@@ -361,6 +361,89 @@ test.each([
   },
 );
 
+test("a withdrawal shows its three amounts, and warns before the button that everyone can see it", async () => {
+  await visit(async (page) => {
+    await places.door(page);
+    const read = async (role: "term" | "definition") =>
+      page.getByRole(role).allInnerTexts();
+    expect(await read("term")).toEqual([
+      "Fees",
+      "Leaves your balance",
+      "That wallet gets",
+    ]);
+    expect(await read("definition")).toEqual(["$0.45", "$100.15", "$99.70"]);
+    const words = await page.locator("main").innerText();
+    const order = [
+      "That wallet gets",
+      "Anyone can see this step on Solana: the wallet, and how much.",
+      "Withdraw $100.00",
+    ].map((part) => words.lastIndexOf(part));
+    expect(order).toEqual(order.toSorted((a, b) => a - b));
+    expect(order).not.toContain(-1);
+  });
+});
+
+test("there's no payment without a full wallet address", async () => {
+  await visit(async (page) => {
+    await places.door(page);
+    const box = page.getByLabel("To which wallet?");
+    for (const text of ["", wallet.slice(0, 31), `${wallet}9`, `0${wallet}`]) {
+      await box.fill(text);
+      await button(page, "Withdraw $100.00").waitFor({ state: "detached" });
+      expect(await page.getByRole("definition").count()).toBe(0);
+      expect(
+        await page.getByText("That isn't a full Solana address.").count(),
+      ).toBe(text === "" ? 0 : 1);
+      await box.fill(wallet);
+      await button(page, "Withdraw $100.00").waitFor();
+    }
+  });
+});
+
+test.each([
+  ["Maya", "1248.21", "That's more than you have"],
+  ["Maya", "0.009999", "That amount is too small"],
+  ["Withdraw", "1248.21", "That's more than you have"],
+  ["Withdraw", "0.009999", "That amount is too small"],
+])("%s with %s says why it can't be paid", async (where, typed, words) => {
+  await visit(async (page) => {
+    await places.room(page);
+    await press(page, where);
+    const box = amount(page);
+    await box.fill(typed);
+    const message = page.getByRole("alert").filter({ hasText: words });
+    await message.waitFor();
+    expect(await box.getAttribute("aria-invalid")).toBe("true");
+    expect(await box.getAttribute("aria-describedby")).toBe(
+      await message.getAttribute("id"),
+    );
+    expect(await page.getByRole("definition").count()).toBe(0);
+  });
+});
+
+test("everyone has a lit window, and the last one is dark", async () => {
+  await visit(async (page) => {
+    await places.room(page);
+    const people = page.locator("nav button");
+    expect(await people.allInnerTexts()).toEqual([
+      "Maya",
+      "Dev",
+      "Nila",
+      "Omar",
+      "Corner Café",
+      "Someone new",
+    ]);
+    const pictures = await people
+      .locator("i")
+      .evaluateAll((nodes) =>
+        nodes.map((node) => getComputedStyle(node).backgroundImage),
+      );
+    expect(pictures.map((url) => /\/(\w+)-[^/]+\.avif/.exec(url)?.[1])).toEqual(
+      ["a", "b", "c", "b", "e", "off"],
+    );
+  });
+});
+
 test("hidden amounts are nowhere in the page, for eyes, screen readers or copying", async () => {
   await visit(
     async (page) => {
@@ -468,7 +551,7 @@ test("a long name leaves the amount beside it whole, and letters keep their tail
       nodes.map((node) => {
         const range = document.createRange();
         range.selectNodeContents(node);
-        return range.getClientRects().length;
+        return new Set([...range.getClientRects()].map(({ top }) => top)).size;
       }),
     );
     expect(lines).toEqual([1, 1, 1]);
@@ -493,7 +576,7 @@ test("the payment button waits again when its lines change, not when a note chan
       .getByRole("definition")
       .first()
       .evaluate((node) => {
-        if (node.firstChild !== null) node.firstChild.nodeValue = "$0.20";
+        node.textContent = "$0.20";
       });
     await send.click();
     expect(await send.count()).toBe(1);
@@ -727,6 +810,71 @@ test("a translated page still says when a payment has arrived", async () => {
     expect(await page.getByRole("status").innerText()).toBe("Maya has it");
     expect(await page.locator("output svg").count()).toBe(0);
   });
+});
+
+test.concurrent.each(["street", "room", "paying", "door"] as const)(
+  "a translator that turns the page right to left moves nothing on the %s screen",
+  async (place) => {
+    await visit(async (page) => {
+      await places[place](page);
+      await page.evaluate(() => {
+        document.documentElement.dir = "rtl";
+      });
+      expect(await atEverySize(page)).toEqual([]);
+    });
+  },
+);
+
+test("right-to-left words read right to left", async () => {
+  await visit(async (page) => {
+    const ends = async () =>
+      page.locator("p.say").evaluate((node) => {
+        const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+        const text = walker.nextNode();
+        if (text === null) throw new Error("no words");
+        const [first, last] = [0, (text.nodeValue ?? "").length - 1].map(
+          (at) => {
+            const range = document.createRange();
+            range.setStart(text, at);
+            range.setEnd(text, at + 1);
+            return range.getBoundingClientRect().left;
+          },
+        );
+        return first !== undefined && last !== undefined && first < last;
+      });
+    const say = page.locator("p.say");
+    await say.waitFor();
+    for (const [words, leftToRight] of [
+      ["Curtains closed.", true],
+      ["الستائر مغلقة.", false],
+    ] as const) {
+      await say.evaluate((node, text) => {
+        node.textContent = text;
+      }, words);
+      expect(await ends()).toBe(leftToRight);
+    }
+  });
+});
+
+test("a browser that turns every page dark leaves ours as it is", async () => {
+  const pictures = await Promise.all(
+    [[], ["--enable-features=WebContentsForceDark"]].map(async (args) => {
+      const other = await chromium.launch({ channel: "chromium", args });
+      const page = await other.newPage({ viewport: wide, colorScheme: "dark" });
+      await page.goto(site.url);
+      await page.getByRole("button", { name: "Open Obscura" }).waitFor();
+      await page.waitForTimeout(600);
+      await page.getByRole("button", { name: "Open Obscura" }).click();
+      await page.getByRole("button", { name: "Hide" }).waitFor();
+      await page.mouse.move(0, 0);
+      await page.waitForLoadState("networkidle");
+      const picture = await page.screenshot({ animations: "disabled" });
+      await other.close();
+      return picture;
+    }),
+  );
+  const [plain, dark] = pictures;
+  expect(plain !== undefined && dark?.equals(plain)).toBe(true);
 });
 
 test("status changes land in a region that was there before", async () => {

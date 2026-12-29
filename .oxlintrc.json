@@ -126,7 +126,10 @@
         ],
         "no-restricted-globals": [
           "error",
-          { "globals": ["document"], "checkGlobalObject": true }
+          {
+            "globals": ["document", "window", "globalThis", "self"],
+            "checkGlobalObject": true
+          }
         ],
         "no-warning-comments": [
           "error",

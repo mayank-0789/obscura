@@ -9,6 +9,7 @@
   line-gap-override: 0%;
 }
 :root {
+  color-scheme: only light;
   --night: #14263a;
   --ink: #14202d;
   --linen: #f5e8d2;
@@ -42,6 +43,16 @@ body {
   -webkit-font-smoothing: antialiased;
   overflow-wrap: anywhere;
 }
+#app > p {
+  padding: 2rem 5vw;
+  max-width: 32em;
+  animation: opening 5s step-end;
+}
+@keyframes opening {
+  from {
+    visibility: hidden;
+  }
+}
 .wall {
   --text: var(--linen);
   --quiet: var(--haze);
@@ -58,8 +69,28 @@ body {
   --paper: color-mix(in srgb, var(--linen) 93%, var(--dim));
 }
 .place {
+  direction: ltr;
+  text-align: left;
   color: var(--text);
   --rule: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+}
+h1,
+h2,
+p,
+li,
+dt,
+button,
+button > span,
+label,
+textarea,
+.error,
+.public > span,
+output,
+output > span {
+  unicode-bidi: plaintext;
+}
+[translate="no"] {
+  unicode-bidi: isolate;
 }
 button,
 textarea {
@@ -190,6 +221,7 @@ h1 bdi {
 .icon {
   flex: none;
   width: 1.28em;
+  height: auto;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.7;
@@ -408,6 +440,7 @@ output {
   letter-spacing: -0.012em;
 }
 .logo svg {
+  width: auto;
   height: 1.24em;
 }
 rect {
