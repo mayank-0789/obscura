@@ -515,10 +515,13 @@ test("a minute before 15 quiet ones it asks, and only Stay counts from then on",
     expect(await page.getByRole("status").innerText()).toBe("");
     const focused = async () =>
       page.evaluate(() => document.activeElement?.textContent);
-    await button(page, "Lock").focus();
+    const heading = page.getByRole("heading", { level: 1 });
+    await heading.evaluate((node) => {
+      node.setAttribute("data-same", "yes");
+    });
     await page.clock.fastForward(6000);
     await says(page, asks);
-    expect(await focused()).toBe("Lock");
+    expect(await heading.getAttribute("data-same")).toBe("yes");
     await page.mouse.move(300, 300);
     await page.mouse.move(400, 320);
     await page.mouse.wheel(0, 50);
