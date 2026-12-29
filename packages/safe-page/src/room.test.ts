@@ -522,6 +522,34 @@ test.each(["verify", "grant", "importKey", "deriveKey", "encrypt"] as const)(
   },
 );
 
+test("time that passed in a cancelled try doesn't count for the next one", async () => {
+  await open(async (page) => {
+    await pausedWhileOpening(page, "verify");
+    await page.clock.fastForward(10 * minute);
+    await press(page, "Cancel");
+    await goOn(page);
+    await askToSign(page);
+    await answer(page);
+    await title(page, "Your room is open");
+    await page.clock.fastForward(10 * minute);
+    await title(page, "Your room is open");
+    expect(await page.getByRole("status").innerText()).toBe("");
+  });
+});
+
+test("a room that opens just before the time is up asks at once", async () => {
+  await open(async (page) => {
+    await pausedWhileOpening(page);
+    const now = await page.evaluate(() => Date.now());
+    await page.clock.pauseAt(now + 1000);
+    await page.clock.setSystemTime(now + 14 * minute + 1000);
+    await goOn(page);
+    await title(page, "Your room is open");
+    await says(page, "Still here? Your room locks within a minute.");
+    expect(await button(page, "Stay").count()).toBe(1);
+  });
+});
+
 test("when the server doesn't give the page again, it stays locked and can be loaded later", async () => {
   await open(async (page) => {
     await openRoom(page, first.address);

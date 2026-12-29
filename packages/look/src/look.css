@@ -89,9 +89,6 @@ output,
 output > span {
   unicode-bidi: plaintext;
 }
-[translate="no"] {
-  unicode-bidi: isolate;
-}
 button,
 textarea {
   font: inherit;
@@ -195,6 +192,8 @@ h1 bdi {
   width: 100%;
 }
 .link {
+  /* Chromium can leave underline pixels behind after a screen change. */
+  will-change: transform;
   min-height: 2.75rem;
   min-width: 2.75rem;
   font-weight: 600;

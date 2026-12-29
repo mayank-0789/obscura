@@ -67,9 +67,9 @@ export async function openBox(
     subtle.deriveBits(hkdf(`name/${name}`), root, 256);
 
   return {
-    async read(name: string, limit = signal): Promise<unknown> {
+    async read(name: string): Promise<unknown> {
       const id = await idOf(name);
-      const entry: unknown = await run("readonly", limit, (store) =>
+      const entry: unknown = await run("readonly", signal, (store) =>
         store.get(id),
       );
       if (entry === undefined) return undefined;
@@ -84,7 +84,8 @@ export async function openBox(
       const plain = text.encode(JSON.stringify(value));
       const sealed = await subtle.encrypt(gcm(nonce, id), key, plain);
       const entry = await new Blob([nonce, sealed]).arrayBuffer();
-      await run("readwrite", limit, (store) => store.put(entry, id));
+      const stop = AbortSignal.any([signal, limit]);
+      await run("readwrite", stop, (store) => store.put(entry, id));
     },
   };
 }

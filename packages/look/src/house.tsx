@@ -52,7 +52,7 @@ type TextPart = string | TextPart[];
 function textPart(child: ReactNode): TextPart {
   if (typeof child !== "object") return String(child);
   return isValidElement<{ children?: ReactNode }>(child)
-    ? Children.toArray(child.props.children).map(textPart)
+    ? [child.key ?? "", Children.toArray(child.props.children).map(textPart)]
     : [];
 }
 

@@ -1,4 +1,5 @@
 import {
+  Address,
   Balance,
   Button,
   House,
@@ -17,7 +18,7 @@ import {
   Title,
 } from "@obscura/look";
 import { payment, usdcUnits } from "@obscura/money";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 
 function Changing() {
   const [step, setStep] = useState(1);
@@ -38,10 +39,19 @@ function Changing() {
   });
   return (
     <House place="room" hideAmounts={hidden}>
-      <Title>Parts that change</Title>
+      <Title>Part {step}</Title>
+      <Address>{(even ? "Ab2" : "Cd34").repeat(11)}</Address>
+      <Say>
+        {step} of {even ? "many" : "a few"}
+      </Say>
       <Balance amount={amount} />
       <Note>
         <Money amount={amount} /> in your {even ? "room" : "balance"}
+      </Note>
+      <Note>
+        <Fragment key={step}>
+          Sent <Money amount={amount} />
+        </Fragment>
       </Note>
       <Status>
         <TheirText>{name}</TheirText> has <Money amount={amount} /> now
@@ -95,7 +105,7 @@ function Changing() {
       <TextBox
         label="Private note for"
         name={name}
-        text=""
+        text="Typed words"
         onText={() => {}}
         problem={even ? "Too long" : "Too short"}
       />

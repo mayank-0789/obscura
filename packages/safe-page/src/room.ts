@@ -119,7 +119,7 @@ export function watchRoom() {
       try {
         const box = await wait(openBox(answer, signal));
         check();
-        const opened = await wait(box.read("opened", disk));
+        const opened = await wait(box.read("opened"));
         check();
         const time = Date.now();
         before =

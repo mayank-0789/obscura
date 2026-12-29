@@ -124,9 +124,15 @@ test.each(actions)(
       expect((await app.pay(reordered, crypto.randomUUID())).state).toBe(
         "moved",
       );
+      await world.join("neighbour", { units: 100_000000n });
+      const neighbour = await world.open("neighbour");
+      await neighbour.register();
+      for (let i = 0; i < 3; i++)
+        await world.arrive("neighbour", { units: cost });
       const second = await quoted(app, order(action));
       const later = second.expires - required(await app.rules()).slot + 1n;
       await world.wait(later);
+      await neighbour.quote(order(action));
       const extended = {
         ...second,
         expires: second.expires + later,

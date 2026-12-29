@@ -25,6 +25,7 @@ function Box({
       id={id}
       rows={1}
       value={text}
+      translate="no"
       inputMode={amount ? "decimal" : undefined}
       placeholder={amount ? "0" : undefined}
       aria-label={amount ? label : undefined}

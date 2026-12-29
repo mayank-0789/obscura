@@ -232,24 +232,22 @@ test("its key can't be taken out, and once it's stopped it reads and writes noth
         stop.signal,
       );
       await box.write("kept", 1);
-      const late = [box.write("kept", 2), box.read("kept")].map(async (one) =>
-        one.then(
-          () => "done",
-          () => "refused",
-        ),
-      );
+      const late = [box.write("kept", 2), box.read("kept")];
       stop.abort();
       const { signal } = new AbortController();
+      const again = [box.write("kept", 3, signal), box.read("kept")];
+      const all = await Promise.allSettled([...late, ...again]);
+      const fresh = await window.parts.openBox(new Uint8Array(bytes), signal);
       return {
+        late: all.map(({ status }) => status),
+        kept: await fresh.read("kept"),
         extractable,
-        late: await Promise.all(late),
-        kept: await box.read("kept", signal),
       };
     }, secret);
     expect(result).toEqual({
-      extractable: [false],
-      late: ["refused", "refused"],
+      late: ["rejected", "rejected", "rejected", "rejected"],
       kept: 1,
+      extractable: [false, false],
     });
   });
 });

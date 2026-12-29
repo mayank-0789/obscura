@@ -46,7 +46,9 @@ Save(a) == /\ at[a] = "holding"
            /\ wrong' = IF a \notin live /\ disk' # disk THEN wrong \cup {"saved"} ELSE wrong
            /\ UNCHANGED <<tab, live, holder, mail, away, noticed>>
 
-Disk(a) == /\ disk[a] = "under way" /\ \E end \in {"saved", "stopped"} : disk' = [disk EXCEPT ![a] = end]
+\* Once the browser has accepted a save, nothing can take it back.
+Disk(a) == /\ \/ disk[a] = "under way" /\ \E next \in {"accepted", "stopped"} : disk' = [disk EXCEPT ![a] = next]
+              \/ disk[a] = "accepted" /\ disk' = [disk EXCEPT ![a] = "saved"]
            /\ UNCHANGED <<at, tab, live, holder, mail, away, noticed, wrong>>
 
 Stop(a) == /\ live' = live \ {a} /\ holder' = holder \ {a}

@@ -37,7 +37,7 @@ async function press(page: Page, name: string) {
   await page.waitForTimeout(pause);
   await page.getByRole("button", { name, exact: true }).click();
 }
-const pressed = async (page: Page) => page.locator("p.say").innerText();
+const pressed = async (page: Page) => page.locator("p.say").last().innerText();
 
 const places = {
   balance: "p.amount",
@@ -52,6 +52,9 @@ const places = {
   step: ".soft",
   heading: "h2",
   label: "label",
+  title: "h1",
+  address: ".address",
+  say: ".say:first-of-type, .address + .say",
   problem: "[role=alert]",
 };
 const texts = async (page: Page) =>
@@ -84,7 +87,10 @@ function expected(step: number, hidden: boolean) {
   const signed = signs.map((sign) => sign + amount).join("");
   return {
     balance: [hidden ? secret : `${amount} USDC${amount}`],
-    note: [`${hidden ? secret : amount} in your ${even ? "room" : "balance"}`],
+    note: [
+      `${hidden ? secret : amount} in your ${even ? "room" : "balance"}`,
+      `Sent ${hidden ? secret : amount}`,
+    ],
     status: [`${name} has ${hidden ? secret : amount} now`],
     row: [`${name}Sketches${hidden ? secret : signed}`],
     terms: [
@@ -101,6 +107,9 @@ function expected(step: number, hidden: boolean) {
     step: [`Step ${digits}`],
     heading: [even ? "Older" : "Latest"],
     label: [`Private note for ${name}`],
+    title: [`Part ${digits}`],
+    address: [(even ? "Ab2" : "Cd34").repeat(11)],
+    say: [`${digits} of ${even ? "many" : "a few"}`],
     problem: [even ? "Too long" : "Too short"],
   };
 }
@@ -155,7 +164,7 @@ test.concurrent.each([
   },
 );
 
-test("only amounts, names and strangers' words are kept from being translated", async () => {
+test("only amounts, names, strangers' words and what's typed are kept from being translated", async () => {
   await visit(async (page) => {
     const words = await page.evaluate(() => {
       const found: [boolean, string][] = [];
@@ -171,8 +180,9 @@ test("only amounts, names and strangers' words are kept from being translated", 
       return found;
     });
     const never =
-      /^(?:(?:plus |minus |[+−])?\$[\d,.]+(?: USDC)?|\.\d+|Dev|An|na|Sketches)$/u;
+      /^(?:(?:plus |minus |[+−])?\$[\d,.]+(?: USDC)?|\.\d+|Dev|An|na|Sketches|Typed words|[Cd34]{4})$/u;
     expect(words.length).toBeGreaterThan(30);
+    expect(words).toContainEqual([true, "Typed words"]);
     expect(words.filter(([kept, text]) => kept !== never.test(text))).toEqual(
       [],
     );

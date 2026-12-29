@@ -170,6 +170,11 @@ test("nothing of the last screen stays behind on the next one", async () => {
   const clean = sizes.map(async ([width, height]) => {
     const page = await browser.newPage({ viewport: { width, height } });
     await withWallets(page, [phantom]);
+    await page.route(site.url, async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replace(/<p>[^]*<\/p>/, "");
+      await route.fulfill({ response, body });
+    });
     await page.goto(site.url);
     await button(page, "Phantom").waitFor();
     await page.waitForTimeout(600);
@@ -579,20 +584,20 @@ test.each([
             return leave;
           },
         };
-        const double = lab.make("Someone");
+        const [double, other] = [lab.make("Someone"), lab.make("Nobody")];
         let leave: (() => void) | undefined;
         let armed = false;
         lab.register(
           lab.make("Backpack", () => {
             if (!armed) return;
             armed = false;
+            if (then === "another double comes") other.name = "Backpack";
             leave?.();
-            if (then === "another double comes")
-              lab.register(lab.make("Backpack"));
           }),
         );
         leave = lab.register(double);
         lab.register(lab.make("Phantom"));
+        lab.register(other);
         double.name = "Phantom";
         armed = true;
         lab.register(lab.make("Another"));
