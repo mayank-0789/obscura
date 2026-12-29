@@ -102,3 +102,8 @@ else:
     def both(self):
         self.gates("inner")
         self.gates("outer")
+        self.reviewed()
+
+    def reviewed(self):
+        head = self.git("rev-parse", "--short=7", "HEAD")
+        for reviewer in ("codex", "fresh"): self.wf("pass", TASK, reviewer, "--manual", "PASS on " + head)

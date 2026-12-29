@@ -11,7 +11,7 @@ from textrules import checked, leaks, protected
 
 JS = re.compile(r"\.[cm]?[jt]sx?$")
 TEST = re.compile(r"(^|/)(__tests__|tests?|e2e|fixtures?)/|\.(test|spec)\.")
-VAULT = re.compile(r"(^|/)(?:[\w-]+-)?vault(?:[-./]|$)|^apps/(?:app|pay|checkout|claim|money)(?:/|$)", re.I)
+VAULT = re.compile(r"(^|/)(?:[\w-]+-)?vault(?:[-./]|$)|^(?:apps/(?:app|pay|checkout|claim|money)|packages/(?:look|safe-page))(?:/|$)", re.I)
 RAIL = re.compile(r"(?:^|/)(?:rail(?:s|[-_/]adapter)?|adapter[-_]rail)(?:[-./]|$)", re.I)
 HEADERS = re.compile(r"(?:^|[/._-])(?:headers?|csp)(?:$|[/._-])", re.I)
 CONNECT = [line.strip() for line in (Path(__file__).resolve().parents[1] / "hosts.txt").read_text().splitlines()
@@ -177,7 +177,8 @@ def scan(path, source, changed, parents=()):
                 report("long-comment", n, "Keep the constraint in one or two lines.", "WARN")
 
     if test:
-        matches(r"\b(?:it|test|describe)(?:\s*\.\s*\w+)*\s*\.\s*only\b", "focused-test", "Remove .only and run the full suite.")
+        matches(r"\b(?:it|test|describe)(?:\s*\.\s*\w+)*\s*\.\s*(?:only|fails)\b", "focused-test",
+                "Remove .only or .fails and run the full suite.")
     elif js:
         if not path.startswith(("scripts/", "tools/")):
             matches(r"\bconsole\s*\.\s*(?:log|debug)\s*\(|(?<![.\w$])debugger\b(?=[ \t]*(?:;|}|\n|$))", "debug-leftover",
@@ -187,10 +188,10 @@ def scan(path, source, changed, parents=()):
                 hit(m, "literal-date-in-code", "Derive the date from the clock or an input.", end=m.end()+1)
     if not (js or html): return findings
 
-    if vault:
+    if vault and not test:
         matches(r"\b(?:localStorage|sessionStorage)\b", "vault-storage",
                 "Keep vault state in memory or use the encrypted vault store.")
-    matches(r"\b(?:innerHTML|dangerouslySetInnerHTML)\b|\bdocument\s*\.\s*write\s*\(|\beval\s*\(|\bnew\s+Function\b",
+    matches(r"\b(?:innerHTML|outerHTML|insertAdjacentHTML|setHTMLUnsafe|dangerouslySetInnerHTML)\b|\bdocument\s*\.\s*write\s*\(|\beval\s*\(|\bnew\s+Function\b",
             "html-sink", "Use textContent or rendering APIs and remove dynamic code execution.")
     matches(r"\bas\s+(?:any\b|unknown\s+as\b)", "any-cast", "Narrow the input or validate it against a type.")
     for m in re.finditer(r"\bMath\s*\.\s*random\b", code):

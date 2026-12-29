@@ -1,6 +1,6 @@
 # Code that moves money outside the listed packages belongs in one of them.
 money       (?:money|send|payments?|pay|refunds?|payouts?|checkout|rails?|rail-adapter|deposits?|withdrawals?|transfers?|gas|top-?up|fees?|balances?|settlement|amounts?|intents?)
-vault       (?:vault|apps/app)
+vault       (?:vault|apps/app|packages/(?:look|safe-page))
 keys        (?:keys?|keypair|wallet|unlock|signer|seed|passkey|crypto)
 links       (?:links?|claims?|reclaim|requests?)
 headers     (?:headers?|csp)

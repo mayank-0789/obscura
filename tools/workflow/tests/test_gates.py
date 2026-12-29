@@ -19,7 +19,7 @@ class Gates(Repo):
         self.assertIn("gates inner", self.wf("ready", TASK, code=1))
         self.assertIn("lint not switched on yet", self.gates("inner"))
         self.assertIn("gates outer", self.wf("ready", TASK, code=1))
-        self.gates("outer")
+        self.both()
         self.wf("ready", TASK)
         put(self.repo / "example", TOKEN)
         self.assertIn("FAIL secret scan", self.gates("inner", 1))
@@ -53,6 +53,7 @@ class Gates(Repo):
         self.wf("pass", TASK, "1", "--", "true")
         self.gates("inner")
         self.assertIn("FAIL ob-verify", self.gates("outer", 1))
+        self.reviewed()
         self.wf("ready", TASK, code=1)
         self.assertIn("ob-verify failed", run(wt, "tools/workflow/bin/wf", "ready", TASK, check=False).stderr)
         self.wf("waive", TASK, "unknown", "test", code=1)
@@ -77,6 +78,8 @@ class Gates(Repo):
         self.stage("pnpm-lock.yaml", "packages: {}")
         for path in ("apps/pay", "packages/refunds", "packages/rail-adapter", "packages/money", "apps/vault", "packages/x402"):
             self.assertTrue(state.surfaces([path + "/src/a.ts"]), path)
+        for path in ("apps/app", "packages/look", "packages/safe-page"):
+            self.assertIn("vault", state.surfaces([path + "/src/a.ts"]), path)
         for path in ("sendPayment.ts", "refundFlow.ts", "PayButton.tsx", "send.ts", "send-now.ts"):
             self.assertIn("money", state.surfaces([path]))
         self.enable("lint", "typecheck", "changed tests", "mutation tests", "dependency audit")

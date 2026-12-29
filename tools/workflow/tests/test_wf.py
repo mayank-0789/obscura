@@ -144,6 +144,38 @@ class Tasks(Repo):
         self.assertNotIn("READY on", self.wf("ready", TASK, code=1))
         self.assertFalse(self.data()["ready"])
 
+    def test_two_reviews_of_the_exact_commit(self):
+        self.small()
+        self.gates("inner")
+        self.gates("outer")
+        self.wf("pass", TASK, "1", "--", "true")
+        self.wf("log", TASK, "reviewed twice")
+        blocked = self.wf("ready", TASK, code=1)
+        for reviewer in ("codex", "fresh"): self.assertIn(f"review {reviewer} FAILED or missing", blocked)
+        old = self.git("rev-parse", "HEAD")
+        self.wf("pass", TASK, "codex", "--manual", "PASS", code=1)
+        self.wf("pass", TASK, "codex", "--", "echo", old, code=1)
+        self.wf("pass", TASK, "someone", "--manual", "PASS on " + old, code=1)
+        self.wf("pass", TASK, "codex", "--manual", "PASS on " + old)
+        self.assertIn("review fresh FAILED or missing", self.wf("ready", TASK, code=1))
+        self.wf("pass", TASK, "fresh", "--manual", "PASS on " + old[:7] + ", two open points are in the list")
+        self.assertRegex(self.wf("ready", TASK), r"(?s)MANUAL review codex.*MANUAL review fresh.*READY on commit")
+        self.wf("fail", TASK, "fresh", "missed the retry")
+        self.assertIn("review fresh FAILED", self.wf("ready", TASK, code=1))
+        self.wf("pass", TASK, "fresh", "--manual", "PASS on " + old)
+        self.stage("app.ts", "export const later = true\n")
+        head = snapshot(self.repo)
+        self.gates("inner")
+        self.gates("outer")
+        self.wf("pass", TASK, "1", "--", "true")
+        self.assertRegex(self.wf("show", TASK), r"(?s)review codex STALE.*review fresh STALE")
+        blocked = self.wf("ready", TASK, code=1)
+        for reviewer in ("codex", "fresh"):
+            self.assertIn(f"review {reviewer} passed on another commit", blocked)
+            self.wf("pass", TASK, reviewer, "--manual", "PASS on " + old, code=1)
+            self.wf("pass", TASK, reviewer, "--manual", "PASS on " + head)
+        self.wf("ready", TASK)
+
     def test_runner_proof(self):
         self.small()
         for line in ("Ran 1 test in 0s\nOK (skipped=1)", "# tests 1\n# pass 0\n# skipped 1",
