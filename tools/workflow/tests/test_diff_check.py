@@ -90,8 +90,10 @@ class Rules(unittest.TestCase):
         self.assertNotIn("secret-random", rules("const secret = secure()\nconst id = Math.random()"))
         for name in ("signature", "ip", "secret", "seed", "amount", "walletAddress", "ipAddress"):
             self.assertIn("log-sensitive", rules(f"console.warn(\n{{ {name} }})"))
-        for expr in ("node.outerHTML = x", "node.insertAdjacentHTML('beforeend', x)", "node.setHTMLUnsafe(x)"):
+        for expr in ("node.outerHTML = x", "node.outerHTML += x", "node.insertAdjacentHTML('beforeend', x)", "node.setHTMLUnsafe(x)"):
             self.assertIn("html-sink", rules(expr))
+        for expr in ("wrong.push(node.outerHTML.slice(0, 80))", "node.outerHTML === seen"):
+            self.assertNotIn("html-sink", rules(expr))
         self.assertIn("vault-storage", rules("localStorage.getItem('draft')"))
         self.assertNotIn("vault-storage", rules("localStorage.getItem('draft')", "apps/site/ui.ts"))
         self.assertNotIn("log-sensitive", rules("logger.info('amount', receipt)"))

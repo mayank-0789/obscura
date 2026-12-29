@@ -191,7 +191,7 @@ def scan(path, source, changed, parents=()):
     if vault and not test:
         matches(r"\b(?:localStorage|sessionStorage)\b", "vault-storage",
                 "Keep vault state in memory or use the encrypted vault store.")
-    matches(r"\b(?:innerHTML|outerHTML|insertAdjacentHTML|setHTMLUnsafe|dangerouslySetInnerHTML)\b|\bdocument\s*\.\s*write\s*\(|\beval\s*\(|\bnew\s+Function\b",
+    matches(r"\b(?:innerHTML|insertAdjacentHTML|setHTMLUnsafe|dangerouslySetInnerHTML)\b|\bouterHTML\s*\+?=(?!=)|\bdocument\s*\.\s*write\s*\(|\beval\s*\(|\bnew\s+Function\b",
             "html-sink", "Use textContent or rendering APIs and remove dynamic code execution.")
     matches(r"\bas\s+(?:any\b|unknown\s+as\b)", "any-cast", "Narrow the input or validate it against a type.")
     for m in re.finditer(r"\bMath\s*\.\s*random\b", code):
