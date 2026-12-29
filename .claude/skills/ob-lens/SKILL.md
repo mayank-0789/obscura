@@ -70,7 +70,7 @@ Read [AGENTS.md](../../../AGENTS.md) and challenge every [scenario](../../../too
 - **L44 Supply chain.** Verify pins, provenance, release-age delay, install scripts, dependency tree, lockfile and SDK diff. Justify vault bundle additions. Require CI, lint, formatting and types. Verify wiring and configuration names only.
 - **L45 Release.** Require protected environment, OIDC, pinned actions, attestation and published asset hashes. Check main triggers. Verify served bytes and production headers after approval. Separately approve and cap [funded tests](../../../tools/workflow/playbooks/mainnet.md).
 - **L46 Proof.** Run journey and tests at named SHA against base. Confirm real work and provider behaviour beyond mocks. Model money retries, locks and leases. Replay counterexamples. Remove each fix and require its named test to fail.
-- **L47 Results.** Compare UI, docs, receipts, counts and history with verified effects. Show Untouched, Pending and Moved honestly. Include failures, missing items, deduplicated retries and zero results. Save partial progress. Report performance method, spread, bottleneck and end-to-end effect.
+- **L47 Results.** Compare UI, docs, receipts, counts and history with verified effects. Show Untouched, Pending, Moved and Unknown honestly. Include failures, missing items, deduplicated retries and zero results. Save partial progress. Report performance method, spread, bottleneck and end-to-end effect.
 
 ## Line review and report
 

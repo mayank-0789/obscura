@@ -131,13 +131,15 @@ function Open({ state, room }: Screen<"open">) {
   const { before, closing } = state;
   return (
     <>
-      <Say>
-        {before === "nothing"
-          ? "Nothing from before is saved here for this account."
-          : before === "trouble"
-            ? "This browser couldn't read or save your data. If your disk is full, free up some space."
-            : `You last opened it here on ${time.format(before)}.`}
-      </Say>
+      {before !== "future" && (
+        <Say>
+          {before === "nothing"
+            ? "Nothing from before is saved here for this account."
+            : before === "trouble"
+              ? "This browser couldn't read or save your data. If your disk is full, free up some space."
+              : `You last opened it here on ${time.format(before)}.`}
+        </Say>
+      )}
       <Note>
         It locks when you close this page, switch accounts, or don't use it for
         15 minutes.
@@ -177,18 +179,24 @@ function message(state: RoomState) {
   if (state.step === "open")
     return state.closing && "Still here? Your room locks within a minute.";
   const ended = state.step === "choose" ? state.last : state;
-  if (ended === undefined)
-    return returned && "If your room was open in this tab, it's locked now.";
+  if (ended === undefined) {
+    if (!returned) return "";
+    return state.step === "choose" && state.wallets.length === 0
+      ? "Still no wallet here. Check that it's turned on."
+      : "If your room was open in this tab, it's locked now.";
+  }
   if (!("how" in ended)) return "";
   const { wallet, how } = ended;
   const verb = state.step === "choose" ? "connect" : "sign";
   return {
     declined: `You said no in ${wallet}, or closed it. Nothing moved.`,
-    failed: `${wallet} didn't ${verb}. If you didn't say no, open it and check that it's ready, then try again.`,
+    failed: `${wallet} didn't ${verb}. If you didn't say no, open it and check that it's ready, then try again. Still nothing? Load this page again.`,
     switched: `You switched accounts in ${wallet}. Choose it again.`,
     disconnected: `${wallet} disconnected.`,
     "not-yours":
       "That answer doesn't fit this account. Turn off your other wallets, then load this page again. Hardware wallets don't work here yet.",
+    blocked:
+      "This browser doesn't let Obscura save anything, so your room can't open. Allow site data for this page, then load it again.",
     busy: "Your room is open in another tab. Close that tab, then try again.",
   }[how];
 }

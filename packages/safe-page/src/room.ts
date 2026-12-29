@@ -1,11 +1,12 @@
 import { openBox } from "./box.ts";
 import { type WalletState, watchWallets } from "./wallet.ts";
 
-type Refusal = "declined" | "failed" | "not-yours" | "busy";
+type Refusal = "declined" | "failed" | "not-yours" | "busy" | "blocked";
+type Before = Date | "nothing" | "trouble" | "future";
 type Own =
   | { step: "signing" | "opening"; wallet: string }
   | { step: "shut"; wallet: string; address: string; how: Refusal }
-  | { step: "open"; before: Date | "nothing" | "trouble"; closing: boolean }
+  | { step: "open"; before: Before; closing: boolean }
   | { step: "locked" };
 export type RoomState = WalletState | Own;
 
@@ -18,6 +19,7 @@ export function watchRoom() {
   let own: Own | undefined;
   let seen = moment();
   let away = 0;
+  const closing = () => away >= 14 * minute;
   let attempt: AbortController | undefined;
   let release: (() => void) | undefined;
   const trying = () => own?.step === "signing" || own?.step === "opening";
@@ -37,16 +39,17 @@ export function watchRoom() {
 
   function lock() {
     show({ step: "locked" });
+    wallets.cancel();
     location.reload();
   }
 
   function checkTime() {
-    if (own?.step !== "open") return;
+    if (own?.step !== "open" && own?.step !== "opening") return;
     const now = moment();
     away += Math.max(0, now.date - seen.date, now.clock - seen.clock);
     seen = now;
     if (away >= 15 * minute) lock();
-    else if (away >= 14 * minute && !own.closing)
+    else if (own.step === "open" && closing() && !own.closing)
       show({ ...own, closing: true });
   }
 
@@ -77,7 +80,7 @@ export function watchRoom() {
     attempt = new AbortController();
     const { signal } = attempt;
     const check = () => {
-      wallets.check();
+      tick();
       signal.throwIfAborted();
     };
     const refuse = (how: Refusal) => {
@@ -88,42 +91,51 @@ export function watchRoom() {
       new TextEncoder().encode(
         `Obscura test room\n\nSigning this opens your test room. It moves no money.\n\nOnly sign it on ${location.origin}`,
       ),
+      () => {
+        if (signal.aborted) return;
+        seen = moment();
+        away = 0;
+        show({ step: "opening", wallet: now.wallet });
+      },
     );
     if (typeof answer === "string") {
       refuse(answer);
       return;
     }
+    const limit = () => AbortSignal.any([signal, AbortSignal.timeout(3000)]);
+    let waiting: AbortSignal | undefined;
     try {
-      const answered = moment();
-      signal.throwIfAborted();
-      show({ step: "opening", wallet: now.wallet });
       check();
-      const limit = () => AbortSignal.any([signal, AbortSignal.timeout(3000)]);
       tabs.postMessage("open");
-      await take(limit());
+      waiting = limit();
+      await take(waiting);
       check();
       const disk = limit();
       const stopped = Promise.withResolvers<never>();
       disk.addEventListener("abort", stopped.reject);
       const wait = <T>(work: Promise<T>) =>
         Promise.race([work, stopped.promise]);
-      let before: Date | "nothing" | "trouble";
+      let before: Before;
       try {
         const box = await wait(openBox(answer, signal));
         check();
-        const opened = await wait(box.read("opened"));
-        before = typeof opened === "number" ? new Date(opened) : "nothing";
+        const opened = await wait(box.read("opened", disk));
         check();
-        await wait(box.write("opened", Date.now()));
+        const time = Date.now();
+        before =
+          typeof opened !== "number"
+            ? "nothing"
+            : opened > time
+              ? "future"
+              : new Date(opened);
+        await wait(box.write("opened", time, disk));
       } catch {
         before = "trouble";
       }
       check();
-      seen = answered;
-      show({ step: "open", before, closing: false });
-      checkTime();
+      show({ step: "open", before, closing: closing() });
     } catch {
-      refuse("busy");
+      refuse(waiting?.aborted === true ? "busy" : "blocked");
     } finally {
       answer.fill(0);
     }

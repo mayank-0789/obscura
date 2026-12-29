@@ -35,6 +35,11 @@ async function onTheParts(use: (page: Page) => Promise<void>) {
 
 const secret = Array.from({ length: 64 }, (_, index) => index + 1);
 const bob = "50.050051 to bob";
+const sample = {
+  id: "a74eef3d591a9ab72fdb0c6cd61095c4866db1f46d46d8d1177b07ddfaeca5c2",
+  entry:
+    "b5801d179947f725c3f7bfaf7bcbf34d0837f9f1ef9383cfb915017e518177798e6620c8b75d52f15e",
+};
 
 test("the box gives back what went in, and overwrites the secret it was given", async () => {
   await onTheParts(async (page) => {
@@ -238,6 +243,29 @@ test("its key can't be taken out, and once it's stopped it writes nothing more",
   });
 });
 
+test("a box sealed by the first version still opens", async () => {
+  await onTheParts(async (page) => {
+    const kept = await page.evaluate(
+      async ([bytes, name, sealed]) => {
+        const [id, entry] = [name, sealed].map((hex) =>
+          Uint8Array.from(hex.match(/../g) ?? [], (pair) =>
+            Number.parseInt(pair, 16),
+          ),
+        );
+        if (id === undefined || entry === undefined) throw new Error("no box");
+        const { signal } = new AbortController();
+        const box = await window.parts.openBox(new Uint8Array(bytes), signal);
+        const empty = await box.read("opened");
+        await box.write("other", 1);
+        await window.tools.put(id.buffer, entry.buffer);
+        return [empty, await box.read("opened")];
+      },
+      [secret, sample.id, sample.entry] as const,
+    );
+    expect(kept).toEqual([undefined, 1804151530000]);
+  });
+});
+
 test("only a signature by the address itself, for exactly this message, is accepted", async () => {
   const order = 2n ** 252n + 27742317777372353535851937790883648493n;
   const cases: [string, boolean, string, number[], number[]][] = [];
@@ -371,7 +399,9 @@ test("after a restart the room remembers, and nothing in the whole browser folde
   expect(await found(signature.toString("base64"))).toEqual([]);
   expect(await found(signature.toString("hex"))).toEqual([]);
   const inOurData = async (needle: string) =>
-    (await found(needle)).filter((file) => file.includes("IndexedDB"));
+    (await found(needle)).filter((file) =>
+      /IndexedDB|Local Storage|Session Storage/.test(file),
+    );
   expect(await inOurData("obscura")).not.toEqual([]);
   for (const word of ["Phantom", "opened", opened.getTime().toString()])
     expect(await inOurData(word)).toEqual([]);

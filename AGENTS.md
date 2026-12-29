@@ -25,7 +25,7 @@ Follow the [workflow map](tools/workflow/README.md).
 - Make money APIs idempotent and state transitions atomic.
 - Retry only after landing is impossible at expiry and a fresh history read covering expiry proves absence.
 - Count pending spends against budgets. Never repay while pending.
-- Distinguish Untouched, Pending and Moved. Never show Failed while payment might still land.
+- Distinguish Untouched, Pending, Moved and Unknown. Never show Failed while payment might still land.
 - A payer report can only start processing. Only a verified, successful, `finalized` payment can be Paid.
 
 ## Privacy and secrets

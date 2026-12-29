@@ -68,6 +68,7 @@ export function watchWallets(changed: () => void) {
   let off: (() => void) | undefined;
 
   function publish(next: WalletState, unsubscribe?: () => void) {
+    if (current.step === "twins") return;
     current = next;
     const remove = off;
     off = unsubscribe;
@@ -144,7 +145,7 @@ export function watchWallets(changed: () => void) {
     }
   }
 
-  async function sign(message: Uint8Array<ArrayBuffer>) {
+  async function sign(message: Uint8Array<ArrayBuffer>, answered: () => void) {
     const connected = current;
     const account = check();
     let signature: Uint8Array<ArrayBuffer> | undefined;
@@ -160,6 +161,7 @@ export function watchWallets(changed: () => void) {
         ? field(result[0], "signature")
         : undefined;
       if (!(bytes instanceof Uint8Array)) return "failed";
+      answered();
       signature = new Uint8Array(bytes);
       bytes.fill(0);
       const valid = await isFrom(connected.address, message, signature);

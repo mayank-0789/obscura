@@ -1,3 +1,6 @@
+import { mkdir, mkdtempDisposable, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { chromium } from "playwright-core";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
@@ -41,16 +44,19 @@ const keys = { [first.address]: first.key, [second.address]: second.key };
 const phantom = { name: "Phantom", keys };
 type Kinds = Parameters<typeof withWallets>[1];
 
-type Step = "grant" | "deriveKey" | "encrypt";
+type Step = "verify" | "grant" | "importKey" | "deriveKey" | "encrypt";
 declare global {
   interface Window {
     given: Uint8Array[];
     waiting: (() => void)[];
     slow: "" | Step;
+    sawTitle: (title: string) => void;
     turned: boolean;
     pause: (step: Step) => Promise<void>;
     full: boolean;
     stuck: boolean;
+    keysMade: number;
+    onPut: (request: IDBRequest) => void;
   }
 }
 
@@ -74,15 +80,20 @@ async function prepare(context: BrowserContext) {
     window.slow = "";
     window.full = false;
     window.stuck = false;
+    window.keysMade = 0;
+    window.onPut = () => {};
     const { subtle } = crypto;
     const { wrap } = window.tools;
-    wrap(subtle, "importKey", (call, [, bytes, use]) => {
-      if (use === "HKDF" && bytes instanceof Uint8Array)
+    wrap(subtle, "importKey", async (call, [, bytes, use]) => {
+      if (use === "HKDF" && bytes instanceof Uint8Array) {
         window.given.push(bytes);
+        await window.pause("importKey");
+      }
       return call();
     });
-    wrap(subtle, "verify", (call, [, , bytes]) => {
+    wrap(subtle, "verify", async (call, [, , bytes]) => {
       if (bytes instanceof Uint8Array) window.given.push(bytes);
+      await window.pause("verify");
       return call();
     });
     window.pause = async (step) => {
@@ -93,6 +104,7 @@ async function prepare(context: BrowserContext) {
     };
     for (const step of ["deriveKey", "encrypt"] as const)
       wrap(subtle, step, async (call) => {
+        if (step === "deriveKey") window.keysMade++;
         await window.pause(step);
         return call();
       });
@@ -111,10 +123,12 @@ async function prepare(context: BrowserContext) {
     );
     wrap(IDBObjectStore.prototype, "put", (call) => {
       const request = call();
-      if (window.full && request instanceof IDBRequest)
+      if (!(request instanceof IDBRequest)) return request;
+      if (window.full)
         request.addEventListener("success", () => {
           request.transaction?.abort();
         });
+      queueMicrotask(() => window.onPut(request));
       return request;
     });
   });
@@ -189,6 +203,9 @@ test("one click and one signature open the room, and it remembers when it was op
         (await indexedDB.databases()).map(({ name }) => name),
       ),
     ).toEqual(["obscura"]);
+    expect(
+      await page.evaluate(() => [localStorage.length, sessionStorage.length]),
+    ).toEqual([0, 0]);
     expect(await page.evaluate(() => window.calls)).toEqual([
       "Phantom connect",
       "Phantom signMessage",
@@ -201,6 +218,38 @@ test("one click and one signature open the room, and it remembers when it was op
       "You last opened it here on 4 March 2027 at 14:42.",
     );
     expect(await entries(page)).toHaveLength(1);
+  });
+});
+
+test("when a room locks, the host sees only that the page is loaded again", async () => {
+  await open(async (page) => {
+    const asked: Record<string, unknown>[] = [];
+    await page.route("**", async (route) => {
+      const request = route.request();
+      const headers = await request.allHeaders();
+      delete headers["cache-control"];
+      if (request.isNavigationRequest() && headers["referer"] === site.url)
+        delete headers["referer"];
+      asked.push({
+        url: request.url(),
+        method: request.method(),
+        body: request.postData(),
+        headers,
+      });
+      await route.continue();
+    });
+    const loads = async () => {
+      await title(page, "Which wallet is yours?");
+      await page.waitForLoadState("networkidle");
+      return asked.splice(0);
+    };
+    await page.reload();
+    const before = await loads();
+    await openRoom(page, first.address);
+    expect(asked).toEqual([]);
+    await press(page, "Lock");
+    expect(await loads()).toEqual(before);
+    expect(before[0]).toMatchObject({ url: site.url, body: null });
   });
 });
 
@@ -321,22 +370,39 @@ const goOn = async (page: Page) =>
     for (const go of window.waiting) go();
   });
 
-test("an account switched after signing, right before the room opens, opens nothing", async () => {
-  await open(async (page) => {
-    await pausedWhileOpening(page);
-    await page.evaluate(
-      (one) => window.fakes[0]?.switchTo(one, true),
-      second.address,
-    );
-    await goOn(page);
-    await title(page, "Which wallet is yours?");
-    expect(await entries(page)).toEqual([]);
-    expect(await holders(page)).toBe(0);
-  });
-});
+test.each([
+  ["verify", 0],
+  ["deriveKey", 0],
+  ["encrypt", 1],
+] as const)(
+  "an account switched after signing (%s) opens nothing, not even for a moment",
+  async (step, saved) => {
+    await open(async (page) => {
+      const titles: string[] = [];
+      await page.exposeFunction("sawTitle", (one: string) => titles.push(one));
+      await pausedWhileOpening(page, step);
+      await page.evaluate(() => {
+        new MutationObserver(() => {
+          window.sawTitle(document.querySelector("h1")?.textContent ?? "");
+        }).observe(document.body, { childList: true, subtree: true });
+      });
+      await page.evaluate(
+        (one) => window.fakes[0]?.switchTo(one, true),
+        second.address,
+      );
+      await goOn(page);
+      await title(page, "Which wallet is yours?");
+      expect(titles).not.toContain("Your room is open");
+      expect((await entries(page)).length).toBeLessThanOrEqual(saved);
+      expect(await holders(page)).toBe(0);
+    });
+  },
+);
 
 test.each([
+  ["cancel", "verify"],
   ["cancel", "grant"],
+  ["cancel", "importKey"],
   ["cancel", "deriveKey"],
   ["cancel", "encrypt"],
   ["freeze", "deriveKey"],
@@ -347,7 +413,8 @@ test.each([
   async (how, step) => {
     await open(async (page) => {
       await pausedWhileOpening(page, step);
-      expect(await holders(page)).toBe(1);
+      expect(await holders(page)).toBe(step === "verify" ? 0 : 1);
+      const made = await page.evaluate(() => window.keysMade);
       if (how === "cancel") await press(page, "Cancel");
       else
         await page.evaluate((name) => {
@@ -355,15 +422,61 @@ test.each([
             new Event(name),
           );
         }, how);
+      const stillAsking = step === "grant" ? 1 : 0;
+      await expect.poll(async () => holders(page)).toBe(stillAsking);
       await goOn(page).catch(() => {});
       await expect.poll(async () => holders(page)).toBe(0);
       await page.waitForTimeout(300);
+      expect(await page.evaluate(() => window.keysMade)).toBeLessThanOrEqual(
+        made,
+      );
       expect(await holders(page)).toBe(0);
       expect(await entries(page)).toEqual([]);
       expect(await button(page, "Lock").count()).toBe(0);
     });
   },
 );
+
+test.each([
+  ["handed over", "takes it back", 0],
+  ["accepted", "comes too late for it", 1],
+] as const)(
+  "a cancel when the save was %s %s, and the room stays shut",
+  async (when, _, most) => {
+    await open(async (page) => {
+      await pausedWhileOpening(page, "encrypt");
+      await page.clock.fastForward(500);
+      await page.evaluate((moment) => {
+        window.onPut = (request) => {
+          const cancel = [...document.querySelectorAll("button")].find(
+            ({ textContent }) => textContent === "Cancel",
+          );
+          if (moment === "handed over") cancel?.click();
+          else
+            request.addEventListener("success", () =>
+              setTimeout(() => cancel?.click()),
+            );
+        };
+      }, when);
+      await goOn(page);
+      await title(page, "Phantom is connected");
+      await page.waitForTimeout(300);
+      expect((await entries(page)).length).toBeLessThanOrEqual(most);
+      expect(await holders(page)).toBe(0);
+    });
+  },
+);
+
+test("a save that takes longer than three seconds is never saved later", async () => {
+  await open(async (page) => {
+    await pausedWhileOpening(page, "encrypt");
+    await title(page, "Your room is open");
+    expect(await words(page)).toContain("couldn't read or save your data");
+    await goOn(page);
+    await page.waitForTimeout(300);
+    expect(await entries(page)).toEqual([]);
+  });
+});
 
 test("a full disk or a missing one never keeps the room shut, and the page says so", async () => {
   const trouble =
@@ -395,16 +508,19 @@ test("a disk that never answers doesn't keep the room shut either", async () => 
   });
 });
 
-test("a computer that slept while the room was opening finds it locked", async () => {
-  await open(async (page) => {
-    await pausedWhileOpening(page);
-    const now = await page.evaluate(() => Date.now());
-    await page.clock.pauseAt(now + 1000);
-    await page.clock.setSystemTime(now + 16 * minute);
-    await goOn(page);
-    expect(await isLocked(page)).toBe(true);
-  });
-});
+test.each(["verify", "grant", "importKey", "deriveKey", "encrypt"] as const)(
+  "a computer that slept while the room was opening (%s) finds it locked",
+  async (step) => {
+    await open(async (page) => {
+      await pausedWhileOpening(page, step);
+      const now = await page.evaluate(() => Date.now());
+      await page.clock.pauseAt(now + 1000);
+      await page.clock.setSystemTime(now + 16 * minute);
+      await goOn(page);
+      expect(await isLocked(page)).toBe(true);
+    });
+  },
+);
 
 test("when the server doesn't give the page again, it stays locked and can be loaded later", async () => {
   await open(async (page) => {
@@ -412,6 +528,7 @@ test("when the server doesn't give the page again, it stays locked and can be lo
     await page.route(site.url, async (route) => route.fulfill({ status: 204 }));
     await press(page, "Lock");
     await title(page, "Your room is locked");
+    expect(await page.evaluate(() => window.fakes[0]?.listening())).toBe(0);
     await page.evaluate((one) => {
       window.fakes[0]?.switchTo(one);
     }, second.address);
@@ -452,6 +569,54 @@ test("a changed entry is called unreadable and left as it is, and another wallet
     expect(await again(first.address)).toContain("You last opened it here");
     expect(await again(second.address)).toContain(nothing);
   });
+});
+
+test("a time that's still to come isn't called the last one", async () => {
+  await open(async (page) => {
+    await openRoom(page, first.address);
+    await press(page, "Lock");
+    expect(await isLocked(page)).toBe(true);
+    await page.clock.setSystemTime(new Date("2026-03-04T09:12:10Z"));
+    await openRoom(page, first.address);
+    const read = await words(page);
+    expect(read).not.toContain("last opened");
+    expect(read).not.toContain("2027");
+    expect(read).not.toContain(nothing);
+    await press(page, "Lock");
+    expect(await isLocked(page)).toBe(true);
+    await openRoom(page, first.address);
+    expect(await words(page)).toContain(
+      "You last opened it here on 4 March 2026 at 14:42.",
+    );
+  });
+});
+
+test("a browser that blocks site data keeps the room shut and says why", async () => {
+  await using folder = await mkdtempDisposable(join(tmpdir(), "blocked-"));
+  await mkdir(join(folder.path, "Default"));
+  await writeFile(
+    join(folder.path, "Default/Preferences"),
+    JSON.stringify({
+      profile: { default_content_setting_values: { cookies: 2 } },
+    }),
+  );
+  const context = await chromium.launchPersistentContext(folder.path, {
+    channel: "chromium",
+  });
+  await withClock(context, start);
+  const page = await visit(context);
+  await connect(page, first.address);
+  for (let i = 0; i < 2; i++) {
+    await askToSign(page);
+    await answer(page);
+    await says(
+      page,
+      "This browser doesn't let Obscura save anything, so your room can't open. Allow site data for this page, then load it again.",
+    );
+    await title(page, "Phantom is connected");
+    expect(await button(page, "Lock").count()).toBe(0);
+  }
+  await context.close();
 });
 
 test.each([
@@ -645,6 +810,21 @@ test("opening it in another tab locks this one first", async () => {
     expect(await holders(other)).toBe(1);
     await openRoom(page, first.address);
     expect(await isLocked(other)).toBe(true);
+  });
+});
+
+test("a signature that comes after a cancel leaves the room in another tab open", async () => {
+  await open(async (page, context) => {
+    await openRoom(page, first.address);
+    const other = await visit(context);
+    await connect(other, first.address);
+    await askToSign(other);
+    await press(other, "Cancel");
+    await title(other, "Phantom is connected");
+    await answer(other);
+    await other.waitForTimeout(300);
+    await title(page, "Your room is open");
+    expect(await holders(page)).toBe(1);
   });
 });
 

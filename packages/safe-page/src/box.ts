@@ -21,6 +21,7 @@ const settled = async (target: EventTarget, good: string, bad: string) =>
 
 async function run<T>(
   mode: IDBTransactionMode,
+  signal: AbortSignal,
   use: (store: IDBObjectStore) => IDBRequest<T>,
 ) {
   const opening = indexedDB.open("obscura", 1);
@@ -32,7 +33,13 @@ async function run<T>(
   try {
     const transaction = db.transaction("box", mode, { durability: "strict" });
     const request = use(transaction.objectStore("box"));
-    await settled(transaction, "complete", "abort");
+    const stop = () => {
+      if (request.readyState === "pending") transaction.abort();
+    };
+    signal.addEventListener("abort", stop);
+    await settled(transaction, "complete", "abort").finally(() =>
+      signal.removeEventListener("abort", stop),
+    );
     return request.result;
   } finally {
     db.close();
@@ -49,6 +56,7 @@ export async function openBox(
     "deriveBits",
   ]);
   secret.fill(0);
+  signal.throwIfAborted();
   const aes = { name: "AES-GCM", length: 256 };
   const key = await subtle.deriveKey(hkdf("seal"), root, aes, false, [
     "encrypt",
@@ -58,23 +66,25 @@ export async function openBox(
     subtle.deriveBits(hkdf(`name/${name}`), root, 256);
 
   return {
-    async read(name: string): Promise<unknown> {
+    async read(name: string, limit = signal): Promise<unknown> {
       const id = await idOf(name);
-      const entry: unknown = await run("readonly", (store) => store.get(id));
+      const entry: unknown = await run("readonly", limit, (store) =>
+        store.get(id),
+      );
       if (entry === undefined) return undefined;
       if (!(entry instanceof ArrayBuffer)) throw new TypeError("Damaged entry");
       const [nonce, sealed] = [entry.slice(0, 12), entry.slice(12)];
       const plain = await subtle.decrypt(gcm(nonce, id), key, sealed);
       return JSON.parse(new TextDecoder().decode(plain));
     },
-    async write(name: string, value: unknown) {
+    async write(name: string, value: unknown, limit = signal) {
       const id = await idOf(name);
       const nonce = crypto.getRandomValues(new Uint8Array(12));
       const plain = text.encode(JSON.stringify(value));
       const sealed = await subtle.encrypt(gcm(nonce, id), key, plain);
       const entry = await new Blob([nonce, sealed]).arrayBuffer();
-      await run("readwrite", (store) => {
-        signal.throwIfAborted();
+      await run("readwrite", limit, (store) => {
+        limit.throwIfAborted();
         return store.put(entry, id);
       });
     },

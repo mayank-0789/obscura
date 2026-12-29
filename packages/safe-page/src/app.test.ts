@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { networkInterfaces } from "node:os";
 import type { Browser, BrowserContextOptions, Page } from "playwright-core";
 import { chromium } from "playwright-core";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
@@ -101,8 +103,12 @@ test("a wallet connects after a click and a yes, and its address can be copied e
       await says(page, "Phantom is asking if this page may see your address.");
       await page.evaluate((one) => window.fakes[0]?.answer(one), first);
       await title(page, "Phantom is connected");
-      const line = page.locator("[translate=no]");
-      expect((await line.innerText()).replaceAll(/\s/g, "")).toBe(first);
+      const line = page.locator("p.address");
+      expect(await line.getAttribute("translate")).toBe("no");
+      expect(await line.innerText()).toBe(first);
+      expect(await line.locator("span").allInnerTexts()).toEqual(
+        first.match(/.{4}/g),
+      );
       await line.click();
       await page.keyboard.press("Control+C");
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
@@ -116,6 +122,72 @@ test("a wallet connects after a click and a yes, and its address can be copied e
       expect(await calls(page)).toEqual(["Phantom connect"]);
     },
     { permissions: ["clipboard-read", "clipboard-write"] },
+  );
+});
+
+const lost =
+  "Nothing here yet? Load this page again. If that doesn't help, turn on JavaScript for this page.";
+test.concurrent.each([
+  ["scripts are off", { javaScriptEnabled: false }, null, true],
+  ["the app's file doesn't arrive", {}, /\.js$/, true],
+  ["nothing but the page arrives", {}, /\.(?:js|css)$/, false],
+])("when %s, the page says what to do", async (_, options, missing, waits) => {
+  const page = await browser.newPage({ viewport: wide, ...options });
+  if (missing !== null)
+    await page.route(missing, async (route) => route.abort());
+  await page.goto(site.url);
+  const line = page.getByText(lost);
+  expect(await line.isVisible()).toBe(!waits);
+  await line.waitFor({ timeout: 8000 });
+  await page.close();
+});
+
+test("without its style file the app still fits, and those first words are gone", async () => {
+  await open(
+    [phantom],
+    async (page) => {
+      expect(await page.getByText(lost).count()).toBe(0);
+      const sizes = await page
+        .locator("svg")
+        .evaluateAll((nodes) =>
+          nodes.map((node) => node.getBoundingClientRect().height),
+        );
+      expect(sizes.length).toBeGreaterThan(0);
+      expect(Math.max(...sizes)).toBeLessThan(40);
+    },
+    {},
+    async (page) => page.route(/\.css$/, async (route) => route.abort()),
+  );
+});
+
+test("nothing of the last screen stays behind on the next one", async () => {
+  await open(
+    [phantom],
+    async (page) => {
+      await ask(page);
+      const links = [button(page, "Cancel"), button(page, "I don't see it")];
+      const [left, right] = await Promise.all(
+        links.map(async (link) => link.boundingBox()),
+      );
+      if (left == null || right == null) throw new Error("no links");
+      const x = Math.ceil(left.x + left.width + 2);
+      const clip = {
+        x,
+        y: Math.floor(left.y),
+        width: Math.floor(right.x) - x - 2,
+        height: 48,
+      };
+      const now = await page.screenshot({ clip });
+      await page.evaluate(() => {
+        document.body.hidden = true;
+        return document.body.offsetHeight;
+      });
+      await page.evaluate(() => {
+        document.body.hidden = false;
+      });
+      expect((await page.screenshot({ clip })).equals(now)).toBe(true);
+    },
+    { viewport: { width: 1280, height: 800 } },
   );
 });
 
@@ -152,7 +224,7 @@ test("only a real no is called a no", async () => {
       await refuse(kind);
       await says(
         page,
-        "Phantom didn't connect. If you didn't say no, open it and check that it's ready, then try again.",
+        "Phantom didn't connect. If you didn't say no, open it and check that it's ready, then try again. Still nothing? Load this page again.",
       );
       await title(page, "Which wallet is yours?");
     }
@@ -178,7 +250,7 @@ test.each([
     );
     await says(
       page,
-      "Phantom didn't connect. If you didn't say no, open it and check that it's ready, then try again.",
+      "Phantom didn't connect. If you didn't say no, open it and check that it's ready, then try again. Still nothing? Load this page again.",
     );
     expect(await page.content()).not.toMatch(/9fQ2|4Zw8|0fQ2/);
     expect(await page.evaluate(() => window.fakes[0]?.listening())).toBe(0);
@@ -463,6 +535,55 @@ test.each([
   });
 });
 
+test("when doubles come and go while the list is read, the warning names the one that's left", async () => {
+  await open([], async (page) => {
+    await page.evaluate(() => {
+      const lab = {
+        make: (name: string, chains?: () => void) => ({
+          version: "1.0.0",
+          name,
+          icon: "data:image/png;base64,",
+          get chains() {
+            chains?.();
+            return ["solana:mainnet"];
+          },
+          features: {},
+          accounts: [],
+        }),
+        register: (wallet: object) => {
+          let leave: (() => void) | undefined;
+          dispatchEvent(
+            new CustomEvent("wallet-standard:register-wallet", {
+              detail: (api: { register: (one: object) => () => void }) => {
+                leave = api.register(wallet);
+              },
+            }),
+          );
+          return leave;
+        },
+      };
+      const double = lab.make("Someone");
+      let leave: (() => void) | undefined;
+      let armed = false;
+      lab.register(
+        lab.make("Backpack", () => {
+          if (!armed) return;
+          armed = false;
+          leave?.();
+          lab.register(lab.make("Backpack"));
+        }),
+      );
+      leave = lab.register(double);
+      lab.register(lab.make("Phantom"));
+      double.name = "Phantom";
+      armed = true;
+      lab.register(lab.make("Another"));
+    });
+    await title(page, "Two extensions call themselves Backpack");
+    expect(await calls(page)).toEqual([]);
+  });
+});
+
 test("the screen reader hears every change from one status that is always there, and the new title gets the focus", async () => {
   await open([signing], async (page) => {
     const status = page.getByRole("status");
@@ -508,6 +629,28 @@ test("someone who sees no wallet window, or has just added a wallet, can load th
       requests.slice(before).filter((url) => url === site.url),
     ).toHaveLength(2);
   });
+});
+
+test("someone who has added a wallet that isn't there hears so", async () => {
+  await open([], async (page) => {
+    await title(page, "You'll need a wallet first");
+    expect(await page.getByRole("status").innerText()).toBe("");
+    await press(page, "I've added one");
+    await says(page, "Still no wallet here. Check that it's turned on.");
+    await title(page, "You'll need a wallet first");
+  });
+});
+
+test("the pretend Umbra is not in the app", async () => {
+  const mark = "Landing outside window";
+  const source = "packages/pretend-umbra/src/pretend-umbra.ts";
+  expect(await readFile(source, "utf8")).toContain(mark);
+  const scripts = site.files.filter((file) => file.endsWith(".js"));
+  expect(scripts).toHaveLength(1);
+  for (const file of scripts) {
+    const script = await fetch(`${site.url}${file}`);
+    expect(await script.text()).not.toContain(mark);
+  }
 });
 
 test("the host gets the same requests with every wallet, and nothing after the start", async () => {
@@ -594,6 +737,22 @@ const screens: Record<string, readonly [Kinds, (page: Page) => Promise<void>]> =
         await title(page, "Opening your room");
       },
     ],
+    blocked: [
+      [signing],
+      async (page) => {
+        await connect(page, owner.address);
+        await askToSign(page);
+        await page.evaluate(async () => {
+          Object.defineProperty(navigator.locks, "request", {
+            value: async () => {
+              throw new DOMException("no", "SecurityError");
+            },
+          });
+          await window.fakes[0]?.sign("yes");
+        });
+        await page.getByText("This browser doesn't let Obscura save").waitFor();
+      },
+    ],
     "wrong account": [
       [signing],
       async (page) => {
@@ -646,7 +805,7 @@ test.concurrent.each([
     "refused",
     [
       "Which wallet is yours?",
-      "Phantom didn't connect. If you didn't say no, open it and check that it's ready, then try again.",
+      "Phantom didn't connect. If you didn't say no, open it and check that it's ready, then try again. Still nothing? Load this page again.",
       "Phantom",
       "Backpack",
       "Solflare",
@@ -813,4 +972,17 @@ test.concurrent.each(
     prepare,
     screen === "unsafe" ? unsafe : site,
   );
+});
+
+test("the local server answers this computer only", async () => {
+  const { port } = new URL(site.url);
+  expect((await fetch(`http://127.0.0.1:${port}/`)).status).toBe(200);
+  const others = Object.values(networkInterfaces())
+    .flatMap((list) => list ?? [])
+    .filter(({ family, internal }) => family === "IPv4" && !internal)
+    .map(({ address }) => address);
+  for (const address of ["127.0.0.2", ...others])
+    await expect(fetch(`http://${address}:${port}/`)).rejects.toThrow(
+      "fetch failed",
+    );
 });
