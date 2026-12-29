@@ -190,6 +190,7 @@ test("one click and one signature open the room, and it remembers when it was op
 
 test.concurrent.each([
   ["another account", "That answer doesn't fit this account."],
+  ["a message changed in place", "That answer doesn't fit this account."],
   ["a changed message", "That answer doesn't fit this account."],
   ["no signature", "Phantom didn't sign."],
   ["text for a signature", "Phantom didn't sign."],
@@ -392,13 +393,11 @@ test("when the server doesn't give the page again, it stays locked and can be lo
   await open(async (page) => {
     await openRoom(page, first.address);
     await page.route(site.url, async (route) => route.fulfill({ status: 204 }));
-    await page.evaluate((one) => {
-      window.fakes[0]?.switchTo(one);
-    }, second.address);
+    await press(page, "Lock");
     await title(page, "Your room is locked");
     await page.evaluate((one) => {
       window.fakes[0]?.switchTo(one);
-    }, first.address);
+    }, second.address);
     await page.clock.fastForward(20 * minute);
     expect((await page.locator("main").innerText()).split(/\n+/)).toEqual([
       "Your room is locked",

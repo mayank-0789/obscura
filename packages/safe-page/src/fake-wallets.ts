@@ -17,6 +17,7 @@ export type Answer =
   | "yes"
   | "another account"
   | "a changed message"
+  | "a message changed in place"
   | "no signature"
   | "text for a signature"
   | "nothing";
@@ -234,6 +235,7 @@ export async function withWallets(
         sign: async (answer) => {
           for (const { input, yes } of toSign.splice(0)) {
             const { address } = input.account;
+            if (answer === "a message changed in place") input.message.fill(33);
             const message =
               answer === "a changed message"
                 ? new Uint8Array([...input.message, 33])

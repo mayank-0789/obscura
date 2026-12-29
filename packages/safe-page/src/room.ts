@@ -60,7 +60,6 @@ export function watchRoom() {
     const granted = Promise.withResolvers<void>();
     navigator.locks
       .request("room", { signal }, () => {
-        if (signal.aborted) return granted.reject(signal.reason);
         const held = Promise.withResolvers<void>();
         release = held.resolve;
         granted.resolve();
