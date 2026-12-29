@@ -108,12 +108,13 @@ function readPayment(value: unknown): Payment {
   return { ...item, state };
 }
 
+const paymentIds = (list: List) => new Set(list.map((p) => p.id));
 const claimed = (list: List) =>
   new Set(list.flatMap((p) => (p.state === "paid" ? [p.transaction] : [])));
 function readList(value: unknown) {
   check(Array.isArray(value));
   const list = Array.from(value, readPayment);
-  check(new Set(list.map((p) => p.id)).size === list.length);
+  check(paymentIds(list).size === list.length);
   check(claimed(list).size === list.filter((p) => p.state === "paid").length);
   return list;
 }
@@ -139,10 +140,7 @@ function transfer(e: U.Entry, way: "in" | "out", wallet: Wallet) {
 }
 function readHistory(view: U.Account, wallet: Wallet, token: string) {
   const sum = (notes: readonly U.Note[]) =>
-    notes.reduce(
-      (total, n) => (n.token === token ? total + n.units : total),
-      0n,
-    );
+    notes.reduce((acc, n) => (n.token === token ? acc + n.units : acc), 0n);
   const movements: Movement[] = [];
   const plain: Movement[] = [];
   const numbered = new Map<U.PaymentId, Movement>();
@@ -177,13 +175,7 @@ function inTime({ since, landBy }: Payment, { slot }: U.Entry) {
   return slot > since && (landBy === null || slot <= landBy);
 }
 function alike(p: Payment, m: Movement) {
-  const { action } = p.order;
-  return (
-    action !== "send" &&
-    (action !== "merge" || m.entry.spent.length > 1) &&
-    inTime(p, m.entry) &&
-    fits(p, m)
-  );
+  return p.order.action !== "send" && inTime(p, m.entry) && fits(p, m);
 }
 function exact(notes: Payment["notes"], entry: U.Entry) {
   if (notes?.length !== entry.spent.length) return false;
@@ -193,12 +185,14 @@ function exact(notes: Payment["notes"], entry: U.Entry) {
 function judge(
   list: List,
   view: U.Account,
+  unknown: U.Account["payments"],
   slot: bigint,
   { plain, numbered, spentIds }: ReturnType<typeof readHistory>,
 ) {
   const taken = claimed(list);
   const local = new Map(view.payments.map((one) => [one.id, one]));
   const released = (p: Payment) => local.get(p.id)?.held === false;
+  const shared = (entry: U.Entry) => unknown.some((p) => exact(p.notes, entry));
   const known = list.map((p) => {
     if (p.state !== "open") return p;
     const notes = p.notes ?? local.get(p.id)?.notes ?? null;
@@ -214,13 +208,11 @@ function judge(
     if (p.state !== "open") return p;
     const { notes, landBy } = p;
     const past = landBy !== null && view.through >= landBy;
-    const available = plain.filter(
-      ({ entry }) => !taken.has(entry.transaction),
-    );
+    const available = plain.filter((m) => !taken.has(m.entry.transaction));
     const similar = available.filter((m) => alike(p, m));
     let match = numbered.get(p.id);
     if (p.order.action !== "deposit")
-      match ??= similar.find(({ entry }) => exact(notes, entry));
+      match ??= similar.find((m) => exact(notes, m.entry) && !shared(m.entry));
     else if (released(p) || past) match ??= similar.at(-1);
     if (match !== undefined && !taken.has(match.entry.transaction)) {
       if (
@@ -289,33 +281,30 @@ export function openPayments(umbra: U.Umbra, room: Room, token: string) {
   return list;
 }
 
-function createPayments(
-  umbra: U.Umbra,
-  { box, signal, address }: Room,
-  token: string,
-) {
-  const initial = {
-    held: false,
-    behind: true,
-    unsaved: false,
-    isNew: false,
-    paying: false,
-  };
+function createPayments(umbra: U.Umbra, room: Room, token: string) {
+  const { box, signal, address } = room;
+  const idle = { held: false, behind: true, unsaved: false, paying: false };
+  const initial = { ...idle, isNew: false, payments: null };
   let state: State = { ...initial, payments: [] };
+  // What counts now, and what is on the disk. They differ while saving fails.
+  let list: List = [];
+  let saved: List | null = [];
+  let appendFailed = false;
+  let through = 0n;
   let floor: bigint | undefined;
   let releasedAt: bigint | undefined;
   let history: readonly Movement[] = [];
   let queue: Promise<unknown> | undefined;
+  let waiting: Promise<unknown> | undefined;
   const listeners = new Set<() => void>();
   const offers = new WeakMap<Offer, Seen>();
   const unanswered: U.Result = { state: "unknown" };
-  const busy = () =>
-    signal.aborted ? "locked" : state.paying ? "paying" : null;
   const exit = (o: U.Order) =>
     o.action === "merge" || (o.action === "withdraw" && o.to === address);
 
   function lock() {
-    state = { ...initial, payments: null };
+    list = [];
+    state = initial;
     history = [];
     queue = undefined;
     listeners.clear();
@@ -340,14 +329,17 @@ function createPayments(
       check(box !== undefined);
       const value = await wait(box.read("payments"), () => null, diskTimeout);
       const isNew = value === undefined;
-      show({ payments: isNew ? [] : readList(value), isNew });
+      list = isNew ? [] : readList(value);
+      saved = list;
+      show({ payments: list, isNew });
     } catch {
+      saved = null;
       show({ payments: null, unsaved: true });
     }
   }
 
-  async function wait<T>(work: Promise<T>, stopped: () => T, ms?: number) {
-    const end = Promise.withResolvers<T>();
+  async function wait<T, S>(work: Promise<T>, stopped: () => S, ms?: number) {
+    const end = Promise.withResolvers<S>();
     const stop = () => end.resolve(stopped());
     if (signal.aborted) stop();
     else signal.addEventListener("abort", stop);
@@ -370,44 +362,52 @@ function createPayments(
   function query<T>(call: () => Promise<T>) {
     return wait(response(call), () => null, 30_000);
   }
-  const rulesNow = () => query(() => umbra.rules());
+  async function rulesNow() {
+    const rules = await query(() => umbra.rules());
+    if (rules === null || rules.slot >= through) return rules;
+    return { ...rules, slot: through };
+  }
   function run<T>(work: () => Promise<T>, failed: T) {
     queue ??= Promise.resolve().then(load);
-    const done = queue
-      .then(() => (signal.aborted ? failed : work()))
-      .catch(() => failed);
+    const done = queue.then(async () => (await response(work)) ?? failed);
     queue = done;
-    return wait<T | "locked">(done, () => "locked");
+    return wait<T, "locked">(done, () => "locked");
   }
 
-  async function save(next: List) {
-    if (signal.aborted || state.payments === null || box === undefined)
-      return false;
-    try {
-      const timeout = new AbortController();
-      const limit = AbortSignal.any([signal, timeout.signal]);
-      const write = box.write("payments", next.map(store), limit);
-      await wait(write, () => timeout.abort(), diskTimeout);
-      limit.throwIfAborted();
-    } catch {
-      show({ unsaved: true });
-      return false;
-    }
-    show({ payments: next, unsaved: false });
-    return true;
+  /** Unless it's required, an entry that can't be saved still counts. */
+  async function save(next: List, required = false) {
+    const disk = saved;
+    const known = paymentIds(disk ?? []);
+    const added = next.filter((p) => !known.has(p.id));
+    const timeout = new AbortController();
+    const limit = AbortSignal.any([signal, timeout.signal]);
+    const write = response(async () => {
+      if (disk === null || box === undefined) return false;
+      await box.write("payments", next.map(store), limit);
+      if (limit.aborted) void run(() => save(list), false);
+      return true;
+    });
+    const done = await wait(write, () => timeout.abort(), diskTimeout);
+    signal.throwIfAborted();
+    if (added.length > 0) appendFailed = done !== true;
+    if (done === true) saved = list = next;
+    else if (!required) list = [...(disk ?? []), ...added];
+    show({ payments: saved === null ? null : list, unsaved: done !== true });
+    return done === true;
   }
 
   async function settle() {
     const view = await query(() => umbra.account());
+    through = view?.through ?? through;
     const rules = await rulesNow();
     signal.throwIfAborted();
-    const list = state.payments ?? [];
     let held = state.held;
     let next = list;
     let behind = true;
     if (view !== null && rules !== null) {
-      const ids = new Set(list.map((p) => p.id));
-      const holding = view.payments.some((p) => p.held && !ids.has(p.id));
+      const known = paymentIds(list);
+      const unknown = view.payments.filter((p) => !known.has(p.id));
+      const holding = unknown.some((p) => p.held);
       releasedAt = held && !holding ? (releasedAt ?? rules.slot) : undefined;
       held = holding || (releasedAt !== undefined && view.through < releasedAt);
       floor ??= rules.slot;
@@ -416,7 +416,7 @@ function createPayments(
         floor = view.through;
         const read = readHistory(view, address, token);
         history = read.movements;
-        next = judge(list, view, rules.slot, read);
+        next = judge(list, view, unknown, rules.slot, read);
       }
     }
     if (state.unsaved || next.some((p, i) => p !== list[i])) await save(next);
@@ -425,8 +425,8 @@ function createPayments(
 
   async function review(order: U.Order) {
     await settle();
-    const { held, behind, unsaved, payments } = state;
-    const list = payments ?? [];
+    const { held, behind } = state;
+    const unsaved = state.unsaved || (appendFailed && exit(order));
     const related = list.filter((p) => same(p.order, order));
     const open = related.filter((p) => p.state === "open");
     if (!exit(order)) {
@@ -454,7 +454,6 @@ function createPayments(
   }
 
   async function apply(id: U.PaymentId, result: U.Result) {
-    const list = state.payments ?? [];
     if (result.state === "untouched") floor = undefined;
     if (result.state === "moved" && claimed(list).has(result.transaction))
       return unanswered;
@@ -467,7 +466,7 @@ function createPayments(
       await save(list.with(i, { ...p, state: "paid", transaction }));
     } else if (result.state === "pending" && result.landBy !== null) {
       const { landBy } = result;
-      if (p.landBy === null || landBy > p.landBy)
+      if (p.landBy === null ? landBy >= p.since : landBy > p.landBy)
         await save(list.with(i, { ...p, landBy }));
     }
     return result;
@@ -491,9 +490,9 @@ function createPayments(
     const { leaves, arrives, landBy } = quote;
     const terms = { order, leaves, arrives, landBy, since: rules.slot };
     const entry: Payment = { ...terms, id, state: "open", notes: null };
-    const saved = await save([...(state.payments ?? []), entry]);
-    if (!saved && !seen.details.unsaved)
-      return exit(order) ? "changed" : "unsaved";
+    const required = !seen.details.unsaved;
+    const written = await save([...list, entry], required);
+    if (!written && required) return exit(order) ? "changed" : "unsaved";
     signal.throwIfAborted();
     offers.delete(offer);
     const pending = response(() => umbra.pay(quote, id, text));
@@ -515,12 +514,16 @@ function createPayments(
     },
     /** Reads the history and closes what it proves. Never pays. */
     async settle() {
-      if (!state.paying) await run(settle, undefined);
+      if (state.paying) return;
+      waiting ??= run(() => {
+        waiting = undefined;
+        return settle();
+      }, undefined);
+      await waiting;
     },
     /** Settles, then asks Umbra for a quote. */
     async ask(order: U.Order): Promise<Asked> {
-      const blocked = busy();
-      if (blocked !== null) return blocked;
+      if (state.paying) return "paying";
       try {
         const asked = readOrder(storeOrder(order));
         return await run(() => ask(asked), "unavailable");
@@ -530,8 +533,7 @@ function createPayments(
     },
     /** Pays an offer once. "changed": something about it is new, so ask again. */
     async pay(offer: Offer, text?: string): Promise<Answer> {
-      const blocked = busy();
-      if (blocked !== null) return blocked;
+      if (state.paying) return "paying";
       show({ paying: true });
       const done = run(() => pay(offer, text), unanswered);
       return done.finally(() => show({ paying: false }));
@@ -539,7 +541,6 @@ function createPayments(
     /** Forgets a payment that is "not-paid". */
     async dismiss(id: U.PaymentId) {
       await run(async () => {
-        const list = state.payments ?? [];
         const i = list.findIndex((p) => p.id === id && p.state === "not-paid");
         if (i >= 0) await save(list.toSpliced(i, 1));
       }, undefined);

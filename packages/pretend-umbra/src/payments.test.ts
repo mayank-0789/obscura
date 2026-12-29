@@ -46,6 +46,10 @@ async function desk(
     full: boolean;
     unreadable: boolean;
     stuck?: "read" | "write";
+    /** One save that can't be stopped and is done after so many milliseconds. */
+    slow?: number;
+    /** Longest text that still fits. */
+    room?: number;
     free?: Promise<void>;
     done?: () => void;
   } = {
@@ -106,10 +110,17 @@ async function desk(
       write: async (name: string, value: unknown, limit = signal) => {
         events.push(`write ${name}`);
         if (shelf.stuck === "write") await shelf.free;
-        signal.throwIfAborted();
-        limit.throwIfAborted();
+        const { slow } = shelf;
+        delete shelf.slow;
+        if (slow !== undefined)
+          await new Promise((done) => {
+            setTimeout(done, slow);
+          });
+        else limit.throwIfAborted();
         if (shelf.full) throw new Error("secret 50 to bob");
-        shelf.saved = JSON.stringify(value);
+        const text = JSON.stringify(value);
+        if (text.length > (shelf.room ?? Infinity)) throw new Error("full");
+        shelf.saved = text;
         shelf.done?.();
       },
     };
@@ -484,6 +495,66 @@ describe("paying", () => {
       expect(await pay(list, order("home"))).toMatchObject({ state: "moved" });
     },
   );
+
+  test("checking again and again while Umbra hangs doesn't hold up the way out", async () => {
+    const { enter, order, see, events } = await desk();
+    const { list } = enter();
+    see.hangs = "account";
+    vi.useFakeTimers();
+    for (let check = 0; check < 60; check++) {
+      void list.settle();
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    const answers: unknown[] = [];
+    const press = async () => {
+      answers.push(await offered(list, order("home")));
+    };
+    void press();
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(answers).toMatchObject([{ behind: true }]);
+    expect(events.filter((event) => event === "account").length).toBeLessThan(
+      6,
+    );
+  });
+
+  test("checks in the same moment read Umbra once", async () => {
+    const { enter, events } = await desk();
+    const { list } = enter();
+    await Promise.all([list.settle(), list.settle(), list.settle()]);
+    expect(events).toEqual(["read payments", "account", "rules"]);
+    await list.settle();
+    expect(events.slice(3)).toEqual(["account", "rules"]);
+  });
+
+  test("rules that never come right before paying count as unavailable", async () => {
+    const { enter, order, see, sent } = await desk();
+    const { list } = enter();
+    const offer = await offered(list, order("send"));
+    see.rules = (rules) => {
+      see.hangs = "rules";
+      return rules;
+    };
+    vi.useFakeTimers();
+    const answers: unknown[] = [];
+    const press = async () => {
+      answers.push(await list.pay(offer));
+    };
+    void press();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(answers).toEqual([{ state: "untouched", reason: "unavailable" }]);
+    expect(sent).toEqual([]);
+  });
+
+  test("a last moment from before the payment is ignored, and the list stays readable", async () => {
+    const { enter, order, see } = await desk();
+    const { list } = enter();
+    see.pay = async () => ({ state: "pending", landBy: 1n });
+    await pay(list, order("send"));
+    expect(only(list)).toMatchObject({ state: "open", landBy: null });
+    const again = enter().list;
+    await again.settle();
+    expect(states(again)).toEqual(["open"]);
+  });
 
   test("an offer is good for one payment", async () => {
     const { enter, order, see, sent } = await desk();
@@ -1123,6 +1194,99 @@ describe("what counts as arrived", () => {
     }
   });
 
+  test("an older list doesn't credit a withdrawal that Umbra knows better", async () => {
+    const { enter, order, world, shelf } = await desk({ landBy: "before" }, [
+      1_200000n,
+    ]);
+    const { list } = enter();
+    const more = order("withdraw", 1_000001n);
+    await world.next(lost);
+    await pay(list, order("withdraw"));
+    await list.settle();
+    const { saved } = shelf;
+    await world.wait(20_001n);
+    await world.set({
+      terms: { withdraw: { relayerFee: usdcUnits(149_999n) } },
+    });
+    await world.next({ answer: "none", lands: 1n });
+    await pay(list, more);
+    await world.wait(1n);
+    await world.arrive("payer", { units: 1_200000n });
+    if (saved !== undefined) shelf.saved = saved;
+    const older = enter().list;
+    await older.settle();
+    expect(states(older)).toEqual(["open"]);
+    expect((await offered(older, more)).unknown).toHaveLength(1);
+  });
+
+  test("a look-alike keeps a withdrawal open whose notes aren't known", async () => {
+    const { enter, order, world, see, app } = await desk({ landBy: "before" });
+    const { list } = enter();
+    await world.next(lost);
+    await pay(list, order("withdraw"));
+    see.account = (view) => ({ ...view, payments: [] });
+    const quote = await app.quote(order("withdraw"));
+    if (typeof quote === "string") throw new Error(quote);
+    await app.pay(quote, other);
+    await world.wait(50_000n);
+    await list.settle();
+    expect(states(list)).toEqual(["open"]);
+  });
+
+  test("a slot that lags behind the history doesn't let an old arrival count", async () => {
+    const { enter, order, world, see, app } = await desk({ landBy: "before" });
+    const quote = await app.quote(order("deposit"));
+    if (typeof quote === "string") throw new Error(quote);
+    await app.pay(quote, other);
+    await world.wait(10n);
+    const { list } = enter();
+    see.rules = (rules) => ({ ...rules, slot: rules.slot - 50n });
+    await world.next(lost);
+    const offer = await offered(list, order("deposit"));
+    expect(offer.unknown).toHaveLength(1);
+    expect(await list.pay(offer)).toEqual({ state: "unknown" });
+    see.rules = (rules) => rules;
+    see.account = (view) => ({ ...view, payments: [] });
+    await world.wait(50_000n);
+    await list.settle();
+    expect(states(list)).toEqual(["not-paid"]);
+  });
+
+  test("a payment Umbra knows on other notes doesn't cast doubt", async () => {
+    const { enter, order, world, app } = await desk();
+    const quote = await app.quote(order("send"));
+    if (typeof quote === "string") throw new Error(quote);
+    await app.pay(quote, other);
+    const { list } = enter();
+    await world.next({ answer: "none", lands: 5n });
+    await pay(list, order("withdraw"));
+    await list.settle();
+    await world.wait(5n);
+    await list.settle();
+    expect(states(list)).toEqual(["paid"]);
+  });
+
+  test("two different withdrawals stay open if the notes of one aren't known", async () => {
+    const { enter, order, world, see } = await desk();
+    const { list } = enter();
+    await world.next(lost);
+    await pay(list, order("withdraw", 1_000000n));
+    const { id } = only(list);
+    see.account = (view) => ({
+      ...view,
+      payments: view.payments.filter((one) => one.id !== id),
+    });
+    await world.set({
+      terms: { withdraw: { relayerFee: usdcUnits(149_999n) } },
+    });
+    await world.next({ answer: "none", lands: 1n });
+    await pay(list, order("withdraw", 1_000001n));
+    await list.settle();
+    await world.wait(1n);
+    await list.settle();
+    expect(states(list)).toEqual(["open", "open"]);
+  });
+
   test("two different withdrawals that look the same are told apart by their notes", async () => {
     const { enter, order, world } = await desk();
     const { list } = enter();
@@ -1576,11 +1740,14 @@ describe("a list that can't be read or saved", () => {
     const offer = await offered(list, order("home"));
     expect(offer.unsaved).toBe(true);
     expect(await list.pay(offer)).toMatchObject({ state: "moved" });
-    expect(states(list)).toEqual([]);
+    expect(states(list)).toEqual(["paid"]);
+    expect(shelf.saved).toBeUndefined();
     const next = await offered(list, order("home"));
     shelf.full = false;
     expect(await list.pay(next)).toMatchObject({ state: "moved" });
-    expect(states(list)).toEqual(["paid"]);
+    const again = enter().list;
+    await again.settle();
+    expect(states(again)).toEqual(["paid", "paid"]);
   });
 
   test("a disk that never answers counts as unreadable after three seconds, and the way out works", async () => {
@@ -1623,6 +1790,87 @@ describe("a list that can't be read or saved", () => {
     expect(shelf.saved).toBeUndefined();
     expect(await pay(list, order("send"))).toMatchObject({ state: "moved" });
     expect(states(list)).toEqual(["paid"]);
+  });
+
+  test("a disk with room for the old list but not for one more entry doesn't block the way out", async () => {
+    const { enter, order, shelf, sent } = await desk({}, [
+      1_200000n,
+      1_200000n,
+      1_200000n,
+      1_200000n,
+      1_200000n,
+      1_200000n,
+    ]);
+    const { list } = enter();
+    await pay(list, order("send"));
+    shelf.room = (shelf.saved?.length ?? 0) + 10;
+    expect(await pay(list, order("send", 1_100000n))).toBe("unsaved");
+    expect(await pay(list, order("send", 1_100000n))).toBe("unsaved");
+    expect(sent).toHaveLength(1);
+    for (const kind of ["merge", "home"] as const) {
+      const offer = await offered(list, order(kind));
+      expect(offer.unsaved).toBe(true);
+      expect(await list.pay(offer)).toMatchObject({ state: "moved" });
+    }
+    expect(sent).toHaveLength(3);
+    delete shelf.room;
+    expect(await pay(list, order("send", 1_100000n))).toMatchObject({
+      state: "moved",
+    });
+    const again = enter().list;
+    await again.settle();
+    expect(states(again)).toEqual(["paid", "paid", "paid", "paid"]);
+  });
+
+  test.each(["full", "damaged"])(
+    "a withdrawal that couldn't be written down is still named while the room is open: %s",
+    async (how) => {
+      const { enter, order, shelf, sent, world } = await desk();
+      if (how === "damaged") shelf.saved = "{}";
+      const { list } = enter();
+      shelf.full = how === "full";
+      if (how === "full") await pay(list, order("home"));
+      expect(sent).toEqual([]);
+      const [first, second] = [
+        await offered(list, order("home")),
+        await offered(list, order("home")),
+      ];
+      await world.next({ answer: "none", lands: 5n });
+      expect(await list.pay(first)).toEqual({ state: "unknown" });
+      expect(await list.pay(second)).toBe("changed");
+      expect((await offered(list, order("home"))).open).toMatchObject([
+        { id: sent[0]?.id, state: "open" },
+      ]);
+      await world.wait(5n);
+      await list.settle();
+      const third = await offered(list, order("home"));
+      expect(third).toMatchObject({ open: [], unknown: [] });
+      expect(sent).toHaveLength(1);
+      shelf.full = false;
+      await list.settle();
+      expect(states(list)).toEqual(how === "full" ? ["paid"] : undefined);
+      expect(shelf.saved?.includes(sent[0]?.id ?? "-")).toBe(how === "full");
+    },
+  );
+
+  test("an entry that lands on the disk too late, for a payment that was never sent, is taken back", async () => {
+    const { enter, order, shelf, sent } = await desk();
+    const { list } = enter();
+    const offer = await offered(list, order("send"));
+    vi.useFakeTimers();
+    const answers: unknown[] = [];
+    const press = async () => {
+      answers.push(await list.pay(offer));
+    };
+    shelf.slow = 3025;
+    void press();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(answers).toEqual(["unsaved"]);
+    expect(sent).toEqual([]);
+    delete shelf.slow;
+    const again = enter().list;
+    await again.settle();
+    expect(states(again)).toEqual([]);
   });
 
   test("saving that fails once after the yes asks again", async () => {

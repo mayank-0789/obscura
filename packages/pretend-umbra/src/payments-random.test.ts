@@ -392,7 +392,9 @@ async function live(
   const stuck = (list.state().payments ?? []).filter(
     (one) => one.state === "open" && one.order.action === "send",
   );
-  if (settings.landBy === "before" && stuck.length > 0)
+  // With the higher merge fee an unknown merge can look like a small send.
+  const clear = settings.landBy === "before" && mergeFee === 150000n;
+  if (clear && stuck.length > 0)
     throw new Error("A send with a last moment stayed open");
 }
 
