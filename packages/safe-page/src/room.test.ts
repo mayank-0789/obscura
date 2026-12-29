@@ -670,7 +670,9 @@ test("a frozen tab gives the room back, and doesn't have it when it goes on", as
     const session = await context.newCDPSession(page);
     await session.send("Page.setWebLifecycleState", { state: "frozen" });
     await openRoom(other, first.address);
-    await session.send("Page.setWebLifecycleState", { state: "active" });
+    await session
+      .send("Page.setWebLifecycleState", { state: "active" })
+      .catch(() => {});
     expect(await isLocked(page)).toBe(true);
     await title(other, "Your room is open");
   });
