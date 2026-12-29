@@ -243,7 +243,7 @@ test("a translated page keeps working", async () => {
     await title(page, "Your room is open");
     await translate();
     await page.clock.fastForward("14:01");
-    await says(page, "Still here? Your room locks in a minute.");
+    await says(page, "Still here? Your room locks within a minute.");
     await translate();
     await press(page, "Stay");
     await button(page, "Stay").waitFor({ state: "detached" });
@@ -483,7 +483,7 @@ test("the screen reader hears every change from one status that is always there,
     await openRoom(page, owner.address);
     expect(await focused()).toBe("Your room is open");
     await page.clock.fastForward("14:01");
-    await says(page, "Still here? Your room locks in a minute.");
+    await says(page, "Still here? Your room locks within a minute.");
     expect(await status.getAttribute("data-same")).toBe("yes");
   });
 });
@@ -578,6 +578,20 @@ const screens: Record<string, readonly [Kinds, (page: Page) => Promise<void>]> =
       async (page) => {
         await connect(page, owner.address);
         await askToSign(page);
+      },
+    ],
+    opening: [
+      [signing],
+      async (page) => {
+        await connect(page, owner.address);
+        await askToSign(page);
+        await page.evaluate(async () => {
+          Object.defineProperty(navigator.locks, "request", {
+            value: async () => new Promise(() => {}),
+          });
+          await window.fakes[0]?.sign("yes");
+        });
+        await title(page, "Opening your room");
       },
     ],
     "wrong account": [
@@ -705,7 +719,7 @@ test.concurrent.each([
     "closing",
     [
       "Your room is open",
-      "Still here? Your room locks in a minute.",
+      "Still here? Your room locks within a minute.",
       "Stay",
       "Nothing from before is saved here for this account.",
       "It locks when you close this page, switch accounts, or don't use it for 15 minutes.",
@@ -713,6 +727,7 @@ test.concurrent.each([
     ],
   ],
   ["locking", ["Your room is locked", "Load again"]],
+  ["opening", ["Opening your room", "This can take a few seconds.", "Cancel"]],
   [
     "locked",
     [
@@ -776,7 +791,11 @@ const checks: Record<
 test.concurrent.each(
   Object.keys(screens).flatMap((screen) =>
     Object.keys(checks)
-      .filter((check) => screen !== "locking" || check !== "grows when zooming")
+      .filter(
+        (check) =>
+          check !== "grows when zooming" ||
+          (screen !== "locking" && screen !== "opening"),
+      )
       .map((check) => [screen, check] as const),
   ),
 )("the %s screen %s", async (screen, check) => {

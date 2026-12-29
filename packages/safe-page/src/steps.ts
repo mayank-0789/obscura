@@ -56,7 +56,7 @@ type Tools = Readonly<{
   wrap: (
     owner: object,
     name: string,
-    use: (call: () => unknown, input: readonly unknown[]) => unknown,
+    use: (call: () => unknown, input: unknown[]) => unknown,
   ) => void;
   entries: () => Promise<Entry[]>;
   put: (name: IDBValidKey, value: unknown) => Promise<void>;

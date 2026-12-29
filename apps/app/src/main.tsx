@@ -131,12 +131,11 @@ function Open({ state, room }: Screen<"open">) {
   const { before, closing } = state;
   return (
     <>
-      {closing && <Button onPress={room.stay}>Stay</Button>}
       <Say>
         {before === "nothing"
           ? "Nothing from before is saved here for this account."
           : before === "trouble"
-            ? "This browser can't read or save your data. If your disk is full, free up some space."
+            ? "This browser couldn't read or save your data. If your disk is full, free up some space."
             : `You last opened it here on ${time.format(before)}.`}
       </Say>
       <Note>
@@ -174,8 +173,9 @@ function message(state: RoomState) {
   if (state.step === "asking")
     return `${state.wallet} is asking if this page may see your address.`;
   if (state.step === "signing") return `${state.wallet} is asking you to sign.`;
+  if (state.step === "opening") return "This can take a few seconds.";
   if (state.step === "open")
-    return state.closing && "Still here? Your room locks in a minute.";
+    return state.closing && "Still here? Your room locks within a minute.";
   const ended = state.step === "choose" ? state.last : state;
   if (ended === undefined)
     return returned && "If your room was open in this tab, it's locked now.";
@@ -196,11 +196,18 @@ function message(state: RoomState) {
 function App({ room }: { room: Room }) {
   const state = useSyncExternalStore(room.subscribe, room.state);
   const [missing, setMissing] = useState(false);
+  const [stays, setStays] = useState(0);
+
+  function stay() {
+    setStays(stays + 1);
+    room.stay();
+  }
 
   const canGoBack =
     state.step === "choose" && missing && state.wallets.length > 0;
   let title: string;
   let body: ReactNode;
+  let waiting = false;
   switch (state.step) {
     case "choose":
       if (state.wallets.length === 0 || missing) {
@@ -219,8 +226,14 @@ function App({ room }: { room: Room }) {
       break;
     case "asking":
     case "signing":
+      waiting = true;
       title = `Look for ${state.wallet}`;
       body = <Asking wallet={state.wallet} cancel={room.cancel} />;
+      break;
+    case "opening":
+      waiting = true;
+      title = "Opening your room";
+      body = <Link onPress={room.cancel}>Cancel</Link>;
       break;
     case "connected":
     case "shut":
@@ -244,15 +257,11 @@ function App({ room }: { room: Room }) {
   return (
     <House place={open ? "room" : "street"}>
       {canGoBack && <Back onPress={() => setMissing(false)} />}
-      <Title
-        key={open && state.closing ? "closing" : title}
-        size={open ? "title" : "headline"}
-      >
+      <Title key={open ? stays : title} size={open ? "title" : "headline"}>
         {title}
       </Title>
-      <Status waiting={state.step === "asking" || state.step === "signing"}>
-        {!canGoBack && message(state)}
-      </Status>
+      <Status waiting={waiting}>{!canGoBack && message(state)}</Status>
+      {open && state.closing && <Button onPress={stay}>Stay</Button>}
       {body}
     </House>
   );

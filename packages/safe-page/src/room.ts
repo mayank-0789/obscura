@@ -3,7 +3,7 @@ import { type WalletState, watchWallets } from "./wallet.ts";
 
 type Refusal = "declined" | "failed" | "not-yours" | "busy";
 type Own =
-  | { step: "signing"; wallet: string }
+  | { step: "signing" | "opening"; wallet: string }
   | { step: "shut"; wallet: string; address: string; how: Refusal }
   | { step: "open"; before: Date | "nothing" | "trouble"; closing: boolean }
   | { step: "locked" };
@@ -20,13 +20,14 @@ export function watchRoom() {
   let away = 0;
   let attempt: AbortController | undefined;
   let release: (() => void) | undefined;
+  const trying = () => own?.step === "signing" || own?.step === "opening";
   const wallets = watchWallets(() => (release === undefined ? show() : lock()));
   const state = (): RoomState => own ?? wallets.state();
 
   function show(next?: Own) {
     if (own?.step === "locked") return;
     own = next;
-    if (next?.step !== "signing" && next?.step !== "open") {
+    if (!trying() && next?.step !== "open") {
       attempt?.abort();
       release?.();
       release = undefined;
@@ -60,6 +61,7 @@ export function watchRoom() {
     const granted = Promise.withResolvers<void>();
     navigator.locks
       .request("room", { signal }, () => {
+        signal.throwIfAborted();
         const held = Promise.withResolvers<void>();
         release = held.resolve;
         granted.resolve();
@@ -93,6 +95,8 @@ export function watchRoom() {
     }
     try {
       const answered = moment();
+      signal.throwIfAborted();
+      show({ step: "opening", wallet: now.wallet });
       check();
       const limit = () => AbortSignal.any([signal, AbortSignal.timeout(3000)]);
       tabs.postMessage("open");
@@ -153,7 +157,7 @@ export function watchRoom() {
     },
     choose: wallets.choose,
     open: () => void open(),
-    cancel: () => (own?.step === "signing" ? show() : wallets.cancel()),
+    cancel: () => (trying() ? show() : wallets.cancel()),
     lock,
     stay: () => activity(true),
   };
