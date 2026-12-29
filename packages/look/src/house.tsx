@@ -3,6 +3,7 @@ import {
   Children,
   createContext,
   isValidElement,
+  type ReactElement,
   type ReactNode,
   useContext,
   useLayoutEffect,
@@ -47,11 +48,19 @@ export function useWords<T extends HTMLElement>(
   return ref;
 }
 
-type Shape = string | null | Shape[];
+type Shape =
+  | string
+  | null
+  | Shape[]
+  | { kind: string; key: string | null; children: Shape };
 
 function shape(node: ReactNode): Shape {
   if (isValidElement<{ children?: ReactNode }>(node))
-    return [typeof node.type, node.key, shape(node.props.children)];
+    return {
+      kind: typeof node.type,
+      key: node.key,
+      children: shape(node.props.children),
+    };
   if (typeof node === "object" && node !== null && Symbol.iterator in node)
     return Array.from(node, shape);
   return typeof node === "string" ||
@@ -85,6 +94,9 @@ export function Status({
 
 const Mounted = createContext({ current: false });
 
+type Part = ReactElement | false | null | undefined;
+export type Parts = Part | readonly Part[];
+
 export function House({
   place,
   hideAmounts = false,
@@ -93,8 +105,8 @@ export function House({
 }: {
   place: "street" | "room" | "door";
   hideAmounts?: boolean;
-  people?: ReactNode;
-  children: ReactNode;
+  people?: Parts;
+  children: Parts;
 }) {
   const ready = useRef(false);
   useLayoutEffect(() => {
@@ -129,7 +141,7 @@ export function House({
   );
 }
 
-type Heading = { action?: ReactNode; children: ReactNode };
+type Heading = { action?: Parts; children: ReactNode };
 
 export function Title({
   size = "title",

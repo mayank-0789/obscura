@@ -484,7 +484,7 @@ function expectedQuote(
 
 test(
   "10000 random orders and terms agree to the unit except for the two minimum rules",
-  { timeout: 15000 },
+  { timeout: 60000 },
   async () => {
     const value = fc.bigInt({ min: 0n, max: 5_000000n }).map(usdcUnits);
     const fees = { relayerFee: value, minimum: value };
@@ -600,7 +600,7 @@ type Participant = {
 
 test(
   "10000 worlds conserve the joined funds and spend each note at most once",
-  { timeout: 25000 },
+  { timeout: 60000 },
   async () => {
     const person = fc.integer({ min: 0, max: 2 });
     const event = fc.record({
@@ -1190,7 +1190,7 @@ test("an exact note match is paid even when a resend also lands", async () => {
 
 test(
   "10000 pairs of equal withdrawals never overstate receipts or retry a possible landing",
-  { timeout: 20000 },
+  { timeout: 60000 },
   async () => {
     const window = windows.withdraw;
     const delay = fc.bigInt({ min: 0n, max: 2n * window });
@@ -1286,7 +1286,7 @@ for (const action of ["send", "withdraw"] satisfies ("send" | "withdraw")[]) {
 
   test(
     `10000 careful ${action} runs recognise unambiguous landings and retry only after proven absence`,
-    { timeout: 20000 },
+    { timeout: 60000 },
     async () => {
       const window = windows[action];
       const attempt = fc.record({

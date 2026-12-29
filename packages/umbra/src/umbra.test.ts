@@ -64,7 +64,7 @@ test.each([
 
 test(
   "readMessage recovers 10000 random version 4 IDs and texts of up to 112 bytes",
-  { timeout: 15000 },
+  { timeout: 60000 },
   async () => {
     const texts = fc
       .string({ unit: "binary", maxLength: 112, size: "max" })

@@ -9,6 +9,7 @@ import {
   Note,
   Pay,
   Payments,
+  People,
   PublicStep,
   Say,
   Status,
@@ -39,7 +40,17 @@ function Changing() {
     },
   });
   return (
-    <House place="room" hideAmounts={hidden}>
+    <House
+      place="room"
+      hideAmounts={hidden}
+      people={
+        <People
+          title={even ? "Neighbours" : "People"}
+          people={[]}
+          onNew={() => setPressed("new")}
+        />
+      }
+    >
       <Title>Part {step}</Title>
       <Address>{(even ? "Ab2" : "Cd34").repeat(11)}</Address>
       <Say>
@@ -65,6 +76,9 @@ function Changing() {
           <TheirText key="same">Gone</TheirText>
         )}{" "}
         <Money amount={amount} />
+      </Note>
+      <Note>
+        {even ? ["symbol", null, "One"] : <>One</>} <Money amount={amount} />
       </Note>
       <Note>
         {even && "Moved"}

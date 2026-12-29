@@ -9,7 +9,7 @@ import {
   useRef,
 } from "react";
 import { createRoot } from "react-dom/client";
-import { TheirText, useWords, Words } from "./house.tsx";
+import { type Parts, TheirText, useWords, Words } from "./house.tsx";
 import { Dollars, LineAmount } from "./money.tsx";
 import "./look.css";
 
@@ -124,11 +124,11 @@ export function Back({ onPress }: Pressable) {
   );
 }
 
-export function Actions({ children }: Content) {
+export function Actions({ children }: { children: Parts }) {
   return <div className="actions">{children}</div>;
 }
 
-export function Buttons({ children }: Content) {
+export function Buttons({ children }: { children: Parts }) {
   return <div className="acts">{children}</div>;
 }
 
@@ -146,7 +146,7 @@ export function Pay({
   arrives: ReactNode;
   before: string;
   after?: string;
-  children?: ReactNode;
+  children?: Parts;
 }) {
   const { button, reset } = usePress(onPress);
   const lines = useWords<HTMLDListElement>(reset);
@@ -254,7 +254,9 @@ export function People({
 }) {
   return (
     <nav className="people" aria-label={title}>
-      <h2>{title}</h2>
+      <h2>
+        <Words>{title}</Words>
+      </h2>
       <div className="grid">
         {people.map(({ id, name, onPress }, index) => (
           <Press key={id} kind="window" onPress={onPress}>

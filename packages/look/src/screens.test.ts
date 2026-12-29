@@ -76,6 +76,24 @@ const silent = { status: 0, output: "" };
 test.concurrent.each([
   ["a raw button", "tsc", "TS7026", "export const view = <button />;"],
   [
+    "words outside a part, in a row of buttons",
+    "tsc",
+    "TS2747",
+    'import { Buttons } from "@obscura/look"; export const view = <Buttons>Words</Buttons>;',
+  ],
+  [
+    "words outside a part, in a row of actions",
+    "tsc",
+    "TS2322",
+    'import { Actions } from "@obscura/look"; export const view = <Actions>{["Words"]}</Actions>;',
+  ],
+  [
+    "words outside a part, in the house",
+    "tsc",
+    "TS2747",
+    'import { House } from "@obscura/look"; export const view = <House place="room"><></>Words</House>;',
+  ],
+  [
     "a tag name kept in a variable",
     "tsc",
     "TS2786",

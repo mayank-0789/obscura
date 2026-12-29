@@ -14,7 +14,7 @@ import {
   Title,
 } from "@obscura/look";
 import { isSafe, type RoomState, watchRoom } from "@obscura/safe-page";
-import { type ReactNode, useState, useSyncExternalStore } from "react";
+import { type ReactElement, useState, useSyncExternalStore } from "react";
 
 function reload() {
   location.reload();
@@ -220,7 +220,7 @@ function App({ room }: { room: Room }) {
   const canGoBack =
     state.step === "choose" && missing && state.wallets.length > 0;
   let title: string;
-  let body: ReactNode;
+  let body: ReactElement;
   let waiting = false;
   switch (state.step) {
     case "choose":

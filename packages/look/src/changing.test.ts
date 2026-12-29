@@ -90,7 +90,7 @@ function expected(step: number, hidden: boolean) {
     note: [
       `${hidden ? secret : amount} in your ${even ? "room" : "balance"}`,
       `Sent ${hidden ? secret : amount}`,
-      ...["Went", "Gone", "Moved"].map(
+      ...["Went", "Gone", even ? "symbolOne" : "One", "Moved"].map(
         (verb) => `${verb} ${hidden ? secret : amount}`,
       ),
     ],
@@ -108,7 +108,7 @@ function expected(step: number, hidden: boolean) {
     ],
     toggle: [hidden ? "Show" : "Hide"],
     step: [`Step ${digits}`],
-    heading: [even ? "Older" : "Latest"],
+    heading: [even ? "Older" : "Latest", even ? "Neighbours" : "People"],
     label: [`Private note for ${name}`],
     title: [`Part ${digits}`],
     address: [(even ? "Ab2" : "Cd34").repeat(11)],
