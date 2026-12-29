@@ -8,6 +8,7 @@ type Kind = Readonly<{
   broken?: true;
   without?: string;
   other?: string;
+  second?: string;
   connects?: "by throwing" | "without a promise";
 }>;
 type Account = Readonly<{
@@ -121,8 +122,10 @@ export async function withWallets(
         },
         features,
         get accounts() {
-          if (kind.other === undefined || accounts.length === 0)
-            return accounts;
+          if (accounts.length === 0) return accounts;
+          if (kind.second !== undefined)
+            return [...accounts, account(kind.second)];
+          if (kind.other === undefined) return accounts;
           const elsewhere = { ...account(kind.other), chains: ["sui:mainnet"] };
           return [elsewhere, ...accounts];
         },
@@ -150,9 +153,9 @@ export async function withWallets(
         },
         answer: (address, own = address) => {
           accounts = own === null ? [] : [account(own)];
-          const answer = {
-            accounts: address === null ? [] : [account(address)],
-          };
+          const told = address === null ? [] : [account(address)];
+          if (kind.second !== undefined) told.unshift(account(kind.second));
+          const answer = { accounts: told };
           for (const { yes } of open) yes(answer);
           open = [];
         },

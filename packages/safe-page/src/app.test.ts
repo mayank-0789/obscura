@@ -184,6 +184,7 @@ test.each([
       "Phantom didn't connect. If you didn't say no, open it and check that it's ready, then try again.",
     );
     expect(await page.content()).not.toMatch(/9fQ2|4Zw8|0fQ2/);
+    expect(await page.evaluate(() => window.fakes[0]?.listening())).toBe(0);
   });
 });
 
@@ -239,6 +240,18 @@ test("an account on another chain is not taken for the Solana one", async () => 
   await open([{ name: "Phantom", other: second }], async (page) => {
     await connect(page);
     expect(await page.content()).not.toContain("4Zw8");
+  });
+});
+
+test("with two accounts the wallet's own first one counts, in whatever order it answers", async () => {
+  await open([{ name: "Phantom", second }], async (page) => {
+    await connect(page);
+    expect(await words(page)).toContain(first);
+    await press(page, "Use another wallet");
+    await ask(page);
+    await page.evaluate((one) => window.fakes[0]?.answer(null, one), first);
+    await title(page, "Which wallet is yours?");
+    expect(await page.content()).not.toMatch(/9fQ2|4Zw8/);
   });
 });
 

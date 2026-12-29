@@ -9,7 +9,7 @@ export type WalletState =
   | { step: "twins"; wallet: string };
 
 type Wallet = ReturnType<Wallets["get"]>[number];
-type Change = (event: object) => void;
+type Change = () => void;
 type Usable = Wallet & {
   features: {
     "standard:connect": { connect(): Promise<Pick<Wallet, "accounts">> };
@@ -53,7 +53,6 @@ export function watchWallets() {
   let off: (() => void) | undefined;
 
   function publish(next: WalletState, unsubscribe?: () => void) {
-    if (current.step === "twins") return;
     current = next;
     const remove = off;
     off = unsubscribe;
@@ -112,11 +111,9 @@ export function watchWallets() {
       const addresses = Array.from(answer.accounts, ({ address }) => address);
       if (current !== request) return;
       let connected: WalletState | undefined;
-      const change: Change = (event) => {
-        if (current !== connected) return;
-        if (attempt(() => "accounts" in event) === true) check();
-      };
-      const remove = wallet.features["standard:events"].on("change", change);
+      const remove = wallet.features["standard:events"].on("change", () => {
+        if (current === connected) check();
+      });
       const address = addressOf(wallet);
       const held = address !== undefined && addresses.includes(address);
       if (current === request && held && typeof remove === "function") {

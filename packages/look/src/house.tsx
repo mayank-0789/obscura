@@ -2,6 +2,7 @@
 import {
   Children,
   createContext,
+  isValidElement,
   type ReactNode,
   useContext,
   useLayoutEffect,
@@ -52,6 +53,15 @@ export function useWords<T extends HTMLElement>(
   return ref;
 }
 
+type TextPart = string | TextPart[];
+
+function textPart(child: ReactNode): TextPart {
+  if (typeof child !== "object") return String(child);
+  return isValidElement<{ children?: ReactNode }>(child)
+    ? Children.toArray(child.props.children).map(textPart)
+    : [];
+}
+
 export function Status({
   waiting = false,
   children,
@@ -61,11 +71,12 @@ export function Status({
 }) {
   const [words, setWords] = useState("");
   const region = useWords<HTMLOutputElement>(setWords);
+  const parts = Children.toArray(children).map(textPart);
   return (
     <output ref={region} className={waiting ? "waiting" : undefined}>
-      {waiting && <Sign key={words} />}
-      {Children.toArray(children).some((child) => child !== "") && (
-        <span>{children}</span>
+      {waiting && <Sign key={`sign:${words}`} />}
+      {parts.some((part) => part !== "") && (
+        <span key={`words:${JSON.stringify(parts)}`}>{children}</span>
       )}
     </output>
   );

@@ -707,6 +707,28 @@ test("the waiting sign moves for at most five seconds and never with reduced mot
   );
 });
 
+test("a translated page still says when a payment has arrived", async () => {
+  await visit(async (page) => {
+    await places.waiting(page);
+    await page.evaluate(() => {
+      const root = document.querySelector("#app");
+      if (root === null) throw new Error("no page");
+      const texts: Node[] = [];
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode() !== null) texts.push(walker.currentNode);
+      for (const text of texts) {
+        const word = document.createElement("span");
+        word.textContent = text.nodeValue;
+        text.parentNode?.replaceChild(word, text);
+      }
+    });
+    await page.clock.fastForward(3000);
+    await page.getByText("Maya has it").waitFor();
+    expect(await page.getByRole("status").innerText()).toBe("Maya has it");
+    expect(await page.locator("output svg").count()).toBe(0);
+  });
+});
+
 test("status changes land in a region that was there before", async () => {
   await visit(async (page) => {
     await places.paying(page);
