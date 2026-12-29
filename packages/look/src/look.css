@@ -351,9 +351,30 @@ textarea:focus {
   color: var(--quiet);
   margin-left: 0.5em;
 }
-.rows button:hover b bdi {
+.rows button:hover b bdi,
+.choices button:hover bdi {
   text-decoration: underline;
   text-underline-offset: 0.25em;
+}
+.choices {
+  border-bottom: var(--rule);
+}
+.rows.choices button {
+  min-height: 5rem;
+  font-size: var(--title);
+  font-stretch: 78%;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.address {
+  max-width: 19em;
+  font-size: var(--large);
+  font-weight: 600;
+  overflow-wrap: normal;
+  user-select: all;
+}
+.address span:not(:last-child) {
+  margin-right: 0.35em;
 }
 .public {
   display: flex;
@@ -485,12 +506,18 @@ rect {
 [data-window="you"] {
   background-image: url(./pictures/you.avif);
 }
+.place.street {
+  --columns: 3;
+  --column: calc(214 * var(--u));
+  --gap: calc(48 * var(--u));
+  --right: calc(38 * var(--u));
+}
 .scene .street {
-  right: calc(38 * var(--u));
+  right: var(--right);
   bottom: calc(92 * var(--u));
   display: grid;
-  grid-template-columns: repeat(3, calc(214 * var(--u)));
-  gap: calc(104 * var(--u)) calc(48 * var(--u));
+  grid-template-columns: repeat(var(--columns), var(--column));
+  gap: calc(104 * var(--u)) var(--gap);
 }
 .scene i {
   filter: drop-shadow(0 0 calc(26 * var(--u)) var(--glow));
@@ -654,12 +681,18 @@ rect {
     width: min(52vw, 54rem);
     padding-bottom: max(3rem, 8vh);
   }
+  .street .words {
+    max-width: calc(
+      100% - var(--right) - var(--columns) * var(--column) -
+        (var(--columns) - 1) * var(--gap) - 0.5rem
+    );
+  }
   .door .words {
     width: min(44vw, 38rem);
   }
   @media (max-width: 80rem), (max-aspect-ratio: 4/3) {
-    .scene .street {
-      grid-template-columns: repeat(2, calc(214 * var(--u)));
+    .place.street {
+      --columns: 2;
     }
     .scene .street i:nth-child(3n + 1) {
       position: absolute;

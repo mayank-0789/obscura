@@ -1,0 +1,13 @@
+{
+  "name": "@obscura/app",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@obscura/look": "workspace:*",
+    "@obscura/safe-page": "workspace:*",
+    "react": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4"
+  }
+}

@@ -151,6 +151,33 @@ export function Pay({
 type Person = Pressable & { id: string; name: string };
 type Row = Person & { note: string; amount: Usdc; direction: "in" | "out" };
 
+export function Choices({ choices }: { choices: readonly Person[] }) {
+  return (
+    <ul className="rows choices">
+      {choices.map(({ id, name, onPress }) => (
+        <li key={id}>
+          <Press onPress={onPress}>
+            <TheirText>{name}</TheirText>
+          </Press>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function Address({ children }: { children: string }) {
+  return (
+    <p className="address" translate="no">
+      {children.match(/.{1,4}/g)?.map((group, index) => (
+        <span key={index}>
+          {index > 0 && <wbr />}
+          {group}
+        </span>
+      ))}
+    </p>
+  );
+}
+
 export function Payments({ payments }: { payments: readonly Row[] }) {
   return (
     <ul className="rows">

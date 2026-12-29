@@ -1,16 +1,24 @@
 import { mkdtempDisposable, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import axe, { type AxeResults } from "axe-core";
-import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import {
+  atEverySize,
+  byKeyboard,
+  inHighContrast,
+  named,
+  sideways,
+  whileZooming,
+  wide,
+  withoutPictures,
+} from "@obscura/safe-page/checks";
+import { serve } from "@obscura/safe-page/serve";
 import {
   type Browser,
   type BrowserContextOptions,
   chromium,
   type Page,
-  serve,
-} from "./browser.ts";
-import { readable } from "./readable.ts";
+} from "playwright-core";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -19,14 +27,16 @@ let browser: Browser;
 
 beforeAll(async () => {
   vi.stubEnv("NODE_ENV", "production");
-  [site, browser] = await Promise.all([serve(), chromium.launch()]);
+  [site, browser] = await Promise.all([
+    serve("packages/look/page"),
+    chromium.launch(),
+  ]);
 });
 afterAll(async () => {
   await browser.close();
   await site.close();
 });
 
-const wide = { width: 1440, height: 900 };
 const wallet = "9fQ2nXbK5tRzYw7mVd3LpGcH8sJeAu4WkT6vNq1M3kL8";
 
 async function visit(
@@ -510,35 +520,12 @@ test("the payment button waits again when its lines change, not when a note chan
   });
 });
 
-const sizes = [
-  [1440, 900],
-  [1280, 585],
-  [1024, 768],
-  [965, 560],
-  [1280, 1024],
-  [1920, 950],
-  [1024, 1366],
-  [1080, 1920],
-  [1100, 1000],
-  [720, 450],
-  [360, 640],
-  [320, 640],
-] as const;
-
 test.concurrent.each(screens)(
-  "every word on the %s screen is readable at every size, and nothing scrolls sideways",
+  "every word on the %s screen is readable at every size, and nothing scrolls sideways or lies over a window",
   async (name) => {
     await visit(async (page) => {
       await places[name](page);
-      await page.waitForLoadState("networkidle");
-      for (const [width, height] of sizes) {
-        await page.setViewportSize({ width, height });
-        expect({ width, faint: await readable(page) }).toEqual({
-          width,
-          faint: [],
-        });
-        expect(await sideways(page)).toEqual([]);
-      }
+      expect(await atEverySize(page)).toEqual([]);
     });
   },
 );
@@ -549,39 +536,13 @@ test.concurrent.each(screens)(
     await visit(
       async (page) => {
         await places[name](page);
-        expect(await readable(page)).toEqual([]);
-        await page.setViewportSize({ width: 360, height: 640 });
-        expect(await readable(page)).toEqual([]);
+        expect(await withoutPictures(page)).toEqual([]);
       },
       {},
       (page) => page.route("**/*.avif", (route) => route.abort()),
     );
   },
 );
-
-async function sideways(page: Page, font = true) {
-  return page.evaluate((exact) => {
-    const wrong: string[] = [];
-    if (document.documentElement.scrollWidth > innerWidth) wrong.push("page");
-    for (const node of document.querySelectorAll<HTMLElement>("#app *")) {
-      if (!node.checkVisibility({ visibilityProperty: true })) continue;
-      if (node.closest("[aria-hidden=true]") !== null) continue;
-      const area = node.getBoundingClientRect();
-      if (area.width > 2 && (area.right > innerWidth + 1 || area.left < -1))
-        wrong.push(node.outerHTML.slice(0, 80));
-      if (
-        (node.scrollWidth > node.clientWidth + 2 ||
-          (exact &&
-            node.matches("textarea") &&
-            node.scrollHeight > node.clientHeight + 2)) &&
-        node.clientWidth > 2 &&
-        getComputedStyle(node).overflowX !== "visible"
-      )
-        wrong.push(`cut off: ${node.outerHTML.slice(0, 80)}`);
-    }
-    return wrong;
-  }, font);
-}
 
 test.concurrent.each([
   ["street", 1440, 900],
@@ -596,45 +557,7 @@ test.concurrent.each([
   async (name, width, height) => {
     await visit(async (page) => {
       await places[name](page);
-      const zooms = [1, 1.1, 1.25, 1.5, 2, 3, 4];
-      const steps: number[][] = [];
-      for (const zoom of zooms) {
-        await page.setViewportSize({
-          width: Math.round(width / zoom),
-          height: Math.round(height / zoom),
-        });
-        const found = await page.evaluate(() =>
-          [
-            ...document.querySelectorAll(
-              "h1, h2, dt, dd, label, textarea, button, p, p > span, strong > span",
-            ),
-          ]
-            .filter(
-              (node) =>
-                node.checkVisibility() &&
-                node.clientWidth !== 1 &&
-                node.textContent !== "",
-            )
-            .map((node) => {
-              const font = node.computedStyleMap().get("font-size");
-              return font instanceof CSSUnitValue ? font.value : 0;
-            }),
-        );
-        steps.push(found.map((size) => size * zoom));
-        expect(await sideways(page)).toEqual([]);
-      }
-      const first = steps[0] ?? [];
-      expect(first.length).toBeGreaterThan(3);
-      const growth = first.map((size, i) =>
-        steps.map((step) => (step[i] ?? 0) / size),
-      );
-      expect(growth).toEqual(
-        growth.map((one) => one.toSorted((a, b) => a - b)),
-      );
-      expect(growth.filter((one) => (one.at(-1) ?? 0) < 2)).toEqual([]);
-      const reading = growth.filter((_, i) => (first[i] ?? 0) < 24);
-      expect(reading.length).toBeGreaterThan(2);
-      expect(reading.filter((one) => (one[4] ?? 0) < 1.99)).toEqual([]);
+      expect(await whileZooming(page, width, height)).toEqual([]);
     });
   },
 );
@@ -713,16 +636,7 @@ test.concurrent.each(screens)(
   async (name) => {
     await visit(async (page) => {
       await places[name](page);
-      await page.clock.resume();
-      await page.evaluate(axe.source);
-      const result = await page.evaluate<AxeResults>(
-        "axe.run({ rules: { 'color-contrast': { enabled: false } } })",
-      );
-      expect(
-        [...result.violations, ...result.incomplete].map((rule) => rule.id),
-      ).toEqual([]);
-      expect(await page.getByRole("heading", { level: 1 }).count()).toBe(1);
-      expect(await page.getByRole("status").count()).toBe(1);
+      expect(await named(page)).toEqual([]);
     });
   },
 );
@@ -738,62 +652,7 @@ test.concurrent.each([
   async (name) => {
     await visit(async (page) => {
       await places[name](page);
-      for (const viewport of [wide, { width: 360, height: 640 }]) {
-        await page.setViewportSize(viewport);
-        await page.evaluate(() => {
-          scrollTo(0, 0);
-        });
-        await page.mouse.click(3, 3);
-        const parts = await page
-          .locator("#app button:visible, #app textarea:visible")
-          .count();
-        const seen = new Set<string>();
-        const colours: string[] = [];
-        for (let i = 0; i < parts; i++) {
-          await page.keyboard.press("Tab");
-          const mark = await page.evaluate(() => {
-            const node = document.activeElement;
-            if (!(node instanceof HTMLElement)) return null;
-            const area = node.getBoundingClientRect();
-            const style = getComputedStyle(node);
-            const box = node.matches("textarea");
-            return {
-              id: `${node.tagName} ${node.innerText} ${area.x.toString()} ${area.y.toString()}`,
-              colour: box ? null : style.outlineColor,
-              shown: box
-                ? style.borderBottomWidth === "3px"
-                : style.outlineStyle === "solid" &&
-                  style.outlineWidth === "3px",
-              inside: area.top >= -1 && area.bottom <= innerHeight + 1,
-            };
-          });
-          expect(mark).toMatchObject({ shown: true, inside: true });
-          seen.add(mark?.id ?? "");
-          if (mark?.colour != null) colours.push(mark.colour);
-        }
-        expect(seen.size).toBe(parts);
-        const rings = await page
-          .locator("#app button:visible")
-          .evaluateAll((nodes, seenColours) => {
-            scrollTo(0, 0);
-            return nodes.map((node, i) => {
-              const { x, bottom, width } = node.getBoundingClientRect();
-              const colour = seenColours[i] ?? "";
-              const text = `ring around ${node.textContent}`;
-              return {
-                text,
-                x,
-                y: bottom + 4,
-                width,
-                height: 3,
-                colour,
-                needs: 3,
-              };
-            });
-          }, colours);
-        expect(rings.length).toBe(colours.length);
-        expect(await readable(page, rings)).toEqual([]);
-      }
+      expect(await byKeyboard(page)).toEqual([]);
     });
   },
 );
@@ -829,66 +688,7 @@ test.concurrent.each([
     await visit(
       async (page) => {
         await places[name](page);
-        const covered = await page.evaluate(() => {
-          const areas: { text: Node; area: DOMRect; near: Element | null }[] =
-            [];
-          const root = document.querySelector("#app");
-          if (root === null) return ["no page"];
-          const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-          while (walker.nextNode() !== null) {
-            const node = walker.currentNode.parentElement;
-            if (
-              node === null ||
-              node.clientWidth === 1 ||
-              !node.checkVisibility({ visibilityProperty: true })
-            )
-              continue;
-            const range = document.createRange();
-            range.selectNodeContents(walker.currentNode);
-            for (const area of range.getClientRects())
-              if (area.width > 2)
-                areas.push({
-                  text: walker.currentNode,
-                  area,
-                  near: node.parentElement,
-                });
-          }
-          return areas.flatMap((one, i) =>
-            areas.slice(i + 1).flatMap((two) => {
-              const across =
-                Math.min(one.area.right, two.area.right) -
-                Math.max(one.area.left, two.area.left);
-              const down =
-                Math.min(one.area.bottom, two.area.bottom) -
-                Math.max(one.area.top, two.area.top);
-              return across > 2 &&
-                down > 4 &&
-                (one.text === two.text || one.near !== two.near)
-                ? [
-                    `${one.text.nodeValue ?? ""} and ${two.text.nodeValue ?? ""}`,
-                  ]
-                : [];
-            }),
-          );
-        });
-        expect(covered).toEqual([]);
-        expect(
-          await page
-            .locator(".scene")
-            .evaluate((node) => getComputedStyle(node).opacity),
-        ).toBe("0");
-        const edges = await page
-          .locator("#app main button:visible")
-          .evaluateAll((nodes) =>
-            nodes.map((node) => {
-              const style = getComputedStyle(node);
-              return (
-                style.borderTopStyle === "solid" ||
-                style.textDecorationLine === "underline"
-              );
-            }),
-          );
-        expect(edges.every(Boolean)).toBe(true);
+        expect(await inHighContrast(page)).toEqual([]);
       },
       { forcedColors: "active" },
     );
