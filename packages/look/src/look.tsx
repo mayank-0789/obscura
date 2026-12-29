@@ -170,8 +170,8 @@ export function Address({ children }: { children: string }) {
     <p className="address" translate="no">
       {children.match(/.{1,4}/g)?.map((group, index) => (
         <span key={index}>
-          {index > 0 && <wbr />}
           {group}
+          <wbr />
         </span>
       ))}
     </p>

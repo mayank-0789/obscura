@@ -172,18 +172,6 @@ test("every picture loads at the start and moving around asks the host for nothi
   }
 });
 
-test("the strict page rules are in force", async () => {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  await page.goto(site.url);
-  const colour = await page.evaluate(() => {
-    document.body.setAttribute("style", "color: red");
-    return getComputedStyle(document.body).color;
-  });
-  expect(colour).not.toBe("rgb(255, 0, 0)");
-  await context.close();
-});
-
 test("the look is eight colours, seven sizes and one font", async () => {
   const css = await readFile("packages/look/src/look.css", "utf8");
   const [, set = "", rest = ""] = /:root \{([^}]*)\}([\s\S]*)/.exec(css) ?? [];

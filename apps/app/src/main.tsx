@@ -76,7 +76,7 @@ function None() {
   );
 }
 
-function Asking({ cancel }: { cancel: () => void }) {
+function Asking({ wallet, cancel }: { wallet: string; cancel: () => void }) {
   const [help, setHelp] = useState(false);
   return (
     <>
@@ -87,8 +87,8 @@ function Asking({ cancel }: { cancel: () => void }) {
       {help && (
         <>
           <Note>
-            Click its icon next to the address bar. Still nothing? Load this
-            page again.
+            Click the puzzle piece next to the address bar, then {wallet}. Still
+            nothing? Load this page again.
           </Note>
           <Link onPress={reload}>Load again</Link>
         </>
@@ -136,16 +136,15 @@ function message(state: WalletState) {
   const { wallet, how } = state.last;
   return {
     declined: `You said no in ${wallet}, or closed it. Nothing moved.`,
-    failed: `${wallet} didn't connect. Open it and check that it's ready, then try again.`,
+    failed: `${wallet} didn't connect. If you didn't say no, open it and check that it's ready, then try again.`,
     switched: `You switched accounts in ${wallet}. Choose it again.`,
-    disconnected: `${wallet} disconnected. Choose it again if you want.`,
+    disconnected: `${wallet} disconnected.`,
   }[how];
 }
 
 function Wallets({ store }: { store: ReturnType<typeof watchWallets> }) {
   const state = useSyncExternalStore(store.subscribe, store.state);
   const [missing, setMissing] = useState(false);
-  if (missing && state.step !== "choose") setMissing(false);
 
   const canGoBack =
     state.step === "choose" && missing && state.wallets.length > 0;
@@ -169,7 +168,7 @@ function Wallets({ store }: { store: ReturnType<typeof watchWallets> }) {
       break;
     case "asking":
       title = `Look for ${state.wallet}`;
-      body = <Asking cancel={store.cancel} />;
+      body = <Asking wallet={state.wallet} cancel={store.cancel} />;
       break;
     case "connected":
       title = `${state.wallet} is connected`;
@@ -194,9 +193,10 @@ function Wallets({ store }: { store: ReturnType<typeof watchWallets> }) {
   );
 }
 
-const safe = await isSafe();
+const store = (await isSafe()) ? watchWallets() : undefined;
+if (store !== undefined) addEventListener("pagehide", store.cancel);
 mount(
   <House place="street">
-    {safe ? <Wallets store={watchWallets()} /> : <Unsafe />}
+    {store === undefined ? <Unsafe /> : <Wallets store={store} />}
   </House>,
 );

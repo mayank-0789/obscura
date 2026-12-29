@@ -1,5 +1,6 @@
 /** @jsxImportSource react */
 import {
+  Children,
   createContext,
   type ReactNode,
   useContext,
@@ -63,7 +64,9 @@ export function Status({
   return (
     <output ref={region} className={waiting ? "waiting" : undefined}>
       {waiting && <Sign key={words} />}
-      {children}
+      {Children.toArray(children).some((child) => child !== "") && (
+        <span>{children}</span>
+      )}
     </output>
   );
 }

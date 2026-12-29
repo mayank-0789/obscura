@@ -370,7 +370,6 @@ textarea:focus {
   max-width: 19em;
   font-size: var(--large);
   font-weight: 600;
-  overflow-wrap: normal;
   user-select: all;
 }
 .address span:not(:last-child) {

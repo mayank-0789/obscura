@@ -1,9 +1,7 @@
 import { once } from "node:events";
-import { mkdtempDisposable, readdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
-import { extname, join, relative } from "node:path";
-import { build, normalizePath } from "vite";
+import { extname } from "node:path";
+import { build } from "vite";
 import { headers } from "./headers.ts";
 
 const types: Readonly<Record<string, string>> = {
@@ -15,24 +13,18 @@ const types: Readonly<Record<string, string>> = {
 };
 
 async function buildPage(root: string) {
-  await using folder = await mkdtempDisposable(join(tmpdir(), "safe-page-"));
-  await build({
+  const result = await build({
     root,
     configFile: false,
     envDir: false,
     publicDir: false,
     logLevel: "silent",
-    build: { outDir: folder.path, assetsInlineLimit: 0 },
+    build: { write: false, assetsInlineLimit: 0 },
   });
-  const files = new Map<string, Buffer>();
-  for (const file of await readdir(folder.path, {
-    recursive: true,
-    withFileTypes: true,
-  })) {
-    if (!file.isFile()) continue;
-    const path = join(file.parentPath, file.name);
-    files.set(normalizePath(relative(folder.path, path)), await readFile(path));
-  }
+  if (!("output" in result)) throw new Error("Expected one build");
+  const files = new Map<string, string | Uint8Array>();
+  for (const file of result.output)
+    files.set(file.fileName, file.type === "chunk" ? file.code : file.source);
   return files;
 }
 
@@ -46,7 +38,7 @@ export async function serve(root: string, port = 0, rules = headers) {
     const path = request.url?.split("?", 1)[0] ?? "";
     const file = path === "/" ? "index.html" : path.slice(1);
     const body = files.get(file);
-    if (!path.startsWith("/") || body === undefined) {
+    if (body === undefined) {
       response.writeHead(404, rules).end();
       return;
     }
@@ -54,7 +46,7 @@ export async function serve(root: string, port = 0, rules = headers) {
     response.writeHead(200, {
       ...rules,
       "content-type": types[extension] ?? "application/octet-stream",
-      "content-length": body.length,
+      "content-length": Buffer.byteLength(body),
       "cache-control":
         extension === ".html" ? "no-cache" : "max-age=31536000, immutable",
     });

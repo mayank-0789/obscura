@@ -1,4 +1,4 @@
-import { getWallets } from "@wallet-standard/app";
+import { getWallets, type Wallets } from "@wallet-standard/app";
 
 type Ending = "declined" | "failed" | "switched" | "disconnected";
 type Last = { wallet: string; how: Ending };
@@ -7,6 +7,15 @@ export type WalletState =
   | { step: "asking"; wallet: string }
   | { step: "connected"; wallet: string; address: string }
   | { step: "twins"; wallet: string };
+
+type Wallet = ReturnType<Wallets["get"]>[number];
+type Change = (event: object) => void;
+type Usable = Wallet & {
+  features: {
+    "standard:connect": { connect(): Promise<Pick<Wallet, "accounts">> };
+    "standard:events": { on(event: "change", listener: Change): () => void };
+  };
+};
 
 const names = ["Phantom", "Backpack", "Solflare"];
 const base58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -19,57 +28,24 @@ function attempt<T>(read: () => T) {
   }
 }
 
-function field(value: unknown, key: string): unknown {
-  if (typeof value !== "object" || value === null) return undefined;
-  return Reflect.get(value, key);
-}
+const field = (obj: unknown, key: string): unknown =>
+  typeof obj === "object" && obj !== null ? Reflect.get(obj, key) : undefined;
 
-function find(items: unknown, match: (item: unknown) => boolean): unknown {
-  if (!Array.isArray(items)) return undefined;
-  return Array.prototype.find.call(items, match);
-}
+const usable = (wallet: Wallet): wallet is Usable =>
+  typeof field(wallet.features["standard:connect"], "connect") === "function" &&
+  typeof field(wallet.features["standard:events"], "on") === "function";
 
-const solanaChain = (id: unknown) =>
-  typeof id === "string" && id.startsWith("solana:");
+const solana = ({ chains }: Pick<Wallet, "chains">) =>
+  chains.some((chain) => chain.startsWith("solana:"));
 
-function solana(value: unknown) {
-  return find(field(value, "chains"), solanaChain) !== undefined;
-}
-
-function addressOf(wallet: unknown) {
-  return attempt(() => {
-    const address = field(find(field(wallet, "accounts"), solana), "address");
-    if (typeof address !== "string" || !base58.test(address)) return undefined;
-    return address;
-  });
-}
-
-function method(target: unknown, key: string) {
-  const fn = field(target, key);
-  if (typeof fn !== "function") return undefined;
-  return (...args: unknown[]): unknown => Reflect.apply(fn, target, args);
-}
-
-function isPromise(value: unknown): value is PromiseLike<unknown> {
-  return attempt(() => typeof field(value, "then")) === "function";
-}
-
-function features(wallet: unknown) {
-  const all = field(wallet, "features");
-  const connect = method(field(all, "standard:connect"), "connect");
-  const on = method(field(all, "standard:events"), "on");
-  if (connect === undefined || on === undefined) return undefined;
-  return { wallet, connect, on };
-}
-
-function accountsChanged(event: unknown) {
-  if (typeof event !== "object" || event === null) return false;
-  return attempt(() => "accounts" in event) === true;
+function addressOf(wallet: Wallet | undefined) {
+  const value = attempt(() => wallet?.accounts.find(solana)?.address);
+  return typeof value === "string" && base58.test(value) ? value : undefined;
 }
 
 export function watchWallets() {
   const registry = getWallets();
-  let entries = new Map<string, ReturnType<typeof features>>();
+  let entries = new Map<string, Usable | undefined>();
   const listeners = new Set<() => void>();
   let wallets: string[] = [];
   let current: WalletState = { step: "choose", wallets };
@@ -103,7 +79,7 @@ export function watchWallets() {
         publish({ step: "twins", wallet: name });
         return;
       }
-      const entry = attempt(() => features(wallet));
+      const entry = attempt(() => (usable(wallet) ? wallet : undefined));
       next.set(name, entry);
     }
     if (previous !== entries) return;
@@ -112,61 +88,49 @@ export function watchWallets() {
     if (current.step === "choose") {
       if (wallets.join() !== current.wallets.join())
         publish({ ...current, wallets });
-    } else {
-      const { wallet } = current;
-      if (next.get(wallet)?.wallet !== previous.get(wallet)?.wallet)
-        finish("disconnected");
-    }
+    } else if (next.get(current.wallet) !== previous.get(current.wallet))
+      finish("disconnected");
   }
 
   function check() {
     if (current.step !== "connected") return;
     const connected = current;
-    const address = addressOf(entries.get(connected.wallet)?.wallet);
+    const address = addressOf(entries.get(connected.wallet));
     if (current === connected && address !== connected.address)
       finish(address === undefined ? "disconnected" : "switched");
   }
 
-  async function ask(wallet: string) {
-    const entry = entries.get(wallet);
-    if (state().step !== "choose" || entry === undefined) return;
-    const request: WalletState = { step: "asking", wallet };
+  async function ask(name: string) {
+    const wallet = entries.get(name);
+    if (state().step !== "choose" || wallet === undefined) return;
+    const request: WalletState = { step: "asking", wallet: name };
     publish(request);
     if (current !== request) return;
-    const pending = attempt(entry.connect);
-    if (!isPromise(pending)) {
-      if (current === request) finish("failed");
-      return;
-    }
-    let answer: unknown;
     try {
-      answer = await pending;
+      const answer = await wallet.features["standard:connect"].connect();
+      if (current !== request) return;
+      const addresses = Array.from(answer.accounts, ({ address }) => address);
+      if (current !== request) return;
+      let connected: WalletState | undefined;
+      const change: Change = (event) => {
+        if (current !== connected) return;
+        if (attempt(() => "accounts" in event) === true) check();
+      };
+      const remove = wallet.features["standard:events"].on("change", change);
+      const address = addressOf(wallet);
+      const held = address !== undefined && addresses.includes(address);
+      if (current === request && held && typeof remove === "function") {
+        connected = { step: "connected", wallet: name, address };
+        publish(connected, remove);
+      } else {
+        attempt(remove);
+        if (current === request) finish("failed");
+      }
     } catch (error) {
       if (current !== request) return;
       const code = attempt(() => field(error, "code"));
       if (current === request) finish(code === 4001 ? "declined" : "failed");
-      return;
     }
-    if (current !== request) return;
-    let connected: WalletState | undefined;
-    const change = (event: unknown) => {
-      if (current === connected && accountsChanged(event)) check();
-    };
-    const remove = attempt(() => entry.on("change", change));
-    if (typeof remove === "function") {
-      const unsubscribe = (): unknown => Reflect.apply(remove, undefined, []);
-      const address = addressOf(entry.wallet);
-      const matches = (account: unknown) =>
-        field(account, "address") === address;
-      const match = attempt(() => find(field(answer, "accounts"), matches));
-      if (current === request && address !== undefined && match !== undefined) {
-        connected = { step: "connected", wallet, address };
-        publish(connected, unsubscribe);
-        return;
-      }
-      attempt(unsubscribe);
-    }
-    if (current === request) finish("failed");
   }
 
   registry.on("register", refresh);

@@ -141,7 +141,9 @@ export async function whileZooming(
     wrong.push(...(await sideways(page)));
   }
   const first = steps[0] ?? [];
-  if (first.length < 3) wrong.push("fewer than three texts");
+  if (first.length < 4) wrong.push("fewer than four texts");
+  if (first.filter(({ size }) => size < 24).length < 2)
+    wrong.push("fewer than two small texts");
   for (const [i, { text, size }] of first.entries()) {
     const growth = steps.map((step) => (step[i]?.size ?? 0) / size);
     if (growth.some((one, at) => one < (growth[at - 1] ?? 1)))

@@ -15,27 +15,24 @@ function refusesHtml() {
 }
 
 async function refusesPeers() {
-  const blocked = Promise.withResolvers<boolean>();
-  const unsafe = Promise.withResolvers<boolean>();
-  const fail = () => unsafe.resolve(false);
+  const { promise, resolve } = Promise.withResolvers<boolean>();
+  const fail = () => resolve(false);
   const peer = new RTCPeerConnection();
-  const timer = setTimeout(fail, 3000);
   try {
+    setTimeout(() => setTimeout(fail), 3000);
     peer.addEventListener("iceconnectionstatechange", () => {
-      if (peer.iceConnectionState === "failed") blocked.resolve(true);
+      if (peer.iceConnectionState === "failed") resolve(true);
     });
     peer.addEventListener("icecandidate", ({ candidate }) => {
       if (candidate !== null) fail();
     });
-    peer.addEventListener("icecandidateerror", fail);
     peer.createDataChannel("x");
-    const check = peer
+    peer
       .createOffer()
       .then((offer) => peer.setLocalDescription(offer))
-      .then(() => blocked.promise);
-    return await Promise.race([check, unsafe.promise]);
+      .catch(fail);
+    return await promise;
   } finally {
-    clearTimeout(timer);
     peer.close();
   }
 }

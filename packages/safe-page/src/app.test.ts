@@ -11,20 +11,27 @@ import {
   withoutPictures,
 } from "./checks.ts";
 import { withWallets } from "./fake-wallets.ts";
+import { headers } from "./headers.ts";
 import { serve } from "./serve.ts";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
-let site: Awaited<ReturnType<typeof serve>>;
+type Site = Awaited<ReturnType<typeof serve>>;
+let site: Site;
+let unsafe: Site;
 let browser: Browser;
 
 beforeAll(async () => {
   vi.stubEnv("NODE_ENV", "production");
-  [site, browser] = await Promise.all([serve("apps/app"), chromium.launch()]);
+  [site, unsafe, browser] = await Promise.all([
+    serve("apps/app"),
+    serve("apps/app", 0, { ...headers, "connection-allowlist": "" }),
+    chromium.launch(),
+  ]);
 });
 afterAll(async () => {
   await browser.close();
-  await site.close();
+  await Promise.all([site.close(), unsafe.close()]);
 });
 
 const first = "9fQ2nXbK5tRzYw7mVd3LpGcH8sJeAu4WkT6vNq1M3kL8";
@@ -38,6 +45,7 @@ async function open(
   use: (page: Page, requests: string[]) => Promise<void>,
   options: BrowserContextOptions = {},
   prepare?: (page: Page) => Promise<unknown>,
+  { url } = site,
 ) {
   const context = await browser.newContext({ viewport: wide, ...options });
   const page = await context.newPage();
@@ -48,7 +56,8 @@ async function open(
   page.on("request", (request) => requests.push(request.url()));
   await prepare?.(page);
   await withWallets(page, kinds);
-  await page.goto(site.url);
+  await page.clock.install();
+  await page.goto(url);
   await page.getByRole("heading", { level: 1 }).waitFor();
   await use(page, requests);
   await context.close();
@@ -65,7 +74,7 @@ const button = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
 async function press(page: Page, name: string) {
   await button(page, name).waitFor();
-  await page.waitForTimeout(520);
+  await page.clock.fastForward(500);
   await button(page, name).click();
 }
 const title = (page: Page, name: string) =>
@@ -99,9 +108,9 @@ test("a wallet connects after a click and a yes, and its address can be copied e
       expect((await line.innerText()).replaceAll(/\s/g, "")).toBe(first);
       await line.click();
       await page.keyboard.press("Control+C");
-      expect(
-        (await page.evaluate(() => navigator.clipboard.readText())).trim(),
-      ).toBe(first);
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+        first,
+      );
       await page.keyboard.press("Control+A");
       await page.keyboard.press("Control+C");
       expect(
@@ -146,7 +155,7 @@ test("only a real no is called a no", async () => {
       await refuse(kind);
       await says(
         page,
-        "Phantom didn't connect. Open it and check that it's ready, then try again.",
+        "Phantom didn't connect. If you didn't say no, open it and check that it's ready, then try again.",
       );
       await title(page, "Which wallet is yours?");
     }
@@ -158,7 +167,9 @@ test("only a real no is called a no", async () => {
 
 test.each([
   ["no account", null, null],
-  ["an address that isn't one", "not-an-address", "not-an-address"],
+  ["an address that is too short", first.slice(0, 31), first.slice(0, 31)],
+  ["an address that is too long", `${first}2`, `${first}2`],
+  ["a letter no address has", `0${first.slice(1)}`, `0${first.slice(1)}`],
   ["an account the wallet has already left", first, second],
   ["an account it doesn't hold", first, null],
 ])("a yes with %s doesn't connect", async (_, address, own) => {
@@ -170,10 +181,87 @@ test.each([
     );
     await says(
       page,
-      "Phantom didn't connect. Open it and check that it's ready, then try again.",
+      "Phantom didn't connect. If you didn't say no, open it and check that it's ready, then try again.",
     );
-    expect(await page.content()).not.toMatch(/9fQ2|4Zw8|not-an/);
+    expect(await page.content()).not.toMatch(/9fQ2|4Zw8|0fQ2/);
   });
+});
+
+test("a wallet that says no by throwing is understood, and one that answers at once too", async () => {
+  await open(
+    [
+      { name: "Phantom", connects: "by throwing" },
+      { name: "Backpack", accounts: [second], connects: "without a promise" },
+    ],
+    async (page) => {
+      await press(page, "Phantom");
+      await says(page, "You said no in Phantom, or closed it. Nothing moved.");
+      await press(page, "Backpack");
+      await title(page, "Backpack is connected");
+      expect(await calls(page)).toEqual([
+        "Phantom connect",
+        "Backpack connect",
+      ]);
+    },
+  );
+});
+
+test("a translated page keeps working", async () => {
+  await open([phantom], async (page) => {
+    const translate = async () =>
+      page.evaluate(() => {
+        const root = document.querySelector("#app");
+        if (root === null) throw new Error("no page");
+        const texts: Node[] = [];
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode() !== null) texts.push(walker.currentNode);
+        for (const text of texts) {
+          const word = document.createElement("span");
+          word.textContent = text.nodeValue;
+          text.parentNode?.replaceChild(word, text);
+        }
+      });
+    await translate();
+    await ask(page);
+    await translate();
+    await page.evaluate(() => window.fakes[0]?.refuse(null));
+    await title(page, "Which wallet is yours?");
+    await translate();
+    await connect(page);
+    await translate();
+    await page.evaluate(() => window.fakes[0]?.switchTo(null));
+    await says(page, "Phantom disconnected.");
+    expect(await button(page, "Phantom").count()).toBe(1);
+  });
+});
+
+test("an account on another chain is not taken for the Solana one", async () => {
+  await open([{ name: "Phantom", other: second }], async (page) => {
+    await connect(page);
+    expect(await page.content()).not.toContain("4Zw8");
+  });
+});
+
+test("the last line stays when the list changes, and a wallet left behind is no longer listened to", async () => {
+  await open(
+    [phantom, { name: "Backpack", announced: "later" }],
+    async (page) => {
+      const listening = async () =>
+        page.evaluate(() => window.fakes[0]?.listening());
+      await connect(page);
+      expect(await listening()).toBe(1);
+      await page.evaluate(() => window.fakes[0]?.switchTo(null));
+      await says(page, "Phantom disconnected.");
+      expect(await listening()).toBe(0);
+      await page.evaluate(() => window.fakes[1]?.announce());
+      await button(page, "Backpack").waitFor();
+      await says(page, "Phantom disconnected.");
+      await connect(page);
+      await press(page, "Use another wallet");
+      await title(page, "Which wallet is yours?");
+      expect(await listening()).toBe(0);
+    },
+  );
 });
 
 test("a late yes after cancel, or after another choice, changes nothing", async () => {
@@ -214,7 +302,7 @@ test("switching accounts or disconnecting takes the address away and asks again"
     expect(await page.content()).not.toMatch(/9fQ2|4Zw8/);
     await connect(page, second);
     await page.evaluate(() => window.fakes[0]?.switchTo(null));
-    await says(page, "Phantom disconnected. Choose it again if you want.");
+    await says(page, "Phantom disconnected.");
     expect(await page.content()).not.toMatch(/9fQ2|4Zw8/);
     await connect(page);
     await press(page, "Use another wallet");
@@ -222,6 +310,17 @@ test("switching accounts or disconnecting takes the address away and asks again"
     await page.evaluate((one) => window.fakes[0]?.switchTo(one), second);
     await page.waitForTimeout(200);
     expect(await page.getByRole("status").innerText()).toBe("");
+  });
+});
+
+test("leaving the page forgets the address at once", async () => {
+  await open([phantom], async (page) => {
+    await connect(page);
+    await page.evaluate(() => {
+      dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    });
+    await title(page, "Which wallet is yours?");
+    expect(await page.content()).not.toContain("9fQ2");
   });
 });
 
@@ -252,7 +351,7 @@ test("wallets that come and go while the page is open are followed", async () =>
     await connect(page);
     await page.evaluate(() => window.fakes[0]?.leave());
     await title(page, "You'll need a wallet first");
-    await says(page, "Phantom disconnected. Choose it again if you want.");
+    await says(page, "Phantom disconnected.");
     expect(await page.content()).not.toContain("9fQ2");
   });
 });
@@ -297,7 +396,7 @@ test("a wallet that leaves while it is asked is let go, and its late yes changes
   await open([phantom, backpack], async (page) => {
     await ask(page);
     await page.evaluate(() => window.fakes[0]?.leave());
-    await says(page, "Phantom disconnected. Choose it again if you want.");
+    await says(page, "Phantom disconnected.");
     await page.evaluate((one) => window.fakes[0]?.answer(one), first);
     await page.waitForTimeout(200);
     await title(page, "Which wallet is yours?");
@@ -359,7 +458,9 @@ test("someone who sees no wallet window, or has just added a wallet, can load th
     await press(page, "Back");
     await ask(page);
     await press(page, "I don't see it");
-    await page.getByText("Click its icon next to the address bar.").waitFor();
+    await page
+      .getByText("Click the puzzle piece next to the address bar")
+      .waitFor();
     const before = requests.length;
     await press(page, "Load again");
     await title(page, "Which wallet is yours?");
@@ -405,7 +506,10 @@ test("the host gets the same requests with every wallet, and nothing after the s
 
 const screens: Record<string, readonly [Kinds, (page: Page) => Promise<void>]> =
   {
-    choose: [[phantom, backpack], async () => {}],
+    unsafe: [
+      [phantom],
+      async (page) => title(page, "This page isn't safe here"),
+    ],
     refused: [
       [phantom, backpack, { name: "Solflare" }],
       async (page) => {
@@ -415,6 +519,13 @@ const screens: Record<string, readonly [Kinds, (page: Page) => Promise<void>]> =
       },
     ],
     none: [[], async () => {}],
+    "none with a way back": [
+      [phantom],
+      async (page) => {
+        await press(page, "Mine isn't here");
+        await button(page, "Back").waitFor();
+      },
+    ],
     asking: [
       [phantom],
       async (page) => {
@@ -426,6 +537,85 @@ const screens: Record<string, readonly [Kinds, (page: Page) => Promise<void>]> =
     connected: [[phantom], async (page) => connect(page)],
     twins: [[phantom, phantom], async () => {}],
   };
+test.concurrent.each([
+  [
+    "unsafe",
+    [
+      "This page isn't safe here",
+      "Use the newest Chrome, Brave or Edge, on a computer.",
+      "Already there? An extension may be changing this page. Turn it off, then load again.",
+      "Load again",
+    ],
+  ],
+  [
+    "refused",
+    [
+      "Which wallet is yours?",
+      "Phantom didn't connect. If you didn't say no, open it and check that it's ready, then try again.",
+      "Phantom",
+      "Backpack",
+      "Solflare",
+      "Only you can move your money. We never hold it.",
+      "Mine isn't here",
+    ],
+  ],
+  [
+    "none",
+    [
+      "You'll need a wallet first",
+      "Add Phantom (phantom.com), Backpack (backpack.exchange) or Solflare (solflare.com) to this browser.",
+      "Type the address yourself. Ads and search results can lead to copies.",
+      "I've added one",
+    ],
+  ],
+  [
+    "asking",
+    [
+      "Look for Phantom",
+      "Phantom is asking if this page may see your address.",
+      "Cancel",
+      "I don't see it",
+      "Click the puzzle piece next to the address bar, then Phantom. Still nothing? Load this page again.",
+      "Load again",
+    ],
+  ],
+  [
+    "connected",
+    [
+      "Phantom is connected",
+      first,
+      "Check that it's the account you want to use here.",
+      "Use another wallet",
+    ],
+  ],
+  [
+    "twins",
+    [
+      "Two extensions call themselves Phantom",
+      "One may be a copy. Turn one off in your browser's extension settings, then load this page again.",
+      "Don't remove a wallet unless you have its recovery phrase. Never type that phrase into a web page.",
+      "Load again",
+    ],
+  ],
+] as const)(
+  "the %s screen says exactly what we agreed on",
+  async (screen, lines) => {
+    const [kinds, go] = screens[screen] ?? [];
+    if (kinds === undefined || go === undefined) throw new Error("no screen");
+    await open(
+      kinds,
+      async (page) => {
+        await go(page);
+        const text = await page.locator("main").innerText();
+        expect(text.split(/\n+/).filter((line) => line !== "")).toEqual(lines);
+      },
+      {},
+      undefined,
+      screen === "unsafe" ? unsafe : site,
+    );
+  },
+);
+
 const checks: Record<
   string,
   readonly [
@@ -462,5 +652,6 @@ test.concurrent.each(
     },
     options,
     prepare,
+    screen === "unsafe" ? unsafe : site,
   );
 });

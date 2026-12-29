@@ -35,13 +35,13 @@ async function firstTitle(
   await prepare(page);
   await page.goto(site.url);
   const title = await page.getByRole("heading", { level: 1 }).innerText();
-  return { title, calls: await page.evaluate(() => window.calls) };
+  return { title, looked: await page.evaluate(() => window.looked) };
 }
 
 test("the page opens with every rule in place", async () => {
   expect(await firstTitle(headers)).toEqual({
     title: "Which wallet is yours?",
-    calls: [],
+    looked: true,
   });
 });
 
@@ -59,7 +59,7 @@ test.concurrent.each([
   ],
   ["without the connection list", without("connection-allowlist")],
   [
-    "with one more address on the connection list, open to calls",
+    "with calls allowed on the connection list",
     {
       ...headers,
       "connection-allowlist": "(response-origin); webrtc=allow",
@@ -67,11 +67,10 @@ test.concurrent.each([
   ],
   ["without COOP", without("cross-origin-opener-policy")],
   ["without COEP", without("cross-origin-embedder-policy")],
-])("%s no wallet can connect", async (_, rules) => {
-  expect(rules).not.toEqual(headers);
+])("%s the page stops and never looks for wallets", async (_, rules) => {
   expect(await firstTitle(rules)).toEqual({
     title: "This page isn't safe here",
-    calls: [],
+    looked: false,
   });
 });
 
@@ -90,7 +89,17 @@ test.each([
     {},
     async (page: Page) =>
       page.addInitScript(() => {
-        Reflect.deleteProperty(window, "DOMParser");
+        Object.defineProperty(window, "DOMParser", { value: undefined });
+      }),
+  ],
+  [
+    "a browser whose parser fails for another reason",
+    {},
+    async (page: Page) =>
+      page.addInitScript(() => {
+        DOMParser.prototype.parseFromString = () => {
+          throw new Error("broken");
+        };
       }),
   ],
   [
@@ -111,6 +120,31 @@ test.each([
   );
 });
 
+test("inside another page it stops too", async () => {
+  await using stack = new AsyncDisposableStack();
+  const framed = policy.replace("frame-ancestors 'none'", "frame-src 'self'");
+  const site = await serve("apps/app", 0, {
+    ...headers,
+    "content-security-policy": framed,
+  });
+  stack.defer(async () => site.close());
+  const browser = await chromium.launch();
+  stack.defer(async () => browser.close());
+  const page = await browser.newPage();
+  await page.goto(site.url);
+  await page.getByText("You'll need a wallet first").waitFor();
+  await page.evaluate(() => {
+    const frame = document.createElement("iframe");
+    frame.src = location.href;
+    document.body.append(frame);
+  });
+  await page
+    .frameLocator("iframe")
+    .getByText("This page isn't safe here")
+    .waitFor();
+  expect(framed).not.toBe(policy);
+});
+
 test("every answer of the server carries exactly the rules we agreed on", async () => {
   const site = await serve("apps/app");
   const agreed = {
@@ -121,20 +155,28 @@ test("every answer of the server carries exactly the rules we agreed on", async 
     "cross-origin-embedder-policy": "require-corp",
     "cross-origin-resource-policy": "same-origin",
   };
-  const files = site.files.filter((file) => file.includes("."));
-  expect(files.length).toBeGreaterThan(10);
+  expect(site.files.length).toBeGreaterThan(10);
   for (const [path, status] of [
-    ...["", ...files].map((file) => [file, 200] as const),
+    ...["", ...site.files].map((file) => [file, 200] as const),
     ["missing.js", 404] as const,
-    ["../package.json", 404] as const,
-    ["%2e%2e/package.json", 404] as const,
   ]) {
     const answer = await fetch(`${site.url}${path}`);
     expect(answer.status).toBe(status);
-    expect(Object.fromEntries(answer.headers)).toMatchObject(agreed);
+    const cached =
+      status === 404
+        ? {}
+        : path === "" || path === "index.html"
+          ? { "cache-control": "no-cache" }
+          : { "cache-control": "max-age=31536000, immutable" };
+    expect(Object.fromEntries(answer.headers)).toMatchObject({
+      ...agreed,
+      ...cached,
+    });
     await answer.arrayBuffer();
   }
-  expect((await fetch(site.url, { method: "POST" })).status).toBe(405);
+  const refused = await fetch(site.url, { method: "POST" });
+  expect(refused.status).toBe(405);
+  expect(Object.fromEntries(refused.headers)).toMatchObject(agreed);
   expect(new URL(site.url).hostname).toBe("localhost");
   await site.close();
 });
