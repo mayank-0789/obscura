@@ -100,8 +100,9 @@ def evidence(task, cmd, a):
         item["evidence"] = required(" ".join(args))
         return save(task, f"FAIL {key} {item['evidence']}")
     head = snapshot(task)
-    if key in REVIEWS and not (manual and head[:7] in args[1]):
-        sys.exit(f'wf: record the verdict with --manual "PASS on {head[:7]}", naming the reviewed commit')
+    verdict = re.match(r"PASS on ([0-9a-f]{7,40})\b", args[1]) if manual else None
+    if key in REVIEWS and not (verdict and head.startswith(verdict[1])):
+        sys.exit(f'wf: only a PASS counts. Write --manual "PASS on {head[:7]}, ..." for the commit that was reviewed')
     if manual: text, status = required(args[1]), None
     else:
         r = subprocess.run(args[1:], cwd=task["worktree"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

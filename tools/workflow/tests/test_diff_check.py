@@ -90,9 +90,11 @@ class Rules(unittest.TestCase):
         self.assertNotIn("secret-random", rules("const secret = secure()\nconst id = Math.random()"))
         for name in ("signature", "ip", "secret", "seed", "amount", "walletAddress", "ipAddress"):
             self.assertIn("log-sensitive", rules(f"console.warn(\n{{ {name} }})"))
-        for expr in ("node.outerHTML = x", "node.outerHTML += x", "node.insertAdjacentHTML('beforeend', x)", "node.setHTMLUnsafe(x)"):
+        for expr in ("node.outerHTML = x", "node.outerHTML += x", "node.outerHTML ||= x", "node.insertAdjacentHTML('beforeend', x)",
+                     "node.setHTMLUnsafe(x)", "document.writeln(x)", "range.createContextualFragment(x)",
+                     "Document.parseHTMLUnsafe(x)", "frame.srcdoc = x", "<iframe srcDoc={x} />"):
             self.assertIn("html-sink", rules(expr))
-        for expr in ("wrong.push(node.outerHTML.slice(0, 80))", "node.outerHTML === seen"):
+        for expr in ("wrong.push(node.outerHTML.slice(0, 80))", "node.outerHTML === seen", "const outerHTML = node.outerHTML"):
             self.assertNotIn("html-sink", rules(expr))
         self.assertIn("vault-storage", rules("localStorage.getItem('draft')"))
         self.assertNotIn("vault-storage", rules("localStorage.getItem('draft')", "apps/site/ui.ts"))
@@ -137,9 +139,10 @@ class Rules(unittest.TestCase):
         self.assertFalse(rules("new Date(2030, 2, 1)", "date.test.ts"))
         self.assertIn("literal-date-in-code", rules('let u = "https://a"; new Date(2031, 3, 1)'))
         self.assertIn("date-in-comment", rules("// February 3, 2031"))
-        for focus in ("it.only.each(rows)(fn)", "test.fails('pays once', run)", "test.concurrent.fails.each(rows)(fn)"):
+        for focus in ("test('pays once', { fails: true }, run)", "test('pays once', {timeout: 5, only: true}, run)", "it.only.each(rows)(fn)", "test.fails('pays once', run)", "test.concurrent.fails.each(rows)(fn)"):
             self.assertIn("focused-test", rules(focus, "e2e/retry.ts"))
-        self.assertNotIn("focused-test", rules("test.each(rows)('fails', run)", "e2e/retry.ts"))
+        for honest in ("test.each(rows)('fails', run)", "expect(state).toEqual({ fails: 2, only: false })"):
+            self.assertNotIn("focused-test", rules(honest, "e2e/retry.ts"))
 
     def test_suppressions(self):
         for directive in ("@ts-ignore", "@ts-expect-error"):

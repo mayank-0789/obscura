@@ -153,7 +153,10 @@ class Tasks(Repo):
         blocked = self.wf("ready", TASK, code=1)
         for reviewer in ("codex", "fresh"): self.assertIn(f"review {reviewer} FAILED or missing", blocked)
         old = self.git("rev-parse", "HEAD")
-        self.wf("pass", TASK, "codex", "--manual", "PASS", code=1)
+        wrong = old[:7] + ("0" if old[7] != "0" else "1") + old[8:]
+        for verdict in ("PASS", "ISSUES on " + old, "no PASS on " + old, "PASS on " + wrong, "PASS on " + old[:6],
+                        "PASSED on " + old, "PASS on another commit than " + old):
+            self.assertIn("PASS on " + old[:7], self.wf("pass", TASK, "codex", "--manual", verdict, code=1), verdict)
         self.wf("pass", TASK, "codex", "--", "echo", old, code=1)
         self.wf("pass", TASK, "someone", "--manual", "PASS on " + old, code=1)
         self.wf("pass", TASK, "codex", "--manual", "PASS on " + old)

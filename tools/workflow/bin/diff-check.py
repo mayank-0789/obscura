@@ -177,7 +177,7 @@ def scan(path, source, changed, parents=()):
                 report("long-comment", n, "Keep the constraint in one or two lines.", "WARN")
 
     if test:
-        matches(r"\b(?:it|test|describe)(?:\s*\.\s*\w+)*\s*\.\s*(?:only|fails)\b", "focused-test",
+        matches(r"\b(?:it|test|describe)(?:\s*\.\s*\w+)*\s*\.\s*(?:only|fails)\b|[{,]\s*(?:only|fails)\s*:\s*true\b", "focused-test",
                 "Remove .only or .fails and run the full suite.")
     elif js:
         if not path.startswith(("scripts/", "tools/")):
@@ -191,7 +191,8 @@ def scan(path, source, changed, parents=()):
     if vault and not test:
         matches(r"\b(?:localStorage|sessionStorage)\b", "vault-storage",
                 "Keep vault state in memory or use the encrypted vault store.")
-    matches(r"\b(?:innerHTML|insertAdjacentHTML|setHTMLUnsafe|dangerouslySetInnerHTML)\b|\bouterHTML\s*\+?=(?!=)|\bdocument\s*\.\s*write\s*\(|\beval\s*\(|\bnew\s+Function\b",
+    matches(r"\b(?:innerHTML|insertAdjacentHTML|setHTMLUnsafe|parseHTMLUnsafe|createContextualFragment|dangerouslySetInnerHTML|src[dD]oc)\b"
+            r"|\.\s*outerHTML\s*(?:\|\||&&|\?\?|\+)?=(?!=)|\bdocument\s*\.\s*write(?:ln)?\s*\(|\beval\s*\(|\bnew\s+Function\b",
             "html-sink", "Use textContent or rendering APIs and remove dynamic code execution.")
     matches(r"\bas\s+(?:any\b|unknown\s+as\b)", "any-cast", "Narrow the input or validate it against a type.")
     for m in re.finditer(r"\bMath\s*\.\s*random\b", code):
