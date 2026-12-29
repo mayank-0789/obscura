@@ -89,6 +89,9 @@ output,
 output > span {
   unicode-bidi: plaintext;
 }
+[translate="no"]:not(textarea) {
+  unicode-bidi: isolate;
+}
 button,
 textarea {
   font: inherit;

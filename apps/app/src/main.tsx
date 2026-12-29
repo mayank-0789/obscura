@@ -10,6 +10,7 @@ import {
   Note,
   Say,
   Status,
+  TheirText,
   Title,
 } from "@obscura/look";
 import { isSafe, type RoomState, watchRoom } from "@obscura/safe-page";
@@ -133,11 +134,16 @@ function Open({ state, room }: Screen<"open">) {
     <>
       {before !== "future" && (
         <Say>
-          {before === "nothing"
-            ? "Nothing from before is saved here for this account."
-            : before === "trouble"
-              ? "This browser couldn't read or save your data. If your disk is full, free up some space."
-              : `You last opened it here on ${time.format(before)}.`}
+          {before === "nothing" ? (
+            "Nothing from before is saved here for this account."
+          ) : before === "trouble" ? (
+            "This browser couldn't read or save your data. If your disk is full, free up some space."
+          ) : (
+            <>
+              You last opened it here on{" "}
+              <TheirText>{time.format(before)}</TheirText>.
+            </>
+          )}
         </Say>
       )}
       <Note>

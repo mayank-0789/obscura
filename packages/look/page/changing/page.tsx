@@ -26,6 +26,7 @@ function Changing() {
   const [pressed, setPressed] = useState("nothing");
   const even = step % 2 === 0;
   const name = even ? "Maya" : "Dev";
+  const verb = <Fragment key="verb">Went</Fragment>;
   const amount = usdcUnits(BigInt(step) * 1_111_111_111n);
   const quote = payment({
     action: "send",
@@ -52,6 +53,18 @@ function Changing() {
         <Fragment key={step}>
           Sent <Money amount={amount} />
         </Fragment>
+      </Note>
+      <Note>
+        {even ? [verb] : []}
+        {even ? [] : [verb]} <Money amount={amount} />
+      </Note>
+      <Note>
+        {even ? (
+          <Fragment key="same">Gone</Fragment>
+        ) : (
+          <TheirText key="same">Gone</TheirText>
+        )}{" "}
+        <Money amount={amount} />
       </Note>
       <Note>
         {even && "Moved"}

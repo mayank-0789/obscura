@@ -217,6 +217,9 @@ test("one click and one signature open the room, and it remembers when it was op
     expect(await words(page)).toContain(
       "You last opened it here on 4 March 2027 at 14:42.",
     );
+    expect(await page.locator("main [translate=no]").allInnerTexts()).toEqual([
+      "4 March 2027 at 14:42",
+    ]);
     expect(await entries(page)).toHaveLength(1);
   });
 });

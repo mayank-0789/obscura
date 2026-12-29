@@ -47,26 +47,23 @@ export function useWords<T extends HTMLElement>(
   return ref;
 }
 
-type TextPart = string | TextPart[];
+type Shape = string | null | Shape[];
 
-function textParts(children: ReactNode) {
-  const parts: TextPart[] = [];
-  Children.forEach(children, (child) => {
-    parts.push(
-      isValidElement<{ children?: ReactNode }>(child)
-        ? [child.key ?? "", ...textParts(child.props.children)]
-        : typeof child === "object"
-          ? ""
-          : String(child),
-    );
-  });
-  return parts;
+function shape(node: ReactNode): Shape {
+  if (isValidElement<{ children?: ReactNode }>(node))
+    return [typeof node.type, node.key, shape(node.props.children)];
+  if (typeof node === "object" && node !== null && Symbol.iterator in node)
+    return Array.from(node, shape);
+  return typeof node === "string" ||
+    typeof node === "number" ||
+    typeof node === "bigint"
+    ? String(node)
+    : null;
 }
 
 export function Words({ children }: { children: ReactNode }) {
-  const parts = textParts(children);
-  if (parts.every((part) => part === "")) return null;
-  return <span key={JSON.stringify(parts)}>{children}</span>;
+  if (Children.toArray(children).every((child) => child === "")) return null;
+  return <span key={JSON.stringify(shape(children))}>{children}</span>;
 }
 
 export function Status({

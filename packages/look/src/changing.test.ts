@@ -90,7 +90,9 @@ function expected(step: number, hidden: boolean) {
     note: [
       `${hidden ? secret : amount} in your ${even ? "room" : "balance"}`,
       `Sent ${hidden ? secret : amount}`,
-      `Moved ${hidden ? secret : amount}`,
+      ...["Went", "Gone", "Moved"].map(
+        (verb) => `${verb} ${hidden ? secret : amount}`,
+      ),
     ],
     status: [`${name} has ${hidden ? secret : amount} now`],
     row: [`${name}Sketches${hidden ? secret : signed}`],
@@ -181,13 +183,51 @@ test("only amounts, names, strangers' words and what's typed are kept from being
       return found;
     });
     const never =
-      /^(?:(?:plus |minus |[+−])?\$[\d,.]+(?: USDC)?|\.\d+|Dev|An|na|Sketches|Typed words|[Cd34]{4})$/u;
+      /^(?:(?:plus |minus |[+−])?\$[\d,.]+(?: USDC)?|\.\d+|Dev|An|na|Sketches|Typed words|Gone|[Cd34]{4})$/u;
     expect(words.length).toBeGreaterThan(30);
     expect(words).toContainEqual([true, "Typed words"]);
     expect(words.filter(([kept, text]) => kept !== never.test(text))).toEqual(
       [],
     );
     expect(await page.getByLabel("Private note for Dev").count()).toBe(1);
+  });
+});
+
+test("an amount reads the same inside words that run from right to left", async () => {
+  await visit(async (page) => {
+    const wrong = await page.evaluate(() => {
+      const main = document.querySelector("main");
+      if (main === null) throw new Error("no page");
+      const nodes: Node[] = [];
+      const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode() !== null) nodes.push(walker.currentNode);
+      const amounts = nodes.filter((node) =>
+        /^[+−]?\$\d/u.test(node.nodeValue ?? ""),
+      );
+      for (const node of nodes)
+        if (node.parentElement?.closest("[translate=no]") === null)
+          node.nodeValue = " المبلغ الآن ";
+      return {
+        seen: amounts.length,
+        moved: amounts
+          .map((node) => {
+            const words = node.nodeValue ?? "";
+            const spots = Array.from(words, (_, at) => {
+              const range = document.createRange();
+              range.setStart(node, at);
+              range.setEnd(node, at + 1);
+              return range.getBoundingClientRect().left;
+            });
+            return { words, spots };
+          })
+          .filter(({ spots }) =>
+            spots.some((spot, at) => spot <= (spots[at - 1] ?? -1)),
+          )
+          .map(({ words }) => words),
+      };
+    });
+    expect(wrong.seen).toBeGreaterThan(8);
+    expect(wrong.moved).toEqual([]);
   });
 });
 
