@@ -34,6 +34,8 @@ export type Offer = Readonly<{
   quote: U.Quote;
   /** The same payment, still open. */
   open: List;
+  /** The same payment, already paid. The newest is last. */
+  paid: List;
   /** Payments out that the list doesn't know, of this kind and at least this amount. */
   unknown: readonly U.Entry[];
   /** Umbra holds a payment the list doesn't know. */
@@ -44,13 +46,12 @@ export type Offer = Readonly<{
   unsaved: boolean;
 }>;
 
-export type Blocked =
-  "locked" | "paying" | "open" | "held" | "behind" | "unsaved";
+type Warning = "unsaved" | "behind" | "held";
+const warnings: Warning[] = ["unsaved", "behind", "held"];
+export type Blocked = "locked" | "paying" | "open" | Warning;
 type Asked = Offer | Blocked | U.Refusal;
 type Answer = U.Result | Blocked | "changed";
-type Warnings = Omit<Offer, "quote">;
-type Seen = { order: U.Order; paid: number; details: Warnings };
-type State = Pick<Offer, "held" | "behind" | "unsaved"> &
+type State = Pick<Offer, Warning> &
   Readonly<{
     /** null: the list can't be read. */
     payments: List | null;
@@ -214,7 +215,9 @@ function judge(
     if (p.order.action !== "deposit")
       match ??= similar.find((m) => exact(notes, m.entry) && !shared(m.entry));
     else if (released(p) || past) match ??= similar.at(-1);
-    if (match !== undefined && !taken.has(match.entry.transaction)) {
+    if (match !== undefined) {
+      const { transaction } = match.entry;
+      if (taken.has(transaction)) return p;
       if (
         !numbered.has(p.id) &&
         known.some(
@@ -226,7 +229,6 @@ function judge(
         )
       )
         return p;
-      const { transaction } = match.entry;
       taken.add(transaction);
       return { ...p, state: "paid", transaction };
     }
@@ -258,16 +260,9 @@ function outgoing(order: U.Order, { entry, net, deposit }: Movement) {
     return transfer(entry, "out", order.to) !== null;
   return entry.public === null;
 }
-function changed(now: Warnings, seen: Warnings) {
-  return (
-    (now.held && !seen.held) ||
-    (now.behind && !seen.behind) ||
-    (now.unsaved && !seen.unsaved) ||
-    now.open.some((p) => !seen.open.some((o) => o.id === p.id)) ||
-    now.unknown.some(
-      (e) => !seen.unknown.some((o) => o.transaction === e.transaction),
-    )
-  );
+function adds(next: List, previous: List) {
+  const known = paymentIds(previous);
+  return next.some((p) => !known.has(p.id));
 }
 
 const diskTimeout = 3000;
@@ -283,13 +278,14 @@ export function openPayments(umbra: U.Umbra, room: Room, token: string) {
 
 function createPayments(umbra: U.Umbra, room: Room, token: string) {
   const { box, signal, address } = room;
-  const idle = { held: false, behind: true, unsaved: false, paying: false };
+  const clear = { held: false, behind: false, unsaved: false };
+  const idle = { ...clear, behind: true, paying: false };
   const initial = { ...idle, isNew: false, payments: null };
   let state: State = { ...initial, payments: [] };
   // What counts now, and what is on the disk. They differ while saving fails.
   let list: List = [];
   let saved: List | null = [];
-  let appendFailed = false;
+  let remembered = { ...clear };
   let through = 0n;
   let floor: bigint | undefined;
   let releasedAt: bigint | undefined;
@@ -297,7 +293,7 @@ function createPayments(umbra: U.Umbra, room: Room, token: string) {
   let queue: Promise<unknown> | undefined;
   let waiting: Promise<unknown> | undefined;
   const listeners = new Set<() => void>();
-  const offers = new WeakMap<Offer, Seen>();
+  const offers = new WeakMap<Offer, Offer & { order: U.Order }>();
   const unanswered: U.Result = { state: "unknown" };
   const exit = (o: U.Order) =>
     o.action === "merge" || (o.action === "withdraw" && o.to === address);
@@ -360,7 +356,7 @@ function createPayments(umbra: U.Umbra, room: Room, token: string) {
     }
   }
   function query<T>(call: () => Promise<T>) {
-    return wait(response(call), () => null, 30_000);
+    return wait(response(call), () => null, 10_000);
   }
   function run<T>(work: () => Promise<T>, failed: T) {
     queue ??= Promise.resolve().then(load);
@@ -371,13 +367,10 @@ function createPayments(umbra: U.Umbra, room: Room, token: string) {
 
   /** Unless it's required, what can't be saved still counts. */
   async function save(next: List, required = false) {
-    const disk = saved;
-    const known = paymentIds(disk ?? []);
-    const adds = next.some((p) => !known.has(p.id));
     const timeout = new AbortController();
     const limit = AbortSignal.any([signal, timeout.signal]);
     const write = response(async () => {
-      if (disk === null || box === undefined) return false;
+      if (saved === null || box === undefined) return false;
       await box.write("payments", next.map(store), limit);
       if (limit.aborted) void run(() => save(list), false);
       return true;
@@ -385,7 +378,7 @@ function createPayments(umbra: U.Umbra, room: Room, token: string) {
     const done = await wait(write, () => timeout.abort(), diskTimeout);
     signal.throwIfAborted();
     const worked = done === true;
-    if (adds) appendFailed = !worked;
+    if (adds(next, saved ?? [])) remembered.unsaved = !worked;
     if (worked) saved = next;
     if (worked || !required) list = next;
     show({ payments: saved === null ? null : list, unsaved: !worked });
@@ -420,33 +413,32 @@ function createPayments(umbra: U.Umbra, room: Room, token: string) {
     show({ behind, held });
   }
 
-  async function review(order: U.Order) {
-    await settle();
-    const { held, behind } = state;
-    const unsaved = state.unsaved || (appendFailed && exit(order));
+  function review(order: U.Order) {
+    const flags = { ...clear };
+    const wayOut = exit(order);
+    for (const key of warnings) {
+      if (wayOut) flags[key] = state[key] || remembered[key];
+      else if (state[key]) return key;
+    }
     const related = list.filter((p) => same(p.order, order));
     const open = related.filter((p) => p.state === "open");
-    if (!exit(order)) {
-      if (unsaved) return "unsaved";
-      if (behind) return "behind";
-      if (held) return "held";
-      if (open.length > 0) return "open";
-    }
+    if (!wayOut && open.length > 0) return "open";
     const taken = claimed(list);
     const unknown = history
       .filter((m) => !taken.has(m.entry.transaction) && outgoing(order, m))
       .map(({ entry }) => entry);
-    const paid = related.filter((p) => p.state === "paid").length;
-    return { paid, details: { held, behind, unsaved, open, unknown } };
+    const paid = related.filter((p) => p.state === "paid");
+    return { ...flags, open, paid, unknown };
   }
   async function ask(order: U.Order): Promise<Asked> {
-    const now = await review(order);
+    await settle();
+    const now = review(order);
     if (typeof now === "string") return now;
     const quote = await query(() => umbra.quote(structuredClone(order)));
     if (quote === null) return "unavailable";
     if (typeof quote === "string") return quote;
-    const offer = { quote, ...now.details };
-    offers.set(offer, { order, ...now });
+    const offer = structuredClone({ quote, ...now });
+    offers.set(offer, { order, quote, ...now });
     return offer;
   }
 
@@ -469,37 +461,44 @@ function createPayments(umbra: U.Umbra, room: Room, token: string) {
     return result;
   }
   async function pay(offer: Offer, text?: string): Promise<Answer> {
-    const quote = structuredClone(offer.quote);
-    const now = await review(quote.order);
-    if (typeof now === "string") return now;
+    await settle();
     const seen = offers.get(offer);
-    if (seen?.paid !== now.paid) return "changed";
-    if (changed(now.details, seen.details)) return "changed";
+    if (seen === undefined) return "changed";
+    const { order, quote } = seen;
+    const now = review(order);
+    if (typeof now === "string") return now;
+    const fresh = warnings.filter((key) => now[key] && !seen[key]);
+    for (const key of fresh) remembered[key] = true;
+    const known = new Set(seen.unknown.map((e) => e.transaction));
+    if (
+      fresh.length > 0 ||
+      adds(now.open, seen.open) ||
+      adds(now.paid, seen.paid) ||
+      now.unknown.some((e) => !known.has(e.transaction))
+    )
+      return "changed";
     const told = await query(() => umbra.rules());
     if (told === null) return { state: "untouched", reason: "unavailable" };
     const slot = told.slot > through ? told.slot : through;
-    const rules = { ...told, slot };
-    if (!U.quoteMatches(quote, seen.order, rules)) {
+    if (!U.quoteMatches(quote, order, { ...told, slot })) {
       const reason = slot > quote.expires ? "quote-expired" : "terms-changed";
       return { state: "untouched", reason };
     }
     const id = crypto.randomUUID();
-    const { order } = seen;
     const { leaves, arrives, landBy } = quote;
     const terms = { order, leaves, arrives, landBy, since: slot };
     const entry: Payment = { ...terms, id, state: "open", notes: null };
-    const required = !seen.details.unsaved;
+    const required = !seen.unsaved;
     const written = await save([...list, entry], required);
     if (!written && required) return exit(order) ? "changed" : "unsaved";
     signal.throwIfAborted();
+    if (exit(order)) remembered = { ...clear };
     offers.delete(offer);
     const pending = response(() => umbra.pay(quote, id, text));
     const result = await wait(pending, () => null, 120_000);
     if (result !== null) return apply(id, result);
     void pending.then((late) =>
-      late === null || signal.aborted
-        ? undefined
-        : run(() => apply(id, late), unanswered),
+      late === null ? undefined : run(() => apply(id, late), unanswered),
     );
     return unanswered;
   }
@@ -513,9 +512,9 @@ function createPayments(umbra: U.Umbra, room: Room, token: string) {
     /** Reads the history and closes what it proves. Never pays. */
     async settle() {
       if (state.paying) return;
-      waiting ??= run(() => {
+      waiting ??= run(async () => {
         waiting = undefined;
-        return settle();
+        if (!state.paying) await settle();
       }, undefined);
       await waiting;
     },

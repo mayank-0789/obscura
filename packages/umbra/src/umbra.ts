@@ -104,7 +104,7 @@ export type Account = Readonly<{
 }>;
 
 export type Rules = Readonly<{
-  /** The current slot, never older than a history read before it. */
+  /** The current slot. Never older than anything an `account()` answered before it knew, `held` included. */
   slot: bigint;
   paused: readonly Action[];
   deposit: Omit<Terms, "rate">;

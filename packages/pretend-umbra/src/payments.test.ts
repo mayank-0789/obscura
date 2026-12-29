@@ -205,6 +205,7 @@ async function waiting(kind: Kind = "send") {
 }
 const nothingNew = {
   open: [],
+  paid: [],
   unknown: [],
   held: false,
   behind: false,
@@ -472,11 +473,11 @@ describe("paying", () => {
   });
 
   test.each([
-    ["account", "behind", 30_000],
-    ["rules", "behind", 30_000],
-    ["quote", "unavailable", 30_000],
+    ["account", "behind", 10_000],
+    ["rules", "behind", 10_000],
+    ["quote", "unavailable", 10_000],
   ] as const)(
-    "an Umbra whose %s never answers counts as silent after half a minute",
+    "an Umbra whose %s never answers counts as silent after ten seconds",
     async (hangs, answer, after) => {
       const { enter, order, see } = await desk();
       const { list } = enter();
@@ -510,11 +511,44 @@ describe("paying", () => {
       answers.push(await offered(list, order("home")));
     };
     void press();
-    await vi.advanceTimersByTimeAsync(90_000);
+    await vi.advanceTimersByTimeAsync(30_000);
     expect(answers).toMatchObject([{ behind: true }]);
     expect(events.filter((event) => event === "account").length).toBeLessThan(
-      6,
+      12,
     );
+  });
+
+  test("a yes to the way out waits for one check at most, however many are queued", async () => {
+    const { enter, order, see } = await desk();
+    const { list } = enter();
+    see.hangs = "account";
+    vi.useFakeTimers();
+    const answers: unknown[] = [];
+    const press = async () => {
+      const offer = await offered(list, order("home"));
+      void list.settle();
+      await vi.advanceTimersByTimeAsync(1000);
+      void list.settle();
+      answers.push(await list.pay(offer));
+    };
+    void press();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(19_000);
+    expect(answers).toMatchObject([{ state: "moved" }]);
+  });
+
+  test("a history that fails every other time doesn't keep the way out asking forever", async () => {
+    const { enter, order, see, sent } = await desk();
+    const { list } = enter();
+    let reads = 0;
+    see.account = (view) => (++reads % 2 === 0 ? null : view);
+    const answers: unknown[] = [];
+    for (let round = 0; round < 3 && sent.length === 0; round++)
+      answers.push(await pay(list, order("home")));
+    expect(answers).toMatchObject(["changed", { state: "moved" }]);
+    see.account = (view) => view;
+    await list.settle();
+    expect((await offered(list, order("home"))).behind).toBe(false);
   });
 
   test("checks in the same moment read Umbra once", async () => {
@@ -540,7 +574,7 @@ describe("paying", () => {
       answers.push(await list.pay(offer));
     };
     void press();
-    await vi.advanceTimersByTimeAsync(30_000);
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(answers).toEqual([{ state: "untouched", reason: "unavailable" }]);
     expect(sent).toEqual([]);
   });
@@ -554,6 +588,30 @@ describe("paying", () => {
     const again = enter().list;
     await again.settle();
     expect(states(again)).toEqual(["open"]);
+  });
+
+  test("an offer changed after it was made still pays what was asked", async () => {
+    const { enter, order, sent, eve } = await desk();
+    const { list } = enter();
+    const offer = await offered(list, order("send"));
+    Object.assign(offer.quote.order, { to: eve.address });
+    Object.assign(offer.quote, { leaves: usdcUnits(5n) });
+    expect(await list.pay(offer)).toMatchObject({ state: "moved" });
+    expect(sent).toMatchObject([{ order: order("send") }]);
+  });
+
+  test("of several troubles, the one that lasts longest is named", async () => {
+    const { enter, order, see, shelf, world, app } = await desk();
+    await world.next(lost);
+    const quote = await app.quote(order("send"));
+    if (typeof quote === "string") throw new Error(quote);
+    await app.pay(quote, other);
+    const { list } = enter();
+    expect(await list.ask(order("send"))).toBe("held");
+    see.account = () => null;
+    expect(await list.ask(order("send"))).toBe("behind");
+    shelf.saved = "{}";
+    expect(await enter().list.ask(order("send"))).toBe("unsaved");
   });
 
   test("an offer is good for one payment", async () => {
@@ -581,7 +639,7 @@ describe("paying", () => {
     expect(await list.pay(two)).toBe("changed");
     expect(sent).toHaveLength(1);
     const three = await offered(list, order("send"));
-    expect(three).toMatchObject(nothingNew);
+    expect(three).toMatchObject({ ...nothingNew, paid: [only(list)] });
     expect(await list.pay(three)).toMatchObject({ state: "moved" });
   });
 
@@ -1478,6 +1536,67 @@ describe("what counts as arrived", () => {
     await world.wait(1n);
     await list.settle();
     expect(states(list)).toEqual(["not-paid", "paid"]);
+  });
+});
+
+describe("payments that went through already", () => {
+  test.each(kinds)("an equal %s that is paid is named", async (kind) => {
+    const { enter, order, eve } = await desk({}, [
+      1_200000n,
+      1_200000n,
+      1_200000n,
+      1_200000n,
+      1_200000n,
+      1_200000n,
+    ]);
+    const { list } = enter();
+    await pay(list, order(kind));
+    expect(await offered(list, order(kind))).toMatchObject({
+      ...nothingNew,
+      paid: [only(list)],
+    });
+    if (kind === "merge") return;
+    const [more, elsewhere] = [
+      await offered(list, order(kind, 1_000001n)),
+      await offered(list, order(kind, 1_000000n, eve)),
+    ];
+    expect(more.paid).toEqual([]);
+    const alike = kind === "deposit" || kind === "home";
+    expect(elsewhere.paid).toHaveLength(alike ? 1 : 0);
+  });
+
+  test("whoever presses again after a lost answer hears that it arrived", async () => {
+    const { enter, order, world, sent } = await desk();
+    await world.next({ answer: "none", lands: 5n });
+    await pay(enter().list, order("send"));
+    await world.wait(5n);
+    const { list } = enter();
+    const offer = await offered(list, order("send"));
+    expect(offer).toMatchObject({
+      open: [],
+      paid: [{ id: sent[0]?.id, state: "paid" }],
+      unknown: [],
+    });
+  });
+
+  test("a wrong transaction from Umbra never makes one landing count twice", async () => {
+    const { enter, order, see, world, truth } = await desk();
+    const { list } = enter();
+    await world.next({ answer: "none", lands: 5n });
+    await pay(list, order("send"));
+    await world.wait(5n);
+    const [real] = (await truth()).history;
+    if (real === undefined) throw new Error("Nothing landed");
+    const { transaction } = real;
+    see.account = (view) => ({ ...view, history: view.history.slice(1) });
+    see.pay = async () => ({ state: "moved", transaction });
+    await pay(list, order("withdraw"));
+    see.account = (view) => view;
+    await list.settle();
+    expect(states(list)).toEqual(["open", "paid"]);
+    const again = enter().list;
+    await again.settle();
+    expect(states(again)).toEqual(["open", "paid"]);
   });
 });
 
