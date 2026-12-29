@@ -1921,6 +1921,18 @@ describe("a list that can't be read or saved", () => {
     expect(sent).toEqual([]);
   });
 
+  test("a payment Umbra holds that turns up after the yes asks again, also on the way out", async () => {
+    const { enter, order, sent, app, world } = await desk();
+    const { list } = enter();
+    const offer = await offered(list, order("home"));
+    await world.next(lost);
+    const stranger = await app.quote(order("send"));
+    if (typeof stranger === "string") throw new Error(stranger);
+    await app.pay(stranger, other);
+    expect(await list.pay(offer)).toBe("changed");
+    expect(sent).toEqual([]);
+  });
+
   test("amounts and note sums survive saving to the unit, up to the largest", async () => {
     const most = 2n ** 64n - 1n;
     const leaves = most - 1n;
