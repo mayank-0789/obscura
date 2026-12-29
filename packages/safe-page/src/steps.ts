@@ -1,4 +1,5 @@
 import type { BrowserContext, Page } from "playwright-core";
+import type { Answer } from "./fake-wallets.ts";
 
 export const button = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
@@ -27,10 +28,12 @@ export async function askToSign(page: Page): Promise<void> {
   await press(page, "Open my room");
   await title(page, "Look for Phantom");
 }
+export const answer = async (page: Page, how: Answer = "yes"): Promise<void> =>
+  page.evaluate(async (one) => window.fakes[0]?.sign(one), how);
 export async function openRoom(page: Page, address: string): Promise<void> {
   await connect(page, address);
   await askToSign(page);
-  await page.evaluate(async () => window.fakes[0]?.sign("yes"));
+  await answer(page);
   await title(page, "Your room is open");
 }
 

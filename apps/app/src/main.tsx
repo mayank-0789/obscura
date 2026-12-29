@@ -25,7 +25,7 @@ addEventListener("pageshow", (event) => {
 
 function Unsafe() {
   return (
-    <>
+    <House place="street">
       <Title size="headline">This page isn't safe here</Title>
       <Status />
       <Say>Use the newest Chrome, Brave or Edge, on a computer.</Say>
@@ -34,7 +34,7 @@ function Unsafe() {
         load again.
       </Note>
       <Button onPress={reload}>Load again</Button>
-    </>
+    </House>
   );
 }
 
@@ -114,7 +114,7 @@ function Connected({ state, room }: Screen<"connected" | "shut">) {
         moves no money. Only sign it on {location.host}.
       </Note>
       <Button onPress={room.open}>Open my room</Button>
-      <Link onPress={room.forget}>Use another wallet</Link>
+      <Link onPress={room.cancel}>Use another wallet</Link>
     </>
   );
 }
@@ -122,6 +122,7 @@ function Connected({ state, room }: Screen<"connected" | "shut">) {
 const time = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
   month: "long",
+  year: "numeric",
   hour: "2-digit",
   minute: "2-digit",
 });
@@ -133,14 +134,14 @@ function Open({ state, room }: Screen<"open">) {
       {closing && <Button onPress={room.stay}>Stay</Button>}
       <Say>
         {before === "nothing"
-          ? "Nothing is saved here for this wallet yet."
+          ? "Nothing from before is saved here for this account."
           : before === "trouble"
             ? "This browser can't read or save your data. If your disk is full, free up some space."
             : `You last opened it here on ${time.format(before)}.`}
       </Say>
       <Note>
-        It locks when you close this page, switch wallets, or step away for 15
-        minutes.
+        It locks when you close this page, switch accounts, or don't use it for
+        15 minutes.
       </Note>
       <Button quiet={closing} onPress={room.lock}>
         Lock
@@ -177,7 +178,7 @@ function message(state: RoomState) {
     return state.closing && "Still here? Your room locks in a minute.";
   const ended = state.step === "choose" ? state.last : state;
   if (ended === undefined)
-    return returned && "If your room was open, it's locked now.";
+    return returned && "If your room was open in this tab, it's locked now.";
   if (!("how" in ended)) return "";
   const { wallet, how } = ended;
   const verb = state.step === "choose" ? "connect" : "sign";
@@ -187,7 +188,7 @@ function message(state: RoomState) {
     switched: `You switched accounts in ${wallet}. Choose it again.`,
     disconnected: `${wallet} disconnected.`,
     "not-yours":
-      "That answer came from another account or wallet. Turn off your other wallets, then load this page again. Hardware wallets don't work here yet.",
+      "That answer doesn't fit this account. Turn off your other wallets, then load this page again. Hardware wallets don't work here yet.",
     busy: "Your room is open in another tab. Close that tab, then try again.",
   }[how];
 }
@@ -219,12 +220,7 @@ function App({ room }: { room: Room }) {
     case "asking":
     case "signing":
       title = `Look for ${state.wallet}`;
-      body = (
-        <Asking
-          wallet={state.wallet}
-          cancel={state.step === "asking" ? room.forget : room.cancel}
-        />
-      );
+      body = <Asking wallet={state.wallet} cancel={room.cancel} />;
       break;
     case "connected":
     case "shut":
@@ -237,6 +233,7 @@ function App({ room }: { room: Room }) {
       break;
     case "locked":
       title = "Your room is locked";
+      body = <Button onPress={reload}>Load again</Button>;
       break;
     case "twins":
       title = `Two extensions call themselves ${state.wallet}`;
@@ -247,7 +244,10 @@ function App({ room }: { room: Room }) {
   return (
     <House place={open ? "room" : "street"}>
       {canGoBack && <Back onPress={() => setMissing(false)} />}
-      <Title key={title} size={open ? "title" : "headline"}>
+      <Title
+        key={open && state.closing ? "closing" : title}
+        size={open ? "title" : "headline"}
+      >
         {title}
       </Title>
       <Status waiting={state.step === "asking" || state.step === "signing"}>
@@ -258,13 +258,4 @@ function App({ room }: { room: Room }) {
   );
 }
 
-const room = (await isSafe()) ? watchRoom() : undefined;
-mount(
-  room === undefined ? (
-    <House place="street">
-      <Unsafe />
-    </House>
-  ) : (
-    <App room={room} />
-  ),
-);
+mount((await isSafe()) ? <App room={watchRoom()} /> : <Unsafe />);

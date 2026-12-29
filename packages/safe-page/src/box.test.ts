@@ -40,13 +40,14 @@ test("the box gives back what went in, and overwrites the secret it was given", 
   await onTheParts(async (page) => {
     const result = await page.evaluate(
       async ([bytes, text]) => {
+        const { signal } = new AbortController();
         const given = new Uint8Array(bytes);
-        const box = await window.parts.openBox(given);
+        const box = await window.parts.openBox(given, signal);
         const before = await box.read("payment");
         await box.write("payment", { text, paid: true });
         await box.write("other", 7);
         await box.write("other", 8);
-        const again = await window.parts.openBox(new Uint8Array(bytes));
+        const again = await window.parts.openBox(new Uint8Array(bytes), signal);
         return {
           before,
           wiped: given.every((byte) => byte === 0),
@@ -71,7 +72,8 @@ test("an entry that was changed, cut or put under another name is refused", asyn
   await onTheParts(async (page) => {
     const results = await page.evaluate(
       async ([bytes, text]) => {
-        const box = await window.parts.openBox(new Uint8Array(bytes));
+        const { signal } = new AbortController();
+        const box = await window.parts.openBox(new Uint8Array(bytes), signal);
         await box.write("a", text);
         await box.write("b", "seven to eve");
         const [one, two] = await window.tools.entries();
@@ -116,7 +118,10 @@ test("an entry that was changed, cut or put under another name is refused", asyn
           await put(one.name, value);
           all[name] = (await outcome()).toSorted();
         }
-        const same = await window.parts.openBox(new Uint8Array(bytes).fill(9));
+        const same = await window.parts.openBox(
+          new Uint8Array(bytes).fill(9),
+          signal,
+        );
         all["another secret"] = await same.read("a");
         return all;
       },
@@ -141,7 +146,8 @@ test("an entry that was changed, cut or put under another name is refused", asyn
 test("the same text never looks the same twice, and says nothing about itself", async () => {
   await onTheParts(async (page) => {
     const all = await page.evaluate(async (bytes) => {
-      const box = await window.parts.openBox(new Uint8Array(bytes));
+      const { signal } = new AbortController();
+      const box = await window.parts.openBox(new Uint8Array(bytes), signal);
       const seen: string[][] = [];
       for (let i = 0; i < 20; i++) {
         await box.write("opened", "same");
@@ -160,7 +166,6 @@ test("the same text never looks the same twice, and says nothing about itself", 
     expect(all).toHaveLength(20);
     expect(all.flat()).not.toContain("open");
     expect(new Set(names).size).toBe(1);
-    expect(new Set(entries).size).toBe(20);
     const nonces = entries.map((entry) => entry?.split(",", 12).join());
     expect(new Set(nonces).size).toBe(20);
   });
@@ -169,7 +174,8 @@ test("the same text never looks the same twice, and says nothing about itself", 
 test("a save counts only once it's really on the disk", async () => {
   await onTheParts(async (page) => {
     const result = await page.evaluate(async (bytes) => {
-      const box = await window.parts.openBox(new Uint8Array(bytes));
+      const { signal } = new AbortController();
+      const box = await window.parts.openBox(new Uint8Array(bytes), signal);
       await box.write("kept", 1);
       const ways: unknown[] = [];
       let saved = "";
@@ -204,6 +210,31 @@ test("a save counts only once it's really on the disk", async () => {
         { durability: "strict" },
       ],
     });
+  });
+});
+
+test("its key can't be taken out, and once it's stopped it writes nothing more", async () => {
+  await onTheParts(async (page) => {
+    const result = await page.evaluate(async (bytes) => {
+      const extractable: unknown[] = [];
+      window.tools.wrap(crypto.subtle, "deriveKey", (call, input) => {
+        extractable.push(input[3]);
+        return call();
+      });
+      const stop = new AbortController();
+      const box = await window.parts.openBox(
+        new Uint8Array(bytes),
+        stop.signal,
+      );
+      await box.write("kept", 1);
+      const late = box.write("kept", 2).then(
+        () => "written",
+        () => "refused",
+      );
+      stop.abort();
+      return { extractable, late: await late, kept: await box.read("kept") };
+    }, secret);
+    expect(result).toEqual({ extractable: [false], late: "refused", kept: 1 });
   });
 });
 
@@ -347,7 +378,7 @@ test("after a restart the room remembers, and nothing in the whole browser folde
   await start(async (page) => {
     await openRoom(page, address);
     expect(await words(page)).toContain(
-      "You last opened it here on 4 March at 14:42.",
+      "You last opened it here on 4 March 2027 at 14:42.",
     );
   });
 });

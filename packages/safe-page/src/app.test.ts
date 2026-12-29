@@ -14,6 +14,7 @@ import { person, withWallets } from "./fake-wallets.ts";
 import { headers } from "./headers.ts";
 import { serve } from "./serve.ts";
 import {
+  answer,
   ask,
   askToSign,
   button,
@@ -234,11 +235,11 @@ test("a translated page keeps working", async () => {
     await translate();
     await askToSign(page);
     await translate();
-    await page.evaluate(async () => window.fakes[0]?.sign("another account"));
+    await answer(page, "another account");
     await title(page, "Phantom is connected");
     await translate();
     await askToSign(page);
-    await page.evaluate(async () => window.fakes[0]?.sign("yes"));
+    await answer(page);
     await title(page, "Your room is open");
     await translate();
     await page.clock.fastForward("14:01");
@@ -584,9 +585,7 @@ const screens: Record<string, readonly [Kinds, (page: Page) => Promise<void>]> =
       async (page) => {
         await connect(page, owner.address);
         await askToSign(page);
-        await page.evaluate(async () =>
-          window.fakes[0]?.sign("another account"),
-        );
+        await answer(page, "another account");
         await title(page, "Phantom is connected");
       },
     ],
@@ -599,12 +598,23 @@ const screens: Record<string, readonly [Kinds, (page: Page) => Promise<void>]> =
         await button(page, "Stay").waitFor();
       },
     ],
+    locking: [
+      [signing],
+      async (page) => {
+        await openRoom(page, owner.address);
+        await page.route(site.url, async (route) =>
+          route.fulfill({ status: 204 }),
+        );
+        await press(page, "Lock");
+        await title(page, "Your room is locked");
+      },
+    ],
     locked: [
       [signing],
       async (page) => {
         await openRoom(page, owner.address);
         await press(page, "Lock");
-        await says(page, "If your room was open, it's locked now.");
+        await says(page, "If your room was open in this tab, it's locked now.");
       },
     ],
   };
@@ -674,7 +684,7 @@ test.concurrent.each([
     "wrong account",
     [
       "Phantom is connected",
-      "That answer came from another account or wallet. Turn off your other wallets, then load this page again. Hardware wallets don't work here yet.",
+      "That answer doesn't fit this account. Turn off your other wallets, then load this page again. Hardware wallets don't work here yet.",
       owner.address,
       "Check that it's the account you want to use here.",
       "Phantom will ask you to sign a message. It opens your test room and moves no money. Only sign it on HOST.",
@@ -686,8 +696,8 @@ test.concurrent.each([
     "open",
     [
       "Your room is open",
-      "Nothing is saved here for this wallet yet.",
-      "It locks when you close this page, switch wallets, or step away for 15 minutes.",
+      "Nothing from before is saved here for this account.",
+      "It locks when you close this page, switch accounts, or don't use it for 15 minutes.",
       "Lock",
     ],
   ],
@@ -697,16 +707,17 @@ test.concurrent.each([
       "Your room is open",
       "Still here? Your room locks in a minute.",
       "Stay",
-      "Nothing is saved here for this wallet yet.",
-      "It locks when you close this page, switch wallets, or step away for 15 minutes.",
+      "Nothing from before is saved here for this account.",
+      "It locks when you close this page, switch accounts, or don't use it for 15 minutes.",
       "Lock",
     ],
   ],
+  ["locking", ["Your room is locked", "Load again"]],
   [
     "locked",
     [
       "Which wallet is yours?",
-      "If your room was open, it's locked now.",
+      "If your room was open in this tab, it's locked now.",
       "Phantom",
       "Only you can move your money. We never hold it.",
       "Mine isn't here",
@@ -764,7 +775,9 @@ const checks: Record<
 };
 test.concurrent.each(
   Object.keys(screens).flatMap((screen) =>
-    Object.keys(checks).map((check) => [screen, check] as const),
+    Object.keys(checks)
+      .filter((check) => screen !== "locking" || check !== "grows when zooming")
+      .map((check) => [screen, check] as const),
   ),
 )("the %s screen %s", async (screen, check) => {
   const [kinds, go] = screens[screen] ?? [];

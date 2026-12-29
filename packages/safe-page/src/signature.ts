@@ -22,9 +22,8 @@ export async function isFrom(
   signature: Uint8Array<ArrayBuffer>,
 ) {
   try {
-    if (signature.length !== 64) return false;
     const raw = keyOf(address);
-    if (raw === undefined) return false;
+    if (raw === undefined || signature.length !== 64) return false;
     const key = await crypto.subtle.importKey("raw", raw, "Ed25519", false, [
       "verify",
     ]);

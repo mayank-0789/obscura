@@ -28,7 +28,6 @@ export function watchRoom() {
     own = next;
     if (next?.step !== "signing" && next?.step !== "open") {
       attempt?.abort();
-      attempt = undefined;
       release?.();
       release = undefined;
     }
@@ -36,7 +35,6 @@ export function watchRoom() {
   }
 
   function lock() {
-    if (own?.step === "locked") return;
     show({ step: "locked" });
     location.reload();
   }
@@ -62,6 +60,7 @@ export function watchRoom() {
     const granted = Promise.withResolvers<void>();
     navigator.locks
       .request("room", { signal }, () => {
+        if (signal.aborted) return granted.reject(signal.reason);
         const held = Promise.withResolvers<void>();
         release = held.resolve;
         granted.resolve();
@@ -77,15 +76,13 @@ export function watchRoom() {
     attempt = new AbortController();
     const { signal } = attempt;
     const check = () => {
-      if (!signal.aborted) wallets.check();
+      wallets.check();
       signal.throwIfAborted();
     };
     const refuse = (how: Refusal) => {
-      if (!signal.aborted) wallets.check();
       if (!signal.aborted) show({ ...now, step: "shut", how });
     };
     show({ step: "signing", wallet: now.wallet });
-    if (signal.aborted) return;
     const answer = await wallets.sign(
       new TextEncoder().encode(
         `Obscura test room\n\nSigning this opens your test room. It moves no money.\n\nOnly sign it on ${location.origin}`,
@@ -96,28 +93,32 @@ export function watchRoom() {
       return;
     }
     try {
+      const answered = moment();
       check();
+      const limit = () => AbortSignal.any([signal, AbortSignal.timeout(3000)]);
       tabs.postMessage("open");
-      await take(AbortSignal.any([signal, AbortSignal.timeout(3000)]));
+      await take(limit());
+      check();
+      const disk = limit();
+      const stopped = Promise.withResolvers<never>();
+      disk.addEventListener("abort", stopped.reject);
+      const wait = <T>(work: Promise<T>) =>
+        Promise.race([work, stopped.promise]);
       let before: Date | "nothing" | "trouble";
       try {
+        const box = await wait(openBox(answer, signal));
         check();
-        const box = await openBox(answer);
+        const opened = await wait(box.read("opened"));
+        before = typeof opened === "number" ? new Date(opened) : "nothing";
         check();
-        const opened = await box.read("opened");
-        check();
-        const date = typeof opened === "number" ? new Date(opened) : undefined;
-        if (date?.getTime() !== opened) throw new TypeError("Invalid time");
-        before = date ?? "nothing";
-        check();
-        await box.write("opened", Date.now());
+        await wait(box.write("opened", Date.now()));
       } catch {
         before = "trouble";
       }
       check();
-      seen = moment();
-      away = 0;
+      seen = answered;
       show({ step: "open", before, closing: false });
+      checkTime();
     } catch {
       refuse("busy");
     } finally {
@@ -134,14 +135,17 @@ export function watchRoom() {
   document.addEventListener("resume", () => {
     if (own?.step === "locked") location.reload();
   });
-  addEventListener("focus", checkTime);
-  document.addEventListener("visibilitychange", checkTime);
-  for (const kind of ["keydown", "pointerdown", "pointermove", "wheel"])
-    addEventListener(kind, () => activity(false));
-  setInterval(() => {
+  const tick = () => {
     wallets.check();
     checkTime();
-  }, 1000);
+  };
+  addEventListener("focus", tick);
+  document.addEventListener("visibilitychange", tick);
+  setInterval(tick, 1000);
+  for (const kind of ["keydown", "pointerdown", "pointermove", "wheel"])
+    addEventListener(kind, (event) => {
+      if (event.isTrusted) activity(false);
+    });
   return {
     state,
     subscribe: (listener: () => void) => {
@@ -149,11 +153,8 @@ export function watchRoom() {
       return () => void listeners.delete(listener);
     },
     choose: wallets.choose,
-    forget: wallets.cancel,
     open: () => void open(),
-    cancel: () => {
-      if (own?.step === "signing") show();
-    },
+    cancel: () => (own?.step === "signing" ? show() : wallets.cancel()),
     lock,
     stay: () => activity(true),
   };

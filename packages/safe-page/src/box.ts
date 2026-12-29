@@ -39,7 +39,10 @@ async function run<T>(
   }
 }
 
-export async function openBox(secret: Uint8Array<ArrayBuffer>) {
+export async function openBox(
+  secret: Uint8Array<ArrayBuffer>,
+  signal: AbortSignal,
+) {
   const { subtle } = crypto;
   const root = await subtle.importKey("raw", secret, "HKDF", false, [
     "deriveKey",
@@ -70,7 +73,10 @@ export async function openBox(secret: Uint8Array<ArrayBuffer>) {
       const plain = text.encode(JSON.stringify(value));
       const sealed = await subtle.encrypt(gcm(nonce, id), key, plain);
       const entry = await new Blob([nonce, sealed]).arrayBuffer();
-      await run("readwrite", (store) => store.put(entry, id));
+      await run("readwrite", (store) => {
+        signal.throwIfAborted();
+        return store.put(entry, id);
+      });
     },
   };
 }

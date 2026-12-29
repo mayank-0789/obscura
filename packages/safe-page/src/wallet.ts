@@ -146,13 +146,13 @@ export function watchWallets(changed: () => void) {
 
   async function sign(message: Uint8Array<ArrayBuffer>) {
     const connected = current;
+    const account = check();
     let signature: Uint8Array<ArrayBuffer> | undefined;
     try {
-      if (connected.step !== "connected") return "failed";
+      if (connected.step !== "connected" || account === undefined)
+        return "failed";
       const wallet = entries.get(connected.wallet);
-      const account = check();
-      if (wallet === undefined || account === undefined) return "failed";
-      const result = await wallet.features["solana:signMessage"].signMessage({
+      const result = await wallet?.features["solana:signMessage"].signMessage({
         account,
         message: message.slice(),
       });
@@ -162,13 +162,11 @@ export function watchWallets(changed: () => void) {
       if (!(bytes instanceof Uint8Array)) return "failed";
       signature = new Uint8Array(bytes);
       bytes.fill(0);
-      if (current === connected) {
-        const valid = await isFrom(connected.address, message, signature);
-        check();
-        if (current === connected && valid) return signature;
-      }
+      const valid = await isFrom(connected.address, message, signature);
+      check();
+      if (current === connected && valid) return signature;
       signature.fill(0);
-      return current === connected ? "not-yours" : "failed";
+      return "not-yours";
     } catch (error) {
       signature?.fill(0);
       return refusal(error);
@@ -178,10 +176,6 @@ export function watchWallets(changed: () => void) {
   registry.on("register", refresh);
   registry.on("unregister", refresh);
   refresh();
-  window.addEventListener("focus", check);
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") check();
-  });
   return {
     state,
     choose: (wallet: string) => void ask(wallet),

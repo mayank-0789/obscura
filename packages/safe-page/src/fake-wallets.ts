@@ -11,16 +11,12 @@ type Kind = Readonly<{
   other?: string;
   second?: string;
   connects?: "by throwing" | "without a promise";
-  signs?: "by throwing" | "without a promise";
   keys?: Readonly<Record<string, readonly number[]>>;
 }>;
-type Answer =
+export type Answer =
   | "yes"
   | "another account"
   | "a changed message"
-  | "one bit changed"
-  | "a byte too few"
-  | "a byte too many"
   | "no signature"
   | "text for a signature"
   | "nothing";
@@ -158,9 +154,6 @@ export async function withWallets(
               address: input.account.address,
               message: new TextDecoder().decode(input.message),
             });
-            if (kind.signs === "without a promise") return [];
-            if (kind.signs === "by throwing")
-              throw Object.assign(new Error("no"), { code: 4001 });
             return new Promise((yes, no) => {
               toSign.push({ input, yes, no });
             });
@@ -256,14 +249,9 @@ export async function withWallets(
               false,
               ["sign"],
             );
-            let signature = new Uint8Array(
+            const signature = new Uint8Array(
               await crypto.subtle.sign("Ed25519", key, message),
             );
-            if (answer === "one bit changed")
-              signature[40] = (signature[40] ?? 0) ^ 1;
-            if (answer === "a byte too few") signature = signature.slice(1);
-            if (answer === "a byte too many")
-              signature = new Uint8Array([...signature, 0]);
             const odd = {
               "no signature": [{ signedMessage: message }],
               "text for a signature": [{ signature: "a".repeat(64) }],

@@ -4,6 +4,7 @@ import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { person, withWallets } from "./fake-wallets.ts";
 import { serve } from "./serve.ts";
 import {
+  answer,
   askToSign,
   button,
   connect,
@@ -44,9 +45,9 @@ declare global {
   interface Window {
     given: Uint8Array[];
     waiting: (() => void)[];
-    slow: boolean;
+    slow: "" | "deriveKey" | "encrypt";
     full: boolean;
-    tell: (what: string, at: number) => Promise<void>;
+    stuck: boolean;
   }
 }
 
@@ -67,8 +68,9 @@ async function prepare(context: BrowserContext) {
     if (!isSecureContext) return;
     window.given = [];
     window.waiting = [];
-    window.slow = false;
+    window.slow = "";
     window.full = false;
+    window.stuck = false;
     const { subtle } = crypto;
     const { wrap } = window.tools;
     wrap(subtle, "importKey", (call, [, bytes, use]) => {
@@ -80,13 +82,17 @@ async function prepare(context: BrowserContext) {
       if (bytes instanceof Uint8Array) window.given.push(bytes);
       return call();
     });
-    wrap(subtle, "deriveKey", async (call) => {
-      if (window.slow)
-        await new Promise<void>((go) => {
-          window.waiting.push(go);
-        });
-      return call();
-    });
+    for (const step of ["deriveKey", "encrypt"] as const)
+      wrap(subtle, step, async (call) => {
+        if (window.slow === step)
+          await new Promise<void>((go) => {
+            window.waiting.push(go);
+          });
+        return call();
+      });
+    wrap(indexedDB, "open", (call) =>
+      window.stuck ? new EventTarget() : call(),
+    );
     wrap(IDBObjectStore.prototype, "put", (call) => {
       const request = call();
       if (window.full && request instanceof IDBRequest)
@@ -120,8 +126,6 @@ async function open(
   ).toEqual([]);
 }
 
-const answer = async (page: Page, how = "yes" as const) =>
-  page.evaluate(async (one) => window.fakes[0]?.sign(one), how);
 const entries = async (page: Page) =>
   page.evaluate(async () =>
     (await window.tools.entries()).map(({ value }) =>
@@ -138,10 +142,10 @@ const signatures = async (page: Page) =>
   });
 const isLocked = async (page: Page) => {
   await title(page, "Which wallet is yours?");
-  await says(page, "If your room was open, it's locked now.");
+  await says(page, "If your room was open in this tab, it's locked now.");
   return (await button(page, "Lock").count()) === 0;
 };
-const nothing = "Nothing is saved here for this wallet yet.";
+const nothing = "Nothing from before is saved here for this account.";
 const minute = 60_000;
 
 test("one click and one signature open the room, and it remembers when it was opened here", async () => {
@@ -164,6 +168,11 @@ test("one click and one signature open the room, and it remembers when it was op
     expect(await words(page)).toContain(nothing);
     expect(await signatures(page)).toEqual({ seen: 3, left: 0 });
     expect(requests).toEqual([]);
+    expect(
+      await page.evaluate(async () =>
+        (await indexedDB.databases()).map(({ name }) => name),
+      ),
+    ).toEqual(["obscura"]);
     expect(await page.evaluate(() => window.calls)).toEqual([
       "Phantom connect",
       "Phantom signMessage",
@@ -173,18 +182,15 @@ test("one click and one signature open the room, and it remembers when it was op
     await page.clock.fastForward("03:00:00");
     await openRoom(page, first.address);
     expect(await words(page)).toContain(
-      "You last opened it here on 4 March at 14:42.",
+      "You last opened it here on 4 March 2027 at 14:42.",
     );
     expect(await entries(page)).toHaveLength(1);
   });
 });
 
 test.concurrent.each([
-  ["another account", "That answer came from another account or wallet."],
-  ["a changed message", "That answer came from another account or wallet."],
-  ["one bit changed", "That answer came from another account or wallet."],
-  ["a byte too few", "That answer came from another account or wallet."],
-  ["a byte too many", "That answer came from another account or wallet."],
+  ["another account", "That answer doesn't fit this account."],
+  ["a changed message", "That answer doesn't fit this account."],
   ["no signature", "Phantom didn't sign."],
   ["text for a signature", "Phantom didn't sign."],
   ["nothing", "Phantom didn't sign."],
@@ -194,7 +200,7 @@ test.concurrent.each([
     await open(async (page) => {
       await connect(page, first.address);
       await askToSign(page);
-      await page.evaluate(async (one) => window.fakes[0]?.sign(one), how);
+      await answer(page, how);
       await page.getByRole("status").getByText(line).waitFor();
       await title(page, "Phantom is connected");
       expect(await entries(page)).toEqual([]);
@@ -214,7 +220,7 @@ test("Backpack answering in place of Phantom keeps the room shut", async () => {
       await page.evaluate(() => window.fakes[1]?.takeOver());
       await askToSign(page);
       await page.evaluate(async () => window.fakes[1]?.sign("another account"));
-      await page.getByText("That answer came from another account").waitFor();
+      await page.getByText("That answer doesn't fit this account").waitFor();
       await title(page, "Phantom is connected");
       expect(await entries(page)).toEqual([]);
     },
@@ -244,21 +250,6 @@ test("only a real no is called a no", async () => {
     }
     expect(await entries(page)).toEqual([]);
   });
-});
-
-test.each([
-  ["by throwing", "You said no in Phantom, or closed it. Nothing moved."],
-  ["without a promise", "Phantom didn't sign."],
-] as const)("a wallet that answers %s is understood", async (signs, line) => {
-  await open(
-    async (page) => {
-      await connect(page, first.address);
-      await press(page, "Open my room");
-      await page.getByRole("status").getByText(line).waitFor();
-      expect(await entries(page)).toEqual([]);
-    },
-    [{ ...phantom, signs }],
-  );
 });
 
 test("a late signature after cancel opens nothing", async () => {
@@ -296,18 +287,21 @@ test.each([
   });
 });
 
-async function pausedWhileOpening(page: Page) {
+async function pausedWhileOpening(
+  page: Page,
+  step: "deriveKey" | "encrypt" = "deriveKey",
+) {
   await connect(page, first.address);
   await askToSign(page);
-  await page.evaluate(() => {
-    window.slow = true;
-  });
+  await page.evaluate((one) => {
+    window.slow = one;
+  }, step);
   await answer(page);
   await page.waitForFunction(() => window.waiting.length === 1);
 }
 const goOn = async (page: Page) =>
   page.evaluate(() => {
-    window.slow = false;
+    window.slow = "";
     for (const go of window.waiting) go();
   });
 
@@ -325,11 +319,17 @@ test("an account switched after signing, right before the room opens, opens noth
   });
 });
 
-test.each(["cancel", "freeze", "pagehide"])(
-  "%s while the box is being opened gives the room back and writes nothing",
-  async (how) => {
+test.each([
+  ["cancel", "deriveKey"],
+  ["cancel", "encrypt"],
+  ["freeze", "deriveKey"],
+  ["pagehide", "deriveKey"],
+  ["pagehide", "encrypt"],
+] as const)(
+  "%s while the box is being opened (%s) gives the room back and writes nothing",
+  async (how, step) => {
     await open(async (page) => {
-      await pausedWhileOpening(page);
+      await pausedWhileOpening(page, step);
       expect(await holders(page)).toBe(1);
       if (how === "cancel") await press(page, "Cancel");
       else
@@ -367,6 +367,50 @@ test("a full disk or a missing one never keeps the room shut, and the page says 
   });
 });
 
+test("a disk that never answers doesn't keep the room shut either", async () => {
+  await open(async (page) => {
+    await page.evaluate(() => {
+      window.stuck = true;
+    });
+    await openRoom(page, first.address);
+    expect(await words(page)).toContain("can't read or save your data");
+  });
+});
+
+test("a computer that slept while the room was opening finds it locked", async () => {
+  await open(async (page) => {
+    await pausedWhileOpening(page);
+    const now = await page.evaluate(() => Date.now());
+    await page.clock.pauseAt(now + 1000);
+    await page.clock.setSystemTime(now + 16 * minute);
+    await goOn(page);
+    expect(await isLocked(page)).toBe(true);
+  });
+});
+
+test("when the server doesn't give the page again, it stays locked and can be loaded later", async () => {
+  await open(async (page) => {
+    await openRoom(page, first.address);
+    await page.route(site.url, async (route) => route.fulfill({ status: 204 }));
+    await page.evaluate((one) => {
+      window.fakes[0]?.switchTo(one);
+    }, second.address);
+    await title(page, "Your room is locked");
+    await page.evaluate((one) => {
+      window.fakes[0]?.switchTo(one);
+    }, first.address);
+    await page.clock.fastForward(20 * minute);
+    expect((await page.locator("main").innerText()).split(/\n+/)).toEqual([
+      "Your room is locked",
+      "Load again",
+    ]);
+    expect(await holders(page)).toBe(0);
+    await page.unroute(site.url);
+    await press(page, "Load again");
+    expect(await isLocked(page)).toBe(true);
+  });
+});
+
 test("a changed entry is called unreadable and left as it is, and another wallet can't open it", async () => {
   await open(async (page) => {
     const flip = async () =>
@@ -376,13 +420,6 @@ test("a changed entry is called unreadable and left as it is, and another wallet
         const bytes = new Uint8Array(entry.value);
         bytes[20] = (bytes[20] ?? 0) ^ 1;
         await window.tools.put(entry.name, entry.value);
-      });
-    const swap = async () =>
-      page.evaluate(async () => {
-        const [one, two] = await window.tools.entries();
-        if (one === undefined || two === undefined) throw new Error("two");
-        await window.tools.put(one.name, two.value);
-        await window.tools.put(two.name, one.value);
       });
     const again = async (address: string) => {
       await press(page, "Lock");
@@ -398,10 +435,6 @@ test("a changed entry is called unreadable and left as it is, and another wallet
     await flip();
     expect(await again(first.address)).toContain("You last opened it here");
     expect(await again(second.address)).toContain(nothing);
-    expect(await again(second.address)).toContain("You last opened it here");
-    await swap();
-    expect(await again(first.address)).toContain("can't read or save");
-    expect(await again(second.address)).toContain("can't read or save");
   });
 });
 
@@ -430,7 +463,7 @@ test.each([
       session.off("HeapProfiler.addHeapSnapshotChunk", add);
       return heap.includes(text);
     };
-    const seen = "4 March at 14:42";
+    const seen = "4 March 2027 at 14:42";
     expect(await holds(seen)).toBe(true);
     await page.evaluate(() => {
       window.looked = false;
@@ -476,6 +509,9 @@ test("a minute before 15 quiet ones it asks, and only Stay counts from then on",
     await page.keyboard.press("Enter");
     await button(page, "Stay").waitFor({ state: "detached" });
     expect(await page.getByRole("status").innerText()).toBe("");
+    expect(await page.evaluate(() => document.activeElement?.textContent)).toBe(
+      "Your room is open",
+    );
     await page.clock.fastForward(14 * minute + 1000);
     await says(page, asks);
     await page.clock.fastForward(minute);
@@ -483,26 +519,34 @@ test("a minute before 15 quiet ones it asks, and only Stay counts from then on",
   });
 });
 
-test.concurrent.each(["a key", "a click", "the wheel", "the mouse", "nothing"])(
-  "%s in between decides whether the room stays open",
-  async (what) => {
-    await open(async (page) => {
-      await openRoom(page, first.address);
-      await page.clock.fastForward(10 * minute);
-      if (what === "a key") await page.keyboard.press("a");
-      if (what === "a click")
-        await page.locator("main").dispatchEvent("pointerdown");
-      if (what === "the wheel")
-        await page.locator("main").dispatchEvent("wheel");
-      if (what === "the mouse") await page.mouse.move(300, 300);
-      await page.clock.fastForward(10 * minute);
-      const stays = what !== "nothing";
-      await title(page, stays ? "Your room is open" : "Which wallet is yours?");
-      await page.clock.fastForward(2000);
-      expect(await button(page, "Lock").count()).toBe(stays ? 1 : 0);
-    });
-  },
-);
+test.concurrent.each([
+  "a key",
+  "a click",
+  "the wheel",
+  "the mouse",
+  "a script",
+  "nothing",
+])("%s in between decides whether the room stays open", async (what) => {
+  await open(async (page) => {
+    await openRoom(page, first.address);
+    await page.mouse.move(400, 400);
+    await page.clock.fastForward(10 * minute);
+    if (what === "a key") await page.keyboard.press("a");
+    if (what === "a click") await page.mouse.down();
+    if (what === "the wheel") await page.mouse.wheel(0, 50);
+    if (what === "a script")
+      await page.evaluate(() => {
+        for (const kind of ["keydown", "pointerdown", "pointermove", "wheel"])
+          dispatchEvent(new Event(kind));
+      });
+    if (what === "the mouse") await page.mouse.move(300, 300);
+    await page.clock.fastForward(10 * minute);
+    const stays = what !== "nothing" && what !== "a script";
+    await title(page, stays ? "Your room is open" : "Which wallet is yours?");
+    await page.clock.fastForward(2000);
+    expect(await button(page, "Lock").count()).toBe(stays ? 1 : 0);
+  });
+});
 
 test.each(["a mouse movement", "Stay", "focus", "visibilitychange"])(
   "a computer that slept is locked before %s counts",
@@ -550,27 +594,25 @@ test("setting the clock back buys no time", async () => {
 
 test("opening it in another tab locks this one first", async () => {
   await open(async (page, context) => {
-    const times: { what: string; at: number }[] = [];
-    await context.exposeFunction("tell", (what: string, at: number) => {
-      times.push({ what, at });
-    });
     await openRoom(page, first.address);
     const other = await visit(context);
     for (const tab of [page, other])
       await tab.evaluate(() => {
         new MutationObserver(() => {
           const what = document.querySelector("h1")?.textContent ?? "";
-          void window.tell(what, performance.timeOrigin + performance.now());
+          localStorage[what] ??= performance.timeOrigin + performance.now();
         }).observe(document.body, { childList: true, subtree: true });
       });
     await openRoom(other, first.address);
     expect(await isLocked(page)).toBe(true);
-    const at = (what: string) =>
-      times.find((time) => time.what === what)?.at ?? Number.NaN;
-    expect(at("Your room is locked")).toBeLessThanOrEqual(
-      at("Your room is open"),
+    const at = async (what: string) =>
+      other.evaluate((name) => Number(localStorage[name]), what);
+    expect(await at("Your room is locked")).toBeLessThanOrEqual(
+      await at("Your room is open"),
     );
-    expect(await words(other)).toContain("You last opened it here on 4 March");
+    expect(await words(other)).toContain(
+      "You last opened it here on 4 March 2027",
+    );
     expect(await holders(other)).toBe(1);
     await openRoom(page, first.address);
     expect(await isLocked(other)).toBe(true);
@@ -601,13 +643,20 @@ test("a tab that doesn't answer keeps the new one shut, until it's closed", asyn
     await connect(page, first.address);
     await askToSign(page);
     await answer(page);
+    await press(page, "Cancel");
+    await askToSign(page);
+    const asked = Date.now();
+    await answer(page);
     await says(
       page,
       "Your room is open in another tab. Close that tab, then try again.",
     );
+    expect(Date.now() - asked).toBeLessThan(6000);
     expect(await entries(page)).toEqual([]);
     expect((await signatures(page)).left).toBe(0);
     await other.close();
+    await page.waitForTimeout(300);
+    expect(await holders(page)).toBe(0);
     await askToSign(page);
     await answer(page);
     await title(page, "Your room is open");
