@@ -196,7 +196,8 @@ function Paying({
       )}
       {!door && (
         <TextBox
-          label={`Private note for ${target.name}`}
+          label="Private note for"
+          name={target.name}
           text={note}
           onText={setNote}
         />

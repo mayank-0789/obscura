@@ -91,7 +91,7 @@ export function watchWallets(changed: () => void) {
       const name = attempt(() => (solana(wallet) ? wallet.name : undefined));
       if (name === undefined || !names.includes(name)) continue;
       if (next.has(name)) {
-        publish({ step: "twins", wallet: name });
+        if (previous === entries) publish({ step: "twins", wallet: name });
         return;
       }
       const entry = attempt(() => (usable(wallet) ? wallet : undefined));

@@ -31,6 +31,7 @@ async function run<T>(
   await settled(opening, "success", "error");
   const db = opening.result;
   try {
+    signal.throwIfAborted();
     const transaction = db.transaction("box", mode, { durability: "strict" });
     const request = use(transaction.objectStore("box"));
     const stop = () => {
@@ -83,10 +84,7 @@ export async function openBox(
       const plain = text.encode(JSON.stringify(value));
       const sealed = await subtle.encrypt(gcm(nonce, id), key, plain);
       const entry = await new Blob([nonce, sealed]).arrayBuffer();
-      await run("readwrite", limit, (store) => {
-        limit.throwIfAborted();
-        return store.put(entry, id);
-      });
+      await run("readwrite", limit, (store) => store.put(entry, id));
     },
   };
 }

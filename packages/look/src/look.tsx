@@ -9,7 +9,7 @@ import {
   useRef,
 } from "react";
 import { createRoot } from "react-dom/client";
-import { TheirText, useWords } from "./house.tsx";
+import { TheirText, useWords, Words } from "./house.tsx";
 import { Dollars, LineAmount } from "./money.tsx";
 import "./look.css";
 
@@ -27,11 +27,19 @@ type Content = { children: ReactNode };
 type Pressable = { onPress: () => void };
 
 export function Say({ children }: Content) {
-  return <p className="say">{children}</p>;
+  return (
+    <p className="say">
+      <Words>{children}</Words>
+    </p>
+  );
 }
 
 export function Note({ children }: Content) {
-  return <p className="note">{children}</p>;
+  return (
+    <p className="note">
+      <Words>{children}</Words>
+    </p>
+  );
 }
 
 function Icon({ path }: { path: string }) {
@@ -52,7 +60,7 @@ export function PublicStep({ children }: Content) {
   return (
     <p className="public">
       <Icon path="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 14.7a2.7 2.7 0 1 0 0-5.4 2.7 2.7 0 0 0 0 5.4z" />
-      <span>Anyone can see this step on Solana: {children}</span>
+      <Words>Anyone can see this step on Solana: {children}</Words>
     </p>
   );
 }
@@ -94,7 +102,7 @@ export function Button({
 }: Pressable & Content & { quiet?: boolean }) {
   return (
     <Press kind={quiet ? "button soft" : "button"} onPress={onPress}>
-      <span>{children}</span>
+      <Words>{children}</Words>
     </Press>
   );
 }
@@ -102,7 +110,7 @@ export function Button({
 export function Link({ onPress, children }: Pressable & Content) {
   return (
     <Press kind="link" onPress={onPress}>
-      {children}
+      <Words>{children}</Words>
     </Press>
   );
 }
@@ -152,13 +160,17 @@ export function Pay({
           </dd>
         </div>
         <div>
-          <dt>{leaves}</dt>
+          <dt>
+            <Words>{leaves}</Words>
+          </dt>
           <dd>
             <Dollars amount={payment.leaves} />
           </dd>
         </div>
         <div>
-          <dt>{arrives}</dt>
+          <dt>
+            <Words>{arrives}</Words>
+          </dt>
           <dd>
             <Dollars amount={payment.arrives} />
           </dd>
@@ -166,10 +178,10 @@ export function Pay({
       </dl>
       {children}
       <button type="button" className="button" {...button}>
-        <span>
+        <Words>
           {before} <Dollars amount={payment.amount} />
           {after !== "" && ` ${after}`}
-        </span>
+        </Words>
       </button>
     </div>
   );

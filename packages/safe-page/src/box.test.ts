@@ -218,7 +218,7 @@ test("a save counts only once it's really on the disk", async () => {
   });
 });
 
-test("its key can't be taken out, and once it's stopped it writes nothing more", async () => {
+test("its key can't be taken out, and once it's stopped it reads and writes nothing more", async () => {
   await onTheParts(async (page) => {
     const result = await page.evaluate(async (bytes) => {
       const extractable: unknown[] = [];
@@ -232,14 +232,25 @@ test("its key can't be taken out, and once it's stopped it writes nothing more",
         stop.signal,
       );
       await box.write("kept", 1);
-      const late = box.write("kept", 2).then(
-        () => "written",
-        () => "refused",
+      const late = [box.write("kept", 2), box.read("kept")].map(async (one) =>
+        one.then(
+          () => "done",
+          () => "refused",
+        ),
       );
       stop.abort();
-      return { extractable, late: await late, kept: await box.read("kept") };
+      const { signal } = new AbortController();
+      return {
+        extractable,
+        late: await Promise.all(late),
+        kept: await box.read("kept", signal),
+      };
     }, secret);
-    expect(result).toEqual({ extractable: [false], late: "refused", kept: 1 });
+    expect(result).toEqual({
+      extractable: [false],
+      late: ["refused", "refused"],
+      kept: 1,
+    });
   });
 });
 
@@ -352,13 +363,14 @@ test("after a restart the room remembers, and nothing in the whole browser folde
   const { address, key } = person();
   const opened = new Date("2027-03-04T09:12:10Z");
   const start = async (
+    time: Date,
     use: (page: Page, context: BrowserContext) => Promise<void>,
   ) => {
     const context = await chromium.launchPersistentContext(folder.path, {
       channel: "chromium",
       timezoneId: "Asia/Kolkata",
     });
-    await withClock(context, opened);
+    await withClock(context, time);
     const page = await context.newPage();
     await withWallets(page, [{ name: "Phantom", keys: { [address]: key } }]);
     await page.goto(site.url);
@@ -366,7 +378,7 @@ test("after a restart the room remembers, and nothing in the whole browser folde
     await context.close();
   };
   let signature = Buffer.alloc(0);
-  await start(async (page) => {
+  await start(opened, async (page) => {
     await openRoom(page, address);
     const [asked] = await page.evaluate(() => window.signed);
     signature = sign(
@@ -405,7 +417,7 @@ test("after a restart the room remembers, and nothing in the whole browser folde
   expect(await inOurData("obscura")).not.toEqual([]);
   for (const word of ["Phantom", "opened", opened.getTime().toString()])
     expect(await inOurData(word)).toEqual([]);
-  await start(async (page) => {
+  await start(new Date("2027-03-04T10:12:10Z"), async (page) => {
     await openRoom(page, address);
     expect(await words(page)).toContain(
       "You last opened it here on 4 March 2027 at 14:42.",

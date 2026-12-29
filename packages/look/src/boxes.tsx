@@ -1,17 +1,18 @@
 /** @jsxImportSource react */
 import { parseUsdc, type Usdc } from "@obscura/money";
 import { useId } from "react";
-import { TheirText } from "./house.tsx";
+import { TheirText, Words } from "./house.tsx";
 import { fit } from "./money.tsx";
 
 type BoxProps = { label: string; text: string; problem?: string };
 type AmountProps = BoxProps & {
   onText: (text: string, amount: Usdc | null) => void;
 };
-type TextProps = BoxProps & { onText: (text: string) => void };
+type TextProps = BoxProps & { name?: string; onText: (text: string) => void };
 
 function Box({
   label,
+  name = "",
   text,
   onText,
   problem = "",
@@ -50,13 +51,21 @@ function Box({
       ) : (
         <>
           <label htmlFor={id}>
-            <TheirText>{label}</TheirText>
+            <Words>
+              {label}
+              {name !== "" && (
+                <>
+                  {" "}
+                  <TheirText>{name}</TheirText>
+                </>
+              )}
+            </Words>
           </label>
           {input}
         </>
       )}
       <div id={error} role="alert" className="error">
-        {problem}
+        <Words>{problem}</Words>
       </div>
     </div>
   );
@@ -80,14 +89,6 @@ export function AmountBox({ label, text, onText, problem = "" }: AmountProps) {
   );
 }
 
-export function TextBox({ label, text, onText, problem = "" }: TextProps) {
-  return (
-    <Box
-      amount={false}
-      label={label}
-      text={text}
-      problem={problem}
-      onText={onText}
-    />
-  );
+export function TextBox(props: TextProps) {
+  return <Box {...props} amount={false} />;
 }

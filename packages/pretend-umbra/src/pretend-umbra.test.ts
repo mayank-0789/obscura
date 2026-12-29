@@ -94,7 +94,13 @@ test.each(actions)(
   "a %s quote with an altered deadline is refused, and an older valid one isn't",
   async (action) => {
     for (const landBy of deadlines) {
-      const { world, app, order } = await setup({ landBy });
+      const { world, app, order } = await setup({ landBy }, [
+        cost,
+        cost,
+        cost,
+        cost,
+        cost,
+      ]);
       const offer = await quoted(app, order(action));
       const last = offer.expires + windows[action];
       const altered = [
@@ -103,13 +109,37 @@ test.each(actions)(
         { landBy: last + 1n },
         { landBy: offer.landBy === null ? last : null },
         { expires: offer.expires + 1n },
+        {
+          expires: offer.expires - 1n,
+          landBy: offer.landBy === null ? null : last - 1n,
+        },
       ];
       for (const change of altered)
         expect(
           await app.pay({ ...offer, ...change }, crypto.randomUUID()),
         ).toEqual({ state: "untouched", reason: "terms-changed" });
       await world.wait(17n);
-      expect((await app.pay(offer, crypto.randomUUID())).state).toBe("moved");
+      const { order: wanted, ...rest } = offer;
+      const reordered = { ...rest, order: wanted };
+      expect((await app.pay(reordered, crypto.randomUUID())).state).toBe(
+        "moved",
+      );
+      const second = await quoted(app, order(action));
+      const later = second.expires - required(await app.rules()).slot + 1n;
+      await world.wait(later);
+      const extended = {
+        ...second,
+        expires: second.expires + later,
+        landBy: second.landBy === null ? null : second.landBy + later,
+      };
+      for (const [quote, reason] of [
+        [second, "quote-expired"],
+        [extended, "terms-changed"],
+      ] as const)
+        expect(await app.pay(quote, crypto.randomUUID())).toEqual({
+          state: "untouched",
+          reason,
+        });
     }
   },
 );

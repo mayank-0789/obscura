@@ -161,34 +161,46 @@ test("without its style file the app still fits, and those first words are gone"
 });
 
 test("nothing of the last screen stays behind on the next one", async () => {
-  await open(
-    [phantom],
-    async (page) => {
-      await ask(page);
-      const links = [button(page, "Cancel"), button(page, "I don't see it")];
-      const [left, right] = await Promise.all(
-        links.map(async (link) => link.boundingBox()),
-      );
-      if (left == null || right == null) throw new Error("no links");
-      const x = Math.ceil(left.x + left.width + 2);
-      const clip = {
-        x,
-        y: Math.floor(left.y),
-        width: Math.floor(right.x) - x - 2,
-        height: 48,
-      };
-      const now = await page.screenshot({ clip });
-      await page.evaluate(() => {
-        document.body.hidden = true;
-        return document.body.offsetHeight;
-      });
-      await page.evaluate(() => {
-        document.body.hidden = false;
-      });
-      expect((await page.screenshot({ clip })).equals(now)).toBe(true);
-    },
-    { viewport: { width: 1280, height: 800 } },
-  );
+  const sizes = [
+    [1280, 800],
+    [1366, 768],
+    [1100, 700],
+    [1280, 720],
+  ] as const;
+  const clean = sizes.map(async ([width, height]) => {
+    const page = await browser.newPage({ viewport: { width, height } });
+    await withWallets(page, [phantom]);
+    await page.goto(site.url);
+    await button(page, "Phantom").waitFor();
+    await page.waitForTimeout(600);
+    await button(page, "Phantom").click();
+    await title(page, "Look for Phantom");
+    await page.waitForTimeout(200);
+    const links = [button(page, "Cancel"), button(page, "I don't see it")];
+    const [left, right] = await Promise.all(
+      links.map(async (link) => link.boundingBox()),
+    );
+    if (left == null || right == null) throw new Error("no links");
+    const x = Math.ceil(left.x + left.width + 2);
+    const clip = {
+      x,
+      y: Math.floor(left.y),
+      width: Math.floor(right.x) - x - 2,
+      height: 48,
+    };
+    const now = await page.screenshot({ clip });
+    await page.evaluate(() => {
+      document.body.hidden = true;
+      return document.body.offsetHeight;
+    });
+    await page.evaluate(() => {
+      document.body.hidden = false;
+    });
+    const fresh = await page.screenshot({ clip });
+    await page.close();
+    return fresh.equals(now);
+  });
+  expect(await Promise.all(clean)).toEqual(sizes.map(() => true));
 });
 
 test("a wallet that hands over its account early changes nothing before a click", async () => {
@@ -535,54 +547,61 @@ test.each([
   });
 });
 
-test("when doubles come and go while the list is read, the warning names the one that's left", async () => {
-  await open([], async (page) => {
-    await page.evaluate(() => {
-      const lab = {
-        make: (name: string, chains?: () => void) => ({
-          version: "1.0.0",
-          name,
-          icon: "data:image/png;base64,",
-          get chains() {
-            chains?.();
-            return ["solana:mainnet"];
+test.each([
+  ["another double comes", "Two extensions call themselves Backpack"],
+  ["nothing comes", "You'll need a wallet first"],
+])(
+  "when a double leaves while the list is read and %s, the page says what's true",
+  async (what, heading) => {
+    await open([], async (page) => {
+      await page.evaluate((then) => {
+        const lab = {
+          make: (name: string, chains?: () => void) => ({
+            version: "1.0.0",
+            name,
+            icon: "data:image/png;base64,",
+            get chains() {
+              chains?.();
+              return ["solana:mainnet"];
+            },
+            features: {},
+            accounts: [],
+          }),
+          register: (wallet: object) => {
+            let leave: (() => void) | undefined;
+            dispatchEvent(
+              new CustomEvent("wallet-standard:register-wallet", {
+                detail: (api: { register: (one: object) => () => void }) => {
+                  leave = api.register(wallet);
+                },
+              }),
+            );
+            return leave;
           },
-          features: {},
-          accounts: [],
-        }),
-        register: (wallet: object) => {
-          let leave: (() => void) | undefined;
-          dispatchEvent(
-            new CustomEvent("wallet-standard:register-wallet", {
-              detail: (api: { register: (one: object) => () => void }) => {
-                leave = api.register(wallet);
-              },
-            }),
-          );
-          return leave;
-        },
-      };
-      const double = lab.make("Someone");
-      let leave: (() => void) | undefined;
-      let armed = false;
-      lab.register(
-        lab.make("Backpack", () => {
-          if (!armed) return;
-          armed = false;
-          leave?.();
-          lab.register(lab.make("Backpack"));
-        }),
-      );
-      leave = lab.register(double);
-      lab.register(lab.make("Phantom"));
-      double.name = "Phantom";
-      armed = true;
-      lab.register(lab.make("Another"));
+        };
+        const double = lab.make("Someone");
+        let leave: (() => void) | undefined;
+        let armed = false;
+        lab.register(
+          lab.make("Backpack", () => {
+            if (!armed) return;
+            armed = false;
+            leave?.();
+            if (then === "another double comes")
+              lab.register(lab.make("Backpack"));
+          }),
+        );
+        leave = lab.register(double);
+        lab.register(lab.make("Phantom"));
+        double.name = "Phantom";
+        armed = true;
+        lab.register(lab.make("Another"));
+      }, what);
+      await title(page, heading);
+      expect(await calls(page)).toEqual([]);
     });
-    await title(page, "Two extensions call themselves Backpack");
-    expect(await calls(page)).toEqual([]);
-  });
-});
+  },
+);
 
 test("the screen reader hears every change from one status that is always there, and the new title gets the focus", async () => {
   await open([signing], async (page) => {

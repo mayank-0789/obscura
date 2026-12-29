@@ -8,8 +8,11 @@ import {
   Note,
   Pay,
   Payments,
+  PublicStep,
   Say,
   Status,
+  Subtitle,
+  TextBox,
   TheirText,
   Title,
 } from "@obscura/look";
@@ -38,7 +41,7 @@ function Changing() {
       <Title>Parts that change</Title>
       <Balance amount={amount} />
       <Note>
-        <Money amount={amount} /> in your balance
+        <Money amount={amount} /> in your {even ? "room" : "balance"}
       </Note>
       <Status>
         <TheirText>{name}</TheirText> has <Money amount={amount} /> now
@@ -66,19 +69,36 @@ function Changing() {
       {quote.ok && (
         <Pay
           payment={quote}
-          leaves="Leaves your balance"
+          leaves={even ? "Leaves your room" : "Leaves your balance"}
           arrives={
-            <>
-              <TheirText>{name}</TheirText> gets
-            </>
+            even ? (
+              "That wallet gets"
+            ) : (
+              <>
+                <TheirText>{name}</TheirText> gets
+              </>
+            )
           }
-          before="Send"
-          after="privately"
+          before={even ? "Withdraw" : "Send"}
+          after={even ? "" : "privately"}
           onPress={() => setPressed("pay")}
-        />
+        >
+          <PublicStep>{even ? "the wallet." : "how much."}</PublicStep>
+        </Pay>
       )}
       <Link onPress={() => setStep(step + 1)}>Change</Link>
-      <Link onPress={() => setHidden(!hidden)}>Hide or show</Link>
+      <Link onPress={() => setHidden(!hidden)}>{hidden ? "Show" : "Hide"}</Link>
+      <Button quiet onPress={() => setPressed("step")}>
+        Step {step}
+      </Button>
+      <Subtitle>{even ? "Older" : "Latest"}</Subtitle>
+      <TextBox
+        label="Private note for"
+        name={name}
+        text=""
+        onText={() => {}}
+        problem={even ? "Too long" : "Too short"}
+      />
       <Button onPress={() => setPressed("outer")}>
         Outer <Link onPress={() => setPressed("inner")}>Inner</Link>
       </Button>

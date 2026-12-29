@@ -119,6 +119,16 @@ function sum(notes: readonly Note[]) {
   return notes.reduce((units, note) => units + note.units, 0n);
 }
 
+function quoteText(quote: Quote) {
+  return JSON.stringify(quote, (_, value: unknown) => {
+    if (typeof value === "bigint") return value.toString();
+    if (typeof value !== "object" || value === null) return value;
+    return Object.fromEntries(
+      Object.entries(value).toSorted(([a], [b]) => a.localeCompare(b)),
+    );
+  });
+}
+
 export function pretendUmbra(settings: Partial<Settings> = {}) {
   const options = { ...defaults, ...settings };
   const conditions: Conditions = {
@@ -136,6 +146,7 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
   };
   const people = new Map<string, Person>();
   const wallets = new Map<string, bigint>();
+  const issued = new Set<string>();
   const spent = new Map<string, bigint>();
   const resent = new WeakSet<Note>();
   const tabs = new Map<Umbra, Computer>();
@@ -249,10 +260,6 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
     return sum(free) >= needed ? "too-many-notes" : "not-enough";
   }
 
-  function landBy(action: Action, expires: bigint) {
-    return options.landBy === "before" ? expires + windows[action] : null;
-  }
-
   function calculate(
     owner: Person,
     computer: Computer,
@@ -313,7 +320,7 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
         relayerFee: fee,
         arrives: usdcUnits(arrives),
         expires,
-        landBy: landBy(action, expires),
+        landBy: options.landBy === "before" ? expires + windows[action] : null,
       },
       notes: inputs,
       receiver,
@@ -336,8 +343,7 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
       offer.protocolFee.raw !== fresh.protocolFee.raw ||
       offer.relayerFee.raw !== fresh.relayerFee.raw ||
       offer.arrives.raw !== fresh.arrives.raw ||
-      offer.expires > fresh.expires ||
-      offer.landBy !== landBy(offer.order.action, offer.expires)
+      !issued.has(quoteText(offer))
     )
       return "terms-changed";
     return plan;
@@ -547,7 +553,10 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
       async quote(order) {
         active();
         const plan = calculate(owner, computer, order);
-        return typeof plan === "string" ? plan : structuredClone(plan.quote);
+        if (typeof plan === "string") return plan;
+        const quote = structuredClone(plan.quote);
+        issued.add(quoteText(quote));
+        return quote;
       },
       async pay(quote, id, text) {
         active();

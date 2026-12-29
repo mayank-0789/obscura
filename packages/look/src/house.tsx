@@ -56,6 +56,12 @@ function textPart(child: ReactNode): TextPart {
     : [];
 }
 
+export function Words({ children }: { children: ReactNode }) {
+  const parts = Children.toArray(children).map(textPart);
+  if (parts.every((part) => part === "")) return null;
+  return <span key={JSON.stringify(parts)}>{children}</span>;
+}
+
 export function Status({
   waiting = false,
   children,
@@ -65,13 +71,10 @@ export function Status({
 }) {
   const [words, setWords] = useState("");
   const region = useWords<HTMLOutputElement>(setWords);
-  const parts = Children.toArray(children).map(textPart);
   return (
     <output ref={region} className={waiting ? "waiting" : undefined}>
       {waiting && <Sign key={`sign:${words}`} />}
-      {parts.some((part) => part !== "") && (
-        <span key={`words:${JSON.stringify(parts)}`}>{children}</span>
-      )}
+      <Words>{children}</Words>
     </output>
   );
 }
@@ -137,7 +140,7 @@ export function Title({
   }, [ready]);
   const title = (
     <h1 ref={heading} className={size} tabIndex={-1}>
-      {children}
+      <Words>{children}</Words>
     </h1>
   );
   return action === undefined ? (
@@ -153,7 +156,9 @@ export function Title({
 export function Subtitle({ action, children }: Heading) {
   return (
     <div className="head">
-      <h2>{children}</h2>
+      <h2>
+        <Words>{children}</Words>
+      </h2>
       {action}
     </div>
   );

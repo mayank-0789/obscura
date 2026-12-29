@@ -47,6 +47,12 @@ const places = {
   terms: "dt",
   amounts: "dd",
   pay: ".pay .button",
+  public: ".public",
+  toggle: ".words > .link:nth-of-type(2)",
+  step: ".soft",
+  heading: "h2",
+  label: "label",
+  problem: "[role=alert]",
 };
 const texts = async (page: Page) =>
   page.evaluate(
@@ -71,18 +77,31 @@ const lines = [
 function expected(step: number, hidden: boolean) {
   const digits = step.toString();
   const amount = `$${digits},${digits.repeat(3)}.${digits.repeat(6)}`;
-  const name = step % 2 === 0 ? "Maya" : "Dev";
+  const even = step % 2 === 0;
+  const name = even ? "Maya" : "Dev";
   const secret = "Amount hidden•••";
-  const signs = step % 2 === 0 ? ["plus ", "+"] : ["minus ", "−"];
+  const signs = even ? ["plus ", "+"] : ["minus ", "−"];
   const signed = signs.map((sign) => sign + amount).join("");
   return {
     balance: [hidden ? secret : `${amount} USDC${amount}`],
-    note: [`${hidden ? secret : amount} in your balance`],
+    note: [`${hidden ? secret : amount} in your ${even ? "room" : "balance"}`],
     status: [`${name} has ${hidden ? secret : amount} now`],
     row: [`${name}Sketches${hidden ? secret : signed}`],
-    terms: ["Fees", "Leaves your balance", `${name} gets`],
+    terms: [
+      "Fees",
+      even ? "Leaves your room" : "Leaves your balance",
+      even ? "That wallet gets" : "Dev gets",
+    ],
     amounts: lines[step - 1],
-    pay: [`Send ${amount} privately`],
+    pay: [even ? `Withdraw ${amount}` : `Send ${amount} privately`],
+    public: [
+      `Anyone can see this step on Solana: ${even ? "the wallet." : "how much."}`,
+    ],
+    toggle: [hidden ? "Show" : "Hide"],
+    step: [`Step ${digits}`],
+    heading: [even ? "Older" : "Latest"],
+    label: [`Private note for ${name}`],
+    problem: [even ? "Too long" : "Too short"],
   };
 }
 
@@ -114,19 +133,13 @@ test.concurrent.each([
   ["late", false],
   ["late, but leaves marked words alone", true],
 ])(
-  "with a translator that works %s, every amount and name changes, hides and comes back",
+  "with a translator that works %s, every amount, name and word changes, hides and comes back",
   async (when, obeys) => {
     await visit(async (page) => {
       let step = 1;
       let hidden = false;
       expect(await texts(page)).toEqual(expected(step, hidden));
-      for (const action of [
-        "Change",
-        "Hide or show",
-        "Change",
-        "Hide or show",
-        "Change",
-      ]) {
+      for (const action of ["Change", "Hide", "Change", "Show", "Change"]) {
         const finish = await translate(page, obeys);
         if (when === "at once") await finish();
         await press(page, action);
@@ -137,15 +150,40 @@ test.concurrent.each([
       }
       const spoken = await page.locator("main").ariaSnapshot();
       expect(spoken).toContain("$4,444.444444 USDC");
-      expect(spoken).toContain("$4,444.444444 in your balance");
+      expect(spoken).toContain("$4,444.444444 in your room");
     });
   },
 );
 
+test("only amounts, names and strangers' words are kept from being translated", async () => {
+  await visit(async (page) => {
+    const words = await page.evaluate(() => {
+      const found: [boolean, string][] = [];
+      const walker = document.createTreeWalker(
+        document.querySelector("main") ?? document,
+        NodeFilter.SHOW_TEXT,
+      );
+      while (walker.nextNode() !== null) {
+        const { nodeValue, parentElement } = walker.currentNode;
+        const kept = parentElement?.closest("[translate=no]") !== null;
+        if (nodeValue?.trim() !== "") found.push([kept, nodeValue ?? ""]);
+      }
+      return found;
+    });
+    const never =
+      /^(?:(?:plus |minus |[+−])?\$[\d,.]+(?: USDC)?|\.\d+|Dev|An|na|Sketches)$/u;
+    expect(words.length).toBeGreaterThan(30);
+    expect(words.filter(([kept, text]) => kept !== never.test(text))).toEqual(
+      [],
+    );
+    expect(await page.getByLabel("Private note for Dev").count()).toBe(1);
+  });
+});
+
 test("a click made just after a button changed doesn't count, even if the browser hands it over late", async () => {
   await visit(async (page) => {
     await page.waitForTimeout(pause);
-    const pay = page.getByRole("button", { name: /^Send/ });
+    const pay = page.locator(".pay .button");
     const box = await pay.boundingBox();
     if (box === null) throw new Error("no button");
     await page.getByRole("button", { name: "Change" }).evaluate((node) => {
@@ -172,7 +210,7 @@ test("a click made just after a button changed doesn't count, even if the browse
         ...at,
       }),
     ]);
-    expect(await pay.innerText()).toBe("Send $2,222.222222 privately");
+    expect(await pay.innerText()).toBe("Withdraw $2,222.222222");
     expect(await pressed(page)).toBe("Pressed: nothing");
     await pay.click();
     expect(await pressed(page)).toBe("Pressed: pay");
