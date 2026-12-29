@@ -3,10 +3,18 @@ import { type WalletState, watchWallets } from "./wallet.ts";
 
 type Refusal = "declined" | "failed" | "not-yours" | "busy" | "blocked";
 type Before = Date | "nothing" | "trouble" | "future";
+type Box = Awaited<ReturnType<typeof openBox>>;
 type Own =
   | { step: "signing" | "opening"; wallet: string }
   | { step: "shut"; wallet: string; address: string; how: Refusal }
-  | { step: "open"; before: Before; closing: boolean }
+  | {
+      step: "open";
+      before: Before;
+      closing: boolean;
+      box: Box | undefined;
+      signal: AbortSignal;
+      address: string;
+    }
   | { step: "locked" };
 export type RoomState = WalletState | Own;
 
@@ -116,8 +124,9 @@ export function watchRoom() {
       const wait = <T>(work: Promise<T>) =>
         Promise.race([work, stopped.promise]);
       let before: Before;
+      let box: Box | undefined;
       try {
-        const box = await wait(openBox(answer, signal));
+        box = await wait(openBox(answer, signal));
         check();
         const opened = await wait(box.read("opened"));
         check();
@@ -133,7 +142,14 @@ export function watchRoom() {
         before = "trouble";
       }
       check();
-      show({ step: "open", before, closing: closing() });
+      show({
+        step: "open",
+        before,
+        closing: closing(),
+        box,
+        signal,
+        address: now.address,
+      });
     } catch {
       refuse(waiting?.aborted === true ? "busy" : "blocked");
     } finally {

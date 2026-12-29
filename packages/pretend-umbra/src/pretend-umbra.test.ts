@@ -1052,6 +1052,63 @@ test.each([
   },
 );
 
+test.each([true, false])(
+  "a payment closed before sending never lands, frees its notes, and stays listed: %s",
+  async (keepsStopped) => {
+    const { app, world, order } = await setup({ keepsStopped });
+    const proof = Promise.withResolvers<void>();
+    await world.during("proving", () => proof.promise);
+    const id = crypto.randomUUID();
+    void app.pay(await quoted(app, order("send")), id);
+    const { payments, history } = await account(app);
+    expect(payments).toMatchObject([{ id, held: true }]);
+    await world.close(app);
+    proof.resolve();
+    const again = await world.open("payer");
+    const stopped = payments.map((one) => ({ ...one, held: false }));
+    expect((await account(again)).payments).toEqual(
+      keepsStopped ? stopped : [],
+    );
+    await world.wait(windows.send * 2n);
+    expect((await account(again)).history).toEqual(history);
+    const next = await again.pay(
+      await quoted(again, order("send", 2_000000n)),
+      crypto.randomUUID(),
+    );
+    expect(next.state).toBe("moved");
+  },
+);
+
+test("a person can have a real wallet address, and money reaches it", async () => {
+  const { app, world } = await setup();
+  const wallet = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin";
+  expect(await world.join("real", { units: 0n, wallet })).toEqual({
+    wallet,
+    address: "nimbus_devnet_real",
+  });
+  const amount = usdcUnits(1_000000n);
+  const to = (address: string): Order => ({
+    action: "withdraw",
+    amount,
+    to: address,
+  });
+  const quote = await quoted(app, to(wallet));
+  expect((await app.pay(quote, crypto.randomUUID())).state).toBe("moved");
+  expect(await world.walletUnits(wallet)).toBe(quote.arrives.raw);
+  expect((await account(app)).history[0]?.public).toMatchObject({
+    direction: "out",
+    wallet,
+  });
+  for (const wrong of [
+    wallet.slice(0, 31),
+    wallet + "z",
+    wallet.replace("9", "0"),
+    wallet.replace("9", "l"),
+    ` ${wallet}`,
+  ])
+    expect(await app.quote(to(wrong))).toBe("bad-address");
+});
+
 test.each(["refused", "dropped on restart"])(
   "the withdrawal app recognises a landing when an earlier payment is %s",
   async (outcome) => {

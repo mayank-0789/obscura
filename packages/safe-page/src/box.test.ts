@@ -18,7 +18,10 @@ import {
 
 vi.setConfig({ testTimeout: 60_000 });
 
-async function onTheParts(use: (page: Page) => Promise<void>) {
+async function onTheParts(
+  use: (page: Page) => Promise<void>,
+  before?: (page: Page) => Promise<void>,
+) {
   await using stack = new AsyncDisposableStack();
   vi.stubEnv("NODE_ENV", "production");
   const site = await serve("packages/safe-page/page");
@@ -28,6 +31,7 @@ async function onTheParts(use: (page: Page) => Promise<void>) {
   const context = await browser.newContext();
   await withTools(context);
   const page = await context.newPage();
+  await before?.(page);
   await page.goto(site.url);
   await page.waitForFunction(() => "parts" in window);
   await use(page);
@@ -71,6 +75,108 @@ test("the box gives back what went in, and overwrites the secret it was given", 
       missing: undefined,
     });
   });
+});
+
+test("the open room hands over its box, who signed and a signal, and locking ends all three", async () => {
+  const { address, key } = person();
+  await onTheParts(
+    async (page) => {
+      const handed = await page.evaluate(async (who) => {
+        const room = window.parts.watchRoom();
+        const reached = async (step: string) =>
+          new Promise<void>((done) => {
+            const look = () => {
+              if (room.state().step === step) done();
+            };
+            room.subscribe(look);
+            look();
+          });
+        await reached("choose");
+        room.choose("Phantom");
+        window.fakes[0]?.answer(who);
+        await reached("connected");
+        const early = Object.keys(room.state());
+        room.open();
+        await window.fakes[0]?.sign("yes");
+        await reached("open");
+        const state = room.state();
+        if (state.step !== "open" || state.box === undefined)
+          throw new Error("no box");
+        const { box, signal } = state;
+        await box.write("payment", "50 to bob");
+        const before = [await box.read("payment"), signal.aborted];
+        const waiting = box.write("payment", "late");
+        room.lock();
+        return {
+          early,
+          before,
+          address: state.address,
+          aborted: signal.aborted,
+          late: (
+            await Promise.allSettled([
+              waiting,
+              box.read("payment"),
+              box.write("payment", "later"),
+            ])
+          ).map(({ status }) => status),
+          left: Object.keys(room.state()),
+        };
+      }, address);
+      expect(handed).toEqual({
+        early: ["step", "wallet", "address"],
+        before: ["50 to bob", false],
+        address,
+        aborted: true,
+        late: ["rejected", "rejected", "rejected"],
+        left: ["step"],
+      });
+    },
+    async (page) => {
+      await withWallets(page, [{ name: "Phantom", keys: { [address]: key } }]);
+      let visits = 0;
+      await page.route("**/*", async (route) =>
+        route.request().isNavigationRequest() && visits++ > 0
+          ? route.abort("aborted")
+          : route.continue(),
+      );
+    },
+  );
+});
+
+test("a room whose box can't be opened hands over none", async () => {
+  const { address, key } = person();
+  await onTheParts(
+    async (page) => {
+      const state = await page.evaluate(async (who) => {
+        const room = window.parts.watchRoom();
+        const reached = async (step: string) =>
+          new Promise<void>((done) => {
+            const look = () => {
+              if (room.state().step === step) done();
+            };
+            room.subscribe(look);
+            look();
+          });
+        await reached("choose");
+        room.choose("Phantom");
+        window.fakes[0]?.answer(who);
+        await reached("connected");
+        crypto.subtle.deriveKey = async () => {
+          throw new Error("no key");
+        };
+        room.open();
+        await window.fakes[0]?.sign("yes");
+        await reached("open");
+        const open = room.state();
+        return open.step === "open"
+          ? { before: open.before, box: open.box, address: open.address }
+          : open.step;
+      }, address);
+      expect(state).toEqual({ before: "trouble", box: undefined, address });
+    },
+    async (page) =>
+      withWallets(page, [{ name: "Phantom", keys: { [address]: key } }]),
+  );
 });
 
 test("an entry that was changed, cut or put under another name is refused", async () => {
