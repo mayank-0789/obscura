@@ -80,10 +80,13 @@ list_case NotPaidIsTrue 'Fault="LetGo"' "$withdraw" "$umbra"
 list_case NotPaidIsTrue 'Fault="Absent"' 'Copy="all"'
 list_case PaidIsTrue 'Fault="NotesOnly"' "$home" 'Want="two"' "$during"
 list_case CountedOnce 'Fault="BothPaid"' "$home"
-list_case CountedOnce 'Fault="WhileWaiting"' "$home"
 list_case CountedOnce 'Fault="Forgets"' "$home" Tries=3
 list_case CountedOnce 'Fault="LateTwice"' "$home"
 
 # What no list can prevent.
 list_case NobodyPaidTwice "$during"
 list_case NobodyPaidTwice 'Copy="all"'
+
+# A second try after a closed one must be reachable, or the cases above prove nothing.
+sed -i 's/^INVARIANTS .*/INVARIANTS NoSecondTry/' PaymentList.cfg
+list_case NoSecondTry

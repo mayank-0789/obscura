@@ -212,7 +212,7 @@ async function live(
       },
     };
     const room = { box, signal: stop.signal, address: me.wallet };
-    page = { app, stop, list: openPayments(umbra, room) };
+    page = { app, stop, list: openPayments(umbra, room, world.token) };
     return page;
   }
 
@@ -245,7 +245,8 @@ async function live(
       account: async () => null,
       rules: async () => null,
     };
-    const list = openPayments(silent, { box, signal, address: me.wallet });
+    const room = { box, signal, address: me.wallet };
+    const list = openPayments(silent, room, world.token);
     await list.settle();
     const { payments } = list.state();
     if (payments === null) throw new Error("The saved list is damaged");

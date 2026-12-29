@@ -198,9 +198,9 @@ Judge(i, h) ==
   ELSE IF Found(i, h) # {} THEN (IF Taken(i, h) THEN "not paid" ELSE "paid")
   ELSE IF Lookalike(i, h) THEN list[i]
   ELSE IF Covered(i, h) THEN "not paid" ELSE list[i]
+(* At any moment, also while a payment waits for its answer. The app is stricter. *)
 SettleAt(h) ==
   /\ view \in {"opened", "ready"} /\ h \in Reads
-  /\ (run = {} \/ Fault = "WhileWaiting")
   /\ list' = [i \in T |-> Judge(i, h)]
   /\ strangers' = Unknown
   /\ ((strangers # {} /\ Unknown = {} /\ Fault # "GateEarly") => h = Now)

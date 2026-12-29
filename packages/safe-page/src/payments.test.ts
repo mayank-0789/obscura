@@ -111,6 +111,7 @@ async function computer(stack: AsyncDisposableStack) {
           pay: async (...input) => umbra("pay", input),
         },
         state,
+        "usdc",
       );
       await window.list.settle();
     });

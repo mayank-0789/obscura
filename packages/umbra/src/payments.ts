@@ -3,7 +3,8 @@ import * as U from "./umbra.ts";
 
 type Box = Readonly<{
   read(name: string): Promise<unknown>;
-  write(name: string, value: unknown): Promise<void>;
+  /** Stops, or never starts, once `limit` aborts. */
+  write(name: string, value: unknown, limit?: AbortSignal): Promise<void>;
 }>;
 type Wallet = U.WalletAddress;
 type List = readonly Payment[];
@@ -70,6 +71,11 @@ function decimal(value: unknown) {
 }
 
 const isText = (value: unknown) => typeof value === "string";
+function storeOrder(order: U.Order) {
+  const { action } = order;
+  if (action === "merge") return { action };
+  return { action, amount: String(order.amount.raw), to: order.to };
+}
 function readOrder(value: unknown): U.Order {
   fields(value);
   const { action, amount, to } = value;
@@ -95,6 +101,7 @@ function readPayment(value: unknown): Payment {
     leaves: usdcUnits(decimal(leaves)),
     arrives: usdcUnits(decimal(arrives)),
   };
+  check(item.landBy === null || item.landBy >= item.since);
   if (state === "paid" && isText(transaction))
     return { ...item, state, transaction };
   check(state === "open" || state === "not-paid");
@@ -113,10 +120,7 @@ function readList(value: unknown) {
 function store({ order, leaves, arrives, since, landBy, ...rest }: Payment) {
   return {
     ...rest,
-    order:
-      order.action === "merge"
-        ? order
-        : { ...order, amount: String(order.amount.raw) },
+    order: storeOrder(order),
     leaves: String(leaves.raw),
     arrives: String(arrives.raw),
     since: String(since),
@@ -124,66 +128,126 @@ function store({ order, leaves, arrives, since, landBy, ...rest }: Payment) {
   };
 }
 
-const sum = (notes: readonly U.Note[]) =>
-  notes.reduce((total, n) => total + n.units, 0n);
-const spent = (e: U.Entry) => sum(e.spent) - sum(e.received);
+type Movement = Readonly<{
+  entry: U.Entry;
+  net: bigint;
+  deposit: bigint | null;
+}>;
 function transfer(e: U.Entry, way: "in" | "out", wallet: Wallet) {
   const move = e.public;
   return move?.direction === way && move.wallet === wallet ? move.units : null;
 }
-
-function alike(p: Payment, e: U.Entry, wallet: Wallet) {
-  const { order, leaves, arrives, since, landBy } = p;
-  if (e.slot <= since || (landBy !== null && e.slot > landBy)) return false;
-  const { action } = order;
-  if (action === "deposit") return transfer(e, "in", wallet) === leaves.raw;
-  if (action === "withdraw") {
-    const out = transfer(e, "out", order.to);
-    return out === arrives.raw && spent(e) === leaves.raw;
-  }
-  if (action !== "merge" || e.public !== null) return false;
-  return spent(e) === leaves.raw - arrives.raw;
-}
-function judge(list: List, view: U.Account, slot: bigint, wallet: Wallet) {
-  const taken = claimed(list);
-  const numbered = new Map<U.PaymentId, U.Entry>();
+function readHistory(view: U.Account, wallet: Wallet, token: string) {
+  const sum = (notes: readonly U.Note[]) =>
+    notes.reduce(
+      (total, n) => (n.token === token ? total + n.units : total),
+      0n,
+    );
+  const movements: Movement[] = [];
+  const plain: Movement[] = [];
+  const numbered = new Map<U.PaymentId, Movement>();
   const spentIds = new Set<string>();
-  const plain: U.Entry[] = [];
-  for (const e of view.history) {
-    for (const n of e.spent) spentIds.add(n.id);
-    const id = e.message === null ? null : U.readMessage(e.message).id;
-    if (id === null) plain.push(e);
-    else if (e.spent.length > 0 || transfer(e, "in", wallet) !== null)
-      numbered.set(id, e);
+  for (const entry of view.history) {
+    for (const n of entry.spent) spentIds.add(n.id);
+    if (entry.public !== null && entry.public.token !== token) continue;
+    const deposit = transfer(entry, "in", wallet);
+    const net = sum(entry.spent) - sum(entry.received);
+    const movement = { entry, net, deposit };
+    movements.push(movement);
+    const id = entry.message === null ? null : U.readMessage(entry.message).id;
+    if (id === null) plain.push(movement);
+    else if (entry.spent.length > 0 || deposit !== null)
+      numbered.set(id, movement);
   }
-  return list.map((p): Payment => {
+  return { movements, plain, numbered, spentIds };
+}
+
+function fits(p: Payment, { entry, net, deposit }: Movement) {
+  const { order, leaves, arrives } = p;
+  const { action } = order;
+  if (action === "deposit") return deposit === leaves.raw;
+  if (action === "withdraw")
+    return (
+      transfer(entry, "out", order.to) === arrives.raw && net === leaves.raw
+    );
+  if (entry.public !== null) return false;
+  return net === (action === "merge" ? leaves.raw - arrives.raw : leaves.raw);
+}
+function inTime({ since, landBy }: Payment, { slot }: U.Entry) {
+  return slot > since && (landBy === null || slot <= landBy);
+}
+function alike(p: Payment, m: Movement) {
+  const { action } = p.order;
+  return (
+    action !== "send" &&
+    (action !== "merge" || m.entry.spent.length > 1) &&
+    inTime(p, m.entry) &&
+    fits(p, m)
+  );
+}
+function exact(notes: Payment["notes"], entry: U.Entry) {
+  if (notes?.length !== entry.spent.length) return false;
+  const ids = new Set(notes);
+  return entry.spent.every((n) => ids.delete(n.id));
+}
+function judge(
+  list: List,
+  view: U.Account,
+  slot: bigint,
+  { plain, numbered, spentIds }: ReturnType<typeof readHistory>,
+) {
+  const taken = claimed(list);
+  const local = new Map(view.payments.map((one) => [one.id, one]));
+  const released = (p: Payment) => local.get(p.id)?.held === false;
+  const known = list.map((p) => {
     if (p.state !== "open") return p;
-    const local = view.payments.find((one) => one.id === p.id);
-    const notes = p.notes ?? local?.notes ?? null;
-    const released = local?.held === false;
+    const notes = p.notes ?? local.get(p.id)?.notes ?? null;
     const { action } = p.order;
     // 6,000 slots allow for a 15-minute send even if the sent marker was lost.
     const bounded = action === "send" || action === "deposit";
-    const landBy = p.landBy ?? (released && bounded ? slot + 6000n : null);
-    const known =
-      notes === p.notes && landBy === p.landBy ? p : { ...p, notes, landBy };
+    const landBy = p.landBy ?? (released(p) && bounded ? slot + 6000n : null);
+    return notes === p.notes && landBy === p.landBy
+      ? p
+      : { ...p, notes, landBy };
+  });
+  return known.map((p): Payment => {
+    if (p.state !== "open") return p;
+    const { notes, landBy } = p;
     const past = landBy !== null && view.through >= landBy;
-    const similar = plain.filter(
-      (e) => !taken.has(e.transaction) && alike(known, e, wallet),
+    const available = plain.filter(
+      ({ entry }) => !taken.has(entry.transaction),
     );
-    const exact = (e: U.Entry) =>
-      notes?.length === e.spent.length &&
-      e.spent.every((n) => notes.includes(n.id));
+    const similar = available.filter((m) => alike(p, m));
     let match = numbered.get(p.id);
-    if (action !== "deposit") match ??= similar.find(exact);
-    else if (released || past) match ??= similar.at(-1);
-    if (match !== undefined && !taken.has(match.transaction)) {
-      taken.add(match.transaction);
-      return { ...known, state: "paid", transaction: match.transaction };
+    if (p.order.action !== "deposit")
+      match ??= similar.find(({ entry }) => exact(notes, entry));
+    else if (released(p) || past) match ??= similar.at(-1);
+    if (match !== undefined && !taken.has(match.entry.transaction)) {
+      if (
+        !numbered.has(p.id) &&
+        known.some(
+          (other) =>
+            other.state === "open" &&
+            !same(p.order, other.order) &&
+            alike(other, match) &&
+            (other.notes === null || exact(other.notes, match.entry)),
+        )
+      )
+        return p;
+      const { transaction } = match.entry;
+      taken.add(transaction);
+      return { ...p, state: "paid", transaction };
     }
-    if (similar.length > 0) return known;
+    if (similar.length > 0) return p;
+    if (
+      notes !== null &&
+      available.some(
+        (m) => m.entry.spent.some((n) => notes.includes(n.id)) && fits(p, m),
+      )
+    )
+      return p;
     const used = notes?.some((id) => spentIds.has(id)) ?? false;
-    return used || past ? { ...known, state: "not-paid" } : known;
+    return used || past ? { ...p, state: "not-paid" } : p;
   });
 }
 
@@ -193,21 +257,20 @@ function same(a: U.Order, b: U.Order) {
   if (a.amount.raw !== b.amount.raw) return false;
   return a.action === "deposit" || a.to === b.to;
 }
-function outgoing(order: U.Order, e: U.Entry, wallet: Wallet) {
+function outgoing(order: U.Order, { entry, net, deposit }: Movement) {
   if (order.action === "merge") return false;
   const amount = order.amount.raw;
-  if (order.action === "deposit") {
-    const incoming = transfer(e, "in", wallet);
-    return incoming !== null && incoming >= amount;
-  }
-  if (spent(e) < amount) return false;
-  if (order.action === "withdraw") return transfer(e, "out", order.to) !== null;
-  return e.public === null;
+  if (order.action === "deposit") return deposit !== null && deposit >= amount;
+  if (net < amount) return false;
+  if (order.action === "withdraw")
+    return transfer(entry, "out", order.to) !== null;
+  return entry.public === null;
 }
 function changed(now: Warnings, seen: Warnings) {
   return (
     (now.held && !seen.held) ||
     (now.behind && !seen.behind) ||
+    (now.unsaved && !seen.unsaved) ||
     now.open.some((p) => !seen.open.some((o) => o.id === p.id)) ||
     now.unknown.some(
       (e) => !seen.unknown.some((o) => o.transaction === e.transaction),
@@ -215,29 +278,67 @@ function changed(now: Warnings, seen: Warnings) {
   );
 }
 
-export function openPayments(umbra: U.Umbra, { box, signal, address }: Room) {
-  const flags = { held: false, behind: true, unsaved: false };
-  let state: State = { ...flags, payments: [], isNew: false, paying: false };
+const diskTimeout = 3000;
+const lists = new WeakMap<AbortSignal, ReturnType<typeof createPayments>>();
+
+export function openPayments(umbra: U.Umbra, room: Room, token: string) {
+  const existing = lists.get(room.signal);
+  if (existing !== undefined) return existing;
+  const list = createPayments(umbra, room, token);
+  lists.set(room.signal, list);
+  return list;
+}
+
+function createPayments(
+  umbra: U.Umbra,
+  { box, signal, address }: Room,
+  token: string,
+) {
+  const initial = {
+    held: false,
+    behind: true,
+    unsaved: false,
+    isNew: false,
+    paying: false,
+  };
+  let state: State = { ...initial, payments: [] };
   let floor: bigint | undefined;
   let releasedAt: bigint | undefined;
-  let history: readonly U.Entry[] = [];
+  let history: readonly Movement[] = [];
   let queue: Promise<unknown> | undefined;
   const listeners = new Set<() => void>();
   const offers = new WeakMap<Offer, Seen>();
   const unanswered: U.Result = { state: "unknown" };
+  const busy = () =>
+    signal.aborted ? "locked" : state.paying ? "paying" : null;
   const exit = (o: U.Order) =>
     o.action === "merge" || (o.action === "withdraw" && o.to === address);
+
+  function lock() {
+    state = { ...initial, payments: null };
+    history = [];
+    queue = undefined;
+    listeners.clear();
+  }
+  if (signal.aborted) lock();
+  else signal.addEventListener("abort", lock, { once: true });
 
   function show(change: Partial<State>) {
     if (signal.aborted) return;
     state = { ...state, ...change };
-    for (const listen of listeners) listen();
+    for (const listen of listeners) {
+      try {
+        listen();
+      } catch {
+        // A broken screen must not stop a payment.
+      }
+    }
   }
   async function load() {
     if (signal.aborted) return;
     try {
       check(box !== undefined);
-      const value = await box.read("payments");
+      const value = await wait(box.read("payments"), () => null, diskTimeout);
       const isNew = value === undefined;
       show({ payments: isNew ? [] : readList(value), isNew });
     } catch {
@@ -245,11 +346,11 @@ export function openPayments(umbra: U.Umbra, { box, signal, address }: Room) {
     }
   }
 
-  async function wait<T>(work: Promise<T>, stopped: T, ms?: number) {
-    if (signal.aborted) return stopped;
+  async function wait<T>(work: Promise<T>, stopped: () => T, ms?: number) {
     const end = Promise.withResolvers<T>();
-    const stop = () => end.resolve(stopped);
-    signal.addEventListener("abort", stop);
+    const stop = () => end.resolve(stopped());
+    if (signal.aborted) stop();
+    else signal.addEventListener("abort", stop);
     const timer = ms === undefined ? undefined : setTimeout(stop, ms);
     try {
       return await Promise.race([end.promise, work]);
@@ -258,20 +359,36 @@ export function openPayments(umbra: U.Umbra, { box, signal, address }: Room) {
       signal.removeEventListener("abort", stop);
     }
   }
+  async function response<T>(call: () => Promise<T>) {
+    if (signal.aborted) return null;
+    try {
+      return await call();
+    } catch {
+      return null;
+    }
+  }
+  function query<T>(call: () => Promise<T>) {
+    return wait(response(call), () => null, 30_000);
+  }
+  const rulesNow = () => query(() => umbra.rules());
   function run<T>(work: () => Promise<T>, failed: T) {
     queue ??= Promise.resolve().then(load);
     const done = queue
       .then(() => (signal.aborted ? failed : work()))
       .catch(() => failed);
     queue = done;
-    return wait<T | "locked">(done, "locked");
+    return wait<T | "locked">(done, () => "locked");
   }
 
   async function save(next: List) {
     if (signal.aborted || state.payments === null || box === undefined)
       return false;
     try {
-      await box.write("payments", next.map(store));
+      const timeout = new AbortController();
+      const limit = AbortSignal.any([signal, timeout.signal]);
+      const write = box.write("payments", next.map(store), limit);
+      await wait(write, () => timeout.abort(), diskTimeout);
+      limit.throwIfAborted();
     } catch {
       show({ unsaved: true });
       return false;
@@ -281,9 +398,9 @@ export function openPayments(umbra: U.Umbra, { box, signal, address }: Room) {
   }
 
   async function settle() {
-    const view = await umbra.account();
+    const view = await query(() => umbra.account());
+    const rules = await rulesNow();
     signal.throwIfAborted();
-    const rules = await umbra.rules();
     const list = state.payments ?? [];
     let held = state.held;
     let next = list;
@@ -297,8 +414,9 @@ export function openPayments(umbra: U.Umbra, { box, signal, address }: Room) {
       behind = view.through < floor;
       if (!behind) {
         floor = view.through;
-        history = view.history;
-        next = judge(list, view, rules.slot, address);
+        const read = readHistory(view, address, token);
+        history = read.movements;
+        next = judge(list, view, rules.slot, read);
       }
     }
     if (state.unsaved || next.some((p, i) => p !== list[i])) await save(next);
@@ -318,21 +436,20 @@ export function openPayments(umbra: U.Umbra, { box, signal, address }: Room) {
       if (open.length > 0) return "open";
     }
     const taken = claimed(list);
-    const unknown = history.filter(
-      (e) => !taken.has(e.transaction) && outgoing(order, e, address),
-    );
+    const unknown = history
+      .filter((m) => !taken.has(m.entry.transaction) && outgoing(order, m))
+      .map(({ entry }) => entry);
     const paid = related.filter((p) => p.state === "paid").length;
     return { paid, details: { held, behind, unsaved, open, unknown } };
   }
   async function ask(order: U.Order): Promise<Asked> {
-    const asked = structuredClone(order);
-    const now = await review(asked);
+    const now = await review(order);
     if (typeof now === "string") return now;
-    signal.throwIfAborted();
-    const quote = await umbra.quote(order);
+    const quote = await query(() => umbra.quote(structuredClone(order)));
+    if (quote === null) return "unavailable";
     if (typeof quote === "string") return quote;
     const offer = { quote, ...now.details };
-    offers.set(offer, { order: asked, ...now });
+    offers.set(offer, { order, ...now });
     return offer;
   }
 
@@ -362,8 +479,7 @@ export function openPayments(umbra: U.Umbra, { box, signal, address }: Room) {
     const seen = offers.get(offer);
     if (seen?.paid !== now.paid) return "changed";
     if (changed(now.details, seen.details)) return "changed";
-    signal.throwIfAborted();
-    const rules = await umbra.rules();
+    const rules = await rulesNow();
     if (rules === null) return { state: "untouched", reason: "unavailable" };
     if (!U.quoteMatches(quote, seen.order, rules)) {
       const reason =
@@ -371,7 +487,8 @@ export function openPayments(umbra: U.Umbra, { box, signal, address }: Room) {
       return { state: "untouched", reason };
     }
     const id = crypto.randomUUID();
-    const { order, leaves, arrives, landBy } = quote;
+    const { order } = seen;
+    const { leaves, arrives, landBy } = quote;
     const terms = { order, leaves, arrives, landBy, since: rules.slot };
     const entry: Payment = { ...terms, id, state: "open", notes: null };
     const saved = await save([...(state.payments ?? []), entry]);
@@ -379,10 +496,14 @@ export function openPayments(umbra: U.Umbra, { box, signal, address }: Room) {
       return exit(order) ? "changed" : "unsaved";
     signal.throwIfAborted();
     offers.delete(offer);
-    const pending = umbra.pay(quote, id, text);
-    const result = await wait<U.Result | null>(pending, null, 120_000);
+    const pending = response(() => umbra.pay(quote, id, text));
+    const result = await wait(pending, () => null, 120_000);
     if (result !== null) return apply(id, result);
-    void pending.then((late) => run(() => apply(id, late), unanswered));
+    void pending.then((late) =>
+      late === null || signal.aborted
+        ? undefined
+        : run(() => apply(id, late), unanswered),
+    );
     return unanswered;
   }
 
@@ -398,14 +519,19 @@ export function openPayments(umbra: U.Umbra, { box, signal, address }: Room) {
     },
     /** Settles, then asks Umbra for a quote. */
     async ask(order: U.Order): Promise<Asked> {
-      if (signal.aborted) return "locked";
-      if (state.paying) return "paying";
-      return run(() => ask(order), "unavailable");
+      const blocked = busy();
+      if (blocked !== null) return blocked;
+      try {
+        const asked = readOrder(storeOrder(order));
+        return await run(() => ask(asked), "unavailable");
+      } catch {
+        return "unavailable";
+      }
     },
     /** Pays an offer once. "changed": something about it is new, so ask again. */
     async pay(offer: Offer, text?: string): Promise<Answer> {
-      if (signal.aborted) return "locked";
-      if (state.paying) return "paying";
+      const blocked = busy();
+      if (blocked !== null) return blocked;
       show({ paying: true });
       const done = run(() => pay(offer, text), unanswered);
       return done.finally(() => show({ paying: false }));
