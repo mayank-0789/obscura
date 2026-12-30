@@ -442,7 +442,7 @@ function createPayments(umbra: U.Umbra, room: Room, token: string) {
     return offer;
   }
 
-  async function apply(id: U.PaymentId, result: U.Result) {
+  async function apply(id: U.PaymentId, result: U.Result, sent: bigint) {
     if (result.state === "untouched") floor = undefined;
     if (result.state === "moved" && claimed(list).has(result.transaction))
       return unanswered;
@@ -455,7 +455,7 @@ function createPayments(umbra: U.Umbra, room: Room, token: string) {
       await save(list.with(i, { ...p, state: "paid", transaction }));
     } else if (result.state === "pending" && result.landBy !== null) {
       const { landBy } = result;
-      if (p.landBy === null ? landBy >= p.since : landBy > p.landBy)
+      if (p.landBy === null ? landBy >= sent : landBy > p.landBy)
         await save(list.with(i, { ...p, landBy }));
     }
     return result;
@@ -497,9 +497,9 @@ function createPayments(umbra: U.Umbra, room: Room, token: string) {
     offers.delete(offer);
     const pending = response(() => umbra.pay(quote, id, text));
     const result = await wait(pending, () => null, 120_000);
-    if (result !== null) return apply(id, result);
+    if (result !== null) return apply(id, result, slot);
     void pending.then((late) =>
-      late === null ? undefined : run(() => apply(id, late), unanswered),
+      late === null ? undefined : run(() => apply(id, late, slot), unanswered),
     );
     return unanswered;
   }

@@ -614,6 +614,31 @@ describe("paying", () => {
     expect(await enter().list.ask(order("send"))).toBe("unsaved");
   });
 
+  test.each([false, true])(
+    "a last moment one slot before sending is ignored, and the slot itself counts, late or not: %s",
+    async (late) => {
+      for (const early of [1n, 0n]) {
+        const { enter, order, see, world, slot } = await desk();
+        const { list } = enter();
+        await list.settle();
+        await world.wait(1n);
+        await world.set({ behind: 1n });
+        const landBy = (await slot()) - early;
+        const answer = Promise.withResolvers<Result>();
+        see.pay = async () => answer.promise;
+        const offer = await offered(list, order("deposit"));
+        vi.useFakeTimers();
+        const paying = list.pay(offer);
+        if (late) await vi.advanceTimersByTimeAsync(120_000);
+        answer.resolve({ state: "pending", landBy });
+        await vi.advanceTimersByTimeAsync(1);
+        await paying;
+        vi.useRealTimers();
+        expect(only(list).landBy).toBe(early === 1n ? null : landBy);
+      }
+    },
+  );
+
   test("an offer is good for one payment", async () => {
     const { enter, order, see, sent } = await desk();
     const { list } = enter();
