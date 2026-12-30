@@ -67,7 +67,12 @@ async function open(
   prepare?: (page: Page) => Promise<unknown>,
   { url } = site,
 ) {
-  const context = await browser.newContext({ viewport: wide, ...options });
+  // The clock in these tests is artificial, and movement doesn't follow it.
+  const context = await browser.newContext({
+    viewport: wide,
+    reducedMotion: "reduce",
+    ...options,
+  });
   const page = await context.newPage();
   const complaints: string[] = [];
   const requests: string[] = [];
@@ -168,7 +173,10 @@ test("nothing of the last screen stays behind on the next one", async () => {
     [1280, 720],
   ] as const;
   const clean = sizes.map(async ([width, height]) => {
-    const page = await browser.newPage({ viewport: { width, height } });
+    const page = await browser.newPage({
+      viewport: { width, height },
+      reducedMotion: "reduce",
+    });
     await withWallets(page, [phantom]);
     await page.route(site.url, async (route) => {
       const response = await route.fetch();

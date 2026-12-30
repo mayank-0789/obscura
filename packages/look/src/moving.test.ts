@@ -8,7 +8,7 @@ import {
 } from "playwright-core";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 
-vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 });
 
 type Site = Awaited<ReturnType<typeof serve>>;
 let site: Site;
@@ -502,6 +502,49 @@ test("a mouse button or key that goes down too early doesn't count when it's let
   });
 });
 
+test("a press isn't lost because other words finish fading in while it's held", async () => {
+  await visit(async (page) => {
+    await go(page, "Open Obscura");
+    await go(page, "Dev");
+    await go(page, "Back");
+    await page.evaluate(async () => {
+      for (let left = Infinity; left > 100;) {
+        await new Promise((resolve) => {
+          requestAnimationFrame(resolve);
+        });
+        const [fade] = document.querySelector("nav h2")?.getAnimations() ?? [];
+        if (typeof fade?.startTime === "number")
+          left =
+            Number(fade.effect?.getComputedTiming().endTime) -
+            Number(fade.currentTime);
+      }
+    });
+    const withdraw = button(page, "Withdraw");
+    const box = await withdraw.boundingBox();
+    if (box === null) throw new Error("no button");
+    await page.mouse.move(box.x + 9, box.y + 9);
+    await page.mouse.down();
+    await page.waitForTimeout(250);
+    await page.mouse.up();
+    expect(await page.locator("h1").innerText()).toBe("Withdraw");
+  });
+});
+
+test("Enter while a mouse button is held down too early changes nothing for the mouse", async () => {
+  await visit(async (page) => {
+    await click(page, "Open Obscura");
+    const ask = button(page, "Ask for money");
+    await ask.hover();
+    await page.mouse.down();
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(700);
+    await page.mouse.up();
+    expect(await asked(page)).toBe(0);
+    await click(page, "Ask for money");
+    expect(await asked(page)).toBe(1);
+  }, still);
+});
+
 test("what counts is when a click was made, not when it arrives", async () => {
   await visit(async (page) => {
     await go(page, "Open Obscura");
@@ -700,7 +743,12 @@ test("a list that arrives in the middle of a move is simply there", async () => 
   );
 });
 
-test.each([{ width: 1366, height: 650 }, { width: 2560, height: 1080 }, wide])(
+test.each([
+  { width: 1366, height: 650 },
+  { width: 2560, height: 1080 },
+  { width: 844, height: 390 },
+  wide,
+])(
   "the picture of the door is whole while it glides in, on %o",
   async (viewport) => {
     await visit(

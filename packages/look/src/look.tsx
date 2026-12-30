@@ -100,48 +100,50 @@ function fadeEnd(part: Element) {
       ),
   );
 }
-document.addEventListener(
-  "animationend",
-  ({ animationName, target, timeStamp }) => {
-    if (animationName === "fade" && target instanceof Element)
-      wait(Math.min(timeStamp, fadeEnd(target)));
-  },
-);
-document.addEventListener("animationcancel", ({ animationName, timeStamp }) => {
-  if (animationName === "fade") wait(timeStamp + half);
-});
+/** The same moment, for fades that are over and gone. */
+const faded = new WeakMap<Element, number>();
+for (const type of ["animationend", "animationcancel"] as const)
+  document.addEventListener(type, ({ animationName, target, timeStamp }) => {
+    if (animationName !== "fade" || !(target instanceof Element)) return;
+    const cancelled = type === "animationcancel";
+    faded.set(
+      target,
+      cancelled ? timeStamp + half : Math.min(timeStamp, fadeEnd(target)),
+    );
+  });
 
 function fading(part: Element | null, at: number): boolean {
-  return (
-    part !== null && (at < fadeEnd(part) || fading(part.parentElement, at))
-  );
+  if (part === null) return false;
+  const end = Math.max(fadeEnd(part), faded.get(part) ?? 0);
+  return at < end || fading(part.parentElement, at);
 }
 
 function usePress(onPress: () => void) {
   const ready = useRef(0);
-  const down = useRef<number | undefined>(undefined);
+  const down = useRef<{ pointer?: number; key?: number }>({});
   const reset = useCallback(() => {
     ready.current = performance.now() + half;
   }, []);
   const button = {
     ref: useWords<HTMLButtonElement>(reset),
     onPointerDown(event: MouseEvent) {
-      down.current = event.timeStamp;
+      down.current.pointer = event.timeStamp;
     },
     onKeyDown(event: KeyboardEvent) {
       if (event.repeat) event.preventDefault();
       else if (event.key === "Enter" || event.key === " ")
-        down.current = event.timeStamp;
+        down.current.key = event.timeStamp;
     },
     onClick(event: MouseEvent) {
       event.stopPropagation();
-      const { detail, currentTarget } = event;
-      const timeStamp = down.current ?? event.timeStamp;
-      down.current = undefined;
+      const { detail, timeStamp, currentTarget } = event;
+      const by = detail > 0 ? "pointer" : "key";
+      const pressed = down.current[by] ?? timeStamp;
+      delete down.current[by];
       if (
-        timeStamp < Math.max(ready.current, notBefore) ||
+        pressed < Math.max(ready.current, notBefore) ||
         (detail > 1 && countedInSeries) ||
-        fading(currentTarget, timeStamp)
+        fading(currentTarget, pressed)
       )
         return;
       wait(timeStamp + half);

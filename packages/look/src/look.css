@@ -635,6 +635,8 @@ rect {
   }
 }
 .scene .door {
+  top: auto;
+  height: max(100cqh, 56.25cqw);
   background:
     radial-gradient(75% 20cqh at bottom left, var(--night), transparent),
     url(./pictures/door.avif) 79% 100% / cover;
@@ -765,8 +767,6 @@ rect {
 @media (min-width: 60rem) and (min-height: 34rem) {
   @media (aspect-ratio > 1/1) {
     .scene .door {
-      top: auto;
-      height: max(100cqh, 56.25cqw);
       opacity: 1;
       background-position: 100% 100%;
     }
