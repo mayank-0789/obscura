@@ -355,7 +355,7 @@ test.concurrent.each(sizes.slice(0, 3))(
 );
 
 test.concurrent.each([wide, { width: 390, height: 844 }])(
-  "five seconds after a press nothing moves, nothing is drawn, and nothing of the move is left, on %o",
+  "every move ends within five seconds of the press, and then nothing is drawn and nothing of it is left, on %o",
   async (viewport) => {
     const ends: string[][] = [];
     for (const reducedMotion of ["no-preference", "reduce"] as const)
@@ -369,12 +369,29 @@ test.concurrent.each([wide, { width: 390, height: 844 }])(
             );
           const pages: string[] = [];
           for (const name of journey.slice(0, 5)) {
-            await go(page, name);
-            await page.waitForTimeout(reducedMotion === "reduce" ? 100 : 5000);
+            const { at } = await go(page, name);
+            await page.waitForTimeout(300);
+            // By the browser's own clock, however slowly this machine draws.
+            const last = await page.evaluate(() =>
+              Math.max(
+                0,
+                ...document
+                  .getAnimations()
+                  .map(
+                    ({ startTime, effect }) =>
+                      Number(startTime) +
+                      Number(effect?.getComputedTiming().endTime),
+                  ),
+              ),
+            );
+            expect([name, last - at < 5000]).toEqual([name, true]);
+            await page.waitForFunction(
+              () => document.getAnimations().length === 0,
+            );
+            await page.waitForTimeout(400);
             const before = await work();
             await page.waitForTimeout(400);
             expect([name, await work()]).toEqual([name, before]);
-            expect([name, ...(await moves(page))]).toEqual([name]);
             pages.push(
               await page
                 .locator("#app")
