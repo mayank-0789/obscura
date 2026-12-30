@@ -163,23 +163,28 @@ function glide(
   if (typeof to === "number") style.setProperty("--end", align(origin));
 }
 
-function useMove(to: View, listThere: boolean) {
+/** Moves that have been drawn once. What comes later is late. */
+const begun = new WeakSet<object>();
+const Moving = createContext<Move>(undefined);
+
+/** False while a part that came in the middle of a move has to wait for its end. */
+export function useArrived() {
+  const move = useContext(Moving);
+  const [late, setLate] = useState(() => move !== undefined && begun.has(move));
+  if (late && move === undefined) setLate(false);
+  return !late;
+}
+
+function useMove(to: View) {
   const [house, setHouse] = useState<HTMLDivElement | null>(null);
-  const [{ view, move }, setState] = useState<{
-    view: View;
-    move?: (NonNullable<Move> & { listThere: boolean }) | undefined;
-  }>({
+  const [{ view, move }, setState] = useState<{ view: View; move?: Move }>({
     view: to,
   });
-  if (view !== to) {
-    const next = capture(house, view, to, move?.index);
-    setState({
-      view: to,
-      move: next === undefined ? undefined : { ...next, listThere },
-    });
-  }
+  if (view !== to)
+    setState({ view: to, move: capture(house, view, to, move?.index) });
   useLayoutEffect(() => {
     if (house === null || move === undefined) return;
+    begun.add(move);
     let replaced = false;
     const finish = () => {
       if (!replaced) setState({ view });
@@ -221,13 +226,11 @@ export function House({
 }) {
   const ready = useRef(false);
   const view = place === "room" ? (paying ?? place) : place;
-  const listThere = people != null && people !== false;
-  const { setHouse, move } = useMove(view, listThere);
+  const { setHouse, move } = useMove(view);
   useLayoutEffect(() => {
     ready.current = true;
   }, []);
-  // A list that comes late waits until the move is over.
-  const list = view === "room" && move?.listThere !== false && people;
+  const list = view === "room" && people;
   const pictures =
     move?.from === "room" && move.files.length > 0
       ? move.files
@@ -283,7 +286,7 @@ export function House({
         <main className="words">
           <Mounted value={ready}>{children}</Mounted>
         </main>
-        {list}
+        <Moving value={move}>{list}</Moving>
         {pictures.length > 0 && (
           <div className="away" inert aria-hidden="true">
             {pictures.map((file, i) => (

@@ -32,11 +32,28 @@ const lists = {
   ],
 };
 
+/** Loads its list by itself, as a screen might. */
+function Loading({ pay }: { pay: (person: number) => void }) {
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setLoaded(true), 300);
+    return () => clearTimeout(timer);
+  }, []);
+  if (!loaded) return null;
+  return (
+    <People
+      title="Pay someone"
+      people={[{ id: "Maya", name: "Maya", onPress: () => pay(0) }]}
+      onNew={() => pay(-1)}
+    />
+  );
+}
+
 function Moving() {
   const [where, setWhere] = useState<Where>("Street");
-  const [list, setList] = useState<keyof typeof lists | "missing" | "late">(
-    "many",
-  );
+  const [list, setList] = useState<
+    keyof typeof lists | "missing" | "late" | "loading"
+  >("many");
   const [landed, setLanded] = useState(false);
   useEffect(() => {
     if (list !== "late" || where !== "Room") return undefined;
@@ -55,7 +72,10 @@ function Moving() {
       people={
         where === "Room" &&
         list !== "missing" &&
-        list !== "late" && (
+        list !== "late" &&
+        (list === "loading" ? (
+          <Loading pay={pay} />
+        ) : (
           <People
             title="Pay someone"
             people={lists[list].map((name, person) => ({
@@ -65,7 +85,7 @@ function Moving() {
             }))}
             onNew={() => pay(-1)}
           />
-        )
+        ))
       }
     >
       <Title>{where === "Paying" ? `Paying ${index.toString()}` : where}</Title>
@@ -91,6 +111,7 @@ function Moving() {
         <Link onPress={() => setList("long")}>Long</Link>
         <Link onPress={() => setList("crowd")}>Crowd</Link>
         <Link onPress={() => setList("late")}>Late</Link>
+        <Link onPress={() => setList("loading")}>Loading</Link>
       </Actions>
       <Say>{list}</Say>
     </House>

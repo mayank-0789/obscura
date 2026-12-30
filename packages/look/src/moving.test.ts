@@ -727,9 +727,14 @@ test("everything that isn't one of the five moves is a straight cut", async () =
   expect(wrong).toEqual([]);
 });
 
-test.each([wide, { width: 390, height: 844 }])(
-  "a list that arrives in the middle of a move waits until it's over, and a press on it half a second more, on %o",
-  async (viewport) => {
+test.concurrent.each([
+  ["Late", 1440, 900],
+  ["Loading", 1440, 900],
+  ["Late", 390, 844],
+  ["Loading", 390, 844],
+] as const)(
+  "a list that arrives in the middle of a move waits until it's over, and a press on it half a second more: %s, %i x %i",
+  async (kind, width, height) => {
     await visit(
       async (page) => {
         const list = page.locator("nav");
@@ -739,8 +744,8 @@ test.each([wide, { width: 390, height: 844 }])(
             await go(page, from);
           }
           await page.waitForTimeout(1300);
-          await click(page, "Late");
-          await page.getByText("late", { exact: true }).waitFor();
+          await click(page, kind);
+          await page.getByText(kind.toLowerCase(), { exact: true }).waitFor();
           await page.waitForTimeout(600);
           const appears = page.evaluate(
             async () =>
@@ -754,7 +759,7 @@ test.each([wide, { width: 390, height: 844 }])(
               }),
           );
           await go(page, "To room");
-          await page.getByText("many", { exact: true }).waitFor();
+          await page.waitForTimeout(450);
           expect([from, await list.count()]).toEqual([from, 0]);
           await list.waitFor();
           const left = (await moves(page)).filter((node) => node !== "<i></i>");
@@ -764,7 +769,7 @@ test.each([wide, { width: 390, height: 844 }])(
           await go(page, "To street");
         }
       },
-      { viewport },
+      { viewport: { width, height } },
       every,
     );
   },

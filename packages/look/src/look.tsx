@@ -9,7 +9,14 @@ import {
   useRef,
 } from "react";
 import { createRoot } from "react-dom/client";
-import { type Parts, TheirText, useWords, windowAt, Words } from "./house.tsx";
+import {
+  type Parts,
+  TheirText,
+  useArrived,
+  useWords,
+  windowAt,
+  Words,
+} from "./house.tsx";
 import { Dollars, LineAmount } from "./money.tsx";
 import "./look.css";
 
@@ -321,6 +328,7 @@ export function People({
   people: readonly Person[];
   onNew: () => void;
 }) {
+  if (!useArrived()) return null;
   return (
     <nav className="people" aria-label={title}>
       <h2>
