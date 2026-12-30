@@ -18,7 +18,7 @@ type Room = Readonly<{
 export type Payment = Pick<U.Quote, "order" | "leaves" | "arrives"> &
   Readonly<{
     id: U.PaymentId;
-    /** Last slot the history covered before sending. */
+    /** Last slot in which an arrival can't be this one: before sending, or known by then. */
     since: bigint;
     /** Last slot in which it can land, or null while unknown. */
     landBy: bigint | null;
@@ -442,7 +442,7 @@ function createPayments(umbra: U.Umbra, room: Room, token: string) {
     return offer;
   }
 
-  async function apply(id: U.PaymentId, result: U.Result, sent: bigint) {
+  async function apply(id: U.PaymentId, result: U.Result) {
     if (result.state === "untouched") floor = undefined;
     if (result.state === "moved" && claimed(list).has(result.transaction))
       return unanswered;
@@ -455,7 +455,7 @@ function createPayments(umbra: U.Umbra, room: Room, token: string) {
       await save(list.with(i, { ...p, state: "paid", transaction }));
     } else if (result.state === "pending" && result.landBy !== null) {
       const { landBy } = result;
-      if (p.landBy === null ? landBy >= sent : landBy > p.landBy)
+      if (landBy > (p.landBy ?? p.since))
         await save(list.with(i, { ...p, landBy }));
     }
     return result;
@@ -486,7 +486,7 @@ function createPayments(umbra: U.Umbra, room: Room, token: string) {
     }
     const id = crypto.randomUUID();
     const { leaves, arrives, landBy } = quote;
-    const since = state.behind ? slot : through;
+    const since = through < slot ? slot - 1n : slot;
     const terms = { order, leaves, arrives, landBy, since };
     const entry: Payment = { ...terms, id, state: "open", notes: null };
     const required = !seen.unsaved;
@@ -497,9 +497,9 @@ function createPayments(umbra: U.Umbra, room: Room, token: string) {
     offers.delete(offer);
     const pending = response(() => umbra.pay(quote, id, text));
     const result = await wait(pending, () => null, 120_000);
-    if (result !== null) return apply(id, result, slot);
+    if (result !== null) return apply(id, result);
     void pending.then((late) =>
-      late === null ? undefined : run(() => apply(id, late, slot), unanswered),
+      late === null ? undefined : run(() => apply(id, late), unanswered),
     );
     return unanswered;
   }

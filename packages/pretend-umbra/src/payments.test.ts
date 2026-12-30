@@ -639,6 +639,20 @@ describe("paying", () => {
     },
   );
 
+  test("a last moment only ever moves later", async () => {
+    for (const later of [-1n, 1n]) {
+      const { enter, order, see } = await desk({ landBy: "before" });
+      const { list } = enter();
+      const offer = await offered(list, order("deposit"));
+      const quoted = offer.quote.landBy;
+      if (quoted === null) throw new Error("no last moment");
+      const landBy = quoted + later;
+      see.pay = async () => ({ state: "pending", landBy });
+      await list.pay(offer);
+      expect(only(list).landBy).toBe(later > 0n ? landBy : quoted);
+    }
+  });
+
   test("an offer is good for one payment", async () => {
     const { enter, order, see, sent } = await desk();
     const { list } = enter();
@@ -1310,6 +1324,49 @@ describe("what counts as arrived", () => {
     const again = enter().list;
     await again.settle();
     expect(states(again)).toEqual(["paid"]);
+  });
+
+  test("an equal deposit from elsewhere counts from the slot of sending, if the history hadn't shown it", async () => {
+    // How far the history lags, where the other one lands, and what follows.
+    for (const [behind, before, state] of [
+      [2n, 1n, "not-paid"],
+      [2n, 0n, "paid"],
+      [0n, 0n, "not-paid"],
+    ] as const) {
+      const { enter, order, world, see, slot, me } = await desk({
+        landBy: "before",
+      });
+      const { list } = enter();
+      await list.settle();
+      await world.wait(2n);
+      await world.set({ behind });
+      const start = await slot();
+      const come = {
+        direction: "in",
+        wallet: me.wallet,
+        token: "usdc",
+        units: 1_000000n,
+      } as const;
+      const elsewhere = { ...landing, slot: start - before, public: come };
+      see.account = (view) => ({
+        ...view,
+        payments: [],
+        history: [
+          ...(view.through >= elsewhere.slot ? [elsewhere] : []),
+          ...view.history,
+        ],
+      });
+      await world.next(lost);
+      await pay(list, order("deposit"));
+      await world.set({ behind: 0n });
+      await world.wait(50_000n);
+      await list.settle();
+      expect([behind, before, ...(states(list) ?? [])]).toEqual([
+        behind,
+        before,
+        state,
+      ]);
+    }
   });
 
   test("on the way out with a silent history, an older equal withdrawal casts no doubt", async () => {
