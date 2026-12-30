@@ -46,7 +46,6 @@ body {
 #app > p {
   padding: 2rem 5vw;
   max-width: 32em;
-  animation: opening 5s step-end;
 }
 @keyframes opening {
   from {
@@ -69,6 +68,12 @@ body {
   --paper: color-mix(in srgb, var(--linen) 93%, var(--dim));
 }
 .place {
+  isolation: isolate;
+  overflow-x: clip;
+  --columns: 3;
+  --column: calc(214 * var(--u));
+  --gap: calc(48 * var(--u));
+  --right: calc(38 * var(--u));
   direction: ltr;
   text-align: left;
   color: var(--text);
@@ -466,7 +471,14 @@ rect {
     transform: scaleX(3.4) translateX(-1px);
   }
 }
-@media (prefers-reduced-motion: no-preference) {
+.button,
+.scene * {
+  transition: none;
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  #app > p {
+    animation: opening 5s step-end;
+  }
   .button {
     transition:
       transform 0.18s var(--out),
@@ -482,35 +494,169 @@ rect {
 .scene {
   position: fixed;
   inset: 0;
-  z-index: -1;
+  z-index: -3;
   overflow: hidden;
-  background: var(--night) url(./pictures/wall.avif) 0 0 / cover;
+  container-type: size;
+  --mine-w: calc(56cqw + 260 * var(--u));
+  --mine-h: max(1130 * var(--u), 100cqh + 270 * var(--u));
+  --glass-w: calc(var(--mine-w) - 93 * var(--u));
+  --tall: calc(1.857 * var(--column));
+  --far-x: calc(
+    100cqw - var(--right) - var(--columns) * var(--column) -
+      (var(--columns) - 1) * var(--gap) + 260 * var(--u)
+  );
+  --far-y: calc(100cqh - var(--tall) + 28 * var(--u));
 }
-.scene > div {
+.scene.near {
+  z-index: -1;
+  pointer-events: none;
+}
+:where(.scene) > div,
+:is(.wallpaper, .mine) :is(i, div) {
   position: absolute;
-  visibility: hidden;
-}
-.room > .scene {
-  background-size: 134vw 134vh;
-}
-.room > .scene > .room {
-  visibility: visible;
-}
-.scene .room {
   inset: 0;
-  background: var(--paper);
-  border-image: url(./pictures/room.avif) 0 239 0 0 fill / 0 stretch;
+}
+.mine {
+  inset: calc(-120 * var(--u)) auto auto calc(-260 * var(--u));
+  width: var(--mine-w);
+  height: var(--mine-h);
+  transform-origin: 0 0;
+  --frame: calc(39.7 * var(--u)) calc(44.6 * var(--u)) calc(68.2 * var(--u))
+    calc(48.4 * var(--u));
+}
+.wallpaper {
+  transform-origin: 40% 55%;
+  background: url(./pictures/wall.avif) 0 0 / cover;
+}
+.wallpaper i {
+  inset: -2%;
+  background: url(./pictures/shade.avif) 0 0 / cover;
+}
+.frame,
+.bars {
+  background: url(./pictures/bars.avif) 0 0 / 100% 100%;
+}
+.frame,
+.shell {
+  clip-path: inset(0);
+}
+.bars {
+  --at: 0.55;
+  clip-path: inset(6% 13% 12% 13%);
+}
+.pane {
+  --at: 0.58;
+  --for: 0.21;
+  transform-origin: calc(48.4 * var(--u)) calc(39.7 * var(--u));
+}
+.shell {
+  border: solid transparent;
+  border-width: var(--frame);
+  border-image: url(./pictures/shell.avif) 64 72 110 78 fill;
+  background: color-mix(in srgb, var(--linen) 93%, var(--dim)) padding-box;
+}
+.mine .glass {
+  inset: var(--frame);
+  overflow: hidden;
+}
+.light {
+  --at: 0.49;
+  --for: 0.18;
+  background: color-mix(in srgb, var(--lamp) 45%, var(--linen));
+}
+.left {
+  --part: 0.647;
+  --edge: 0%;
+  scale: -1 1;
+}
+.mine .half {
+  --at: 0.3;
+  --for: 0.58;
+  --ease: cubic-bezier(0.8, 0, 0.18, 1);
+  inset: 0 calc(-13.6 * var(--u)) 0 auto;
+  width: calc(170 * var(--u));
+  transform-origin: 100% 0;
+}
+.half i:first-child {
+  background: url(./pictures/curtain.avif) 0 0 / 100% 100%;
+  transform-origin: 100% 0;
+}
+.mine .half i:last-child {
+  --at: 0.47;
+  --for: 0.15;
+  left: 8.4%;
+  background: url(./pictures/cloth.avif) var(--edge, 100%) 0 / 200% 100%;
+}
+.place.street {
+  & .mine {
+    transform: translate(var(--far-x), var(--far-y))
+      scale(
+        calc(var(--column) / var(--mine-w)),
+        calc(var(--tall) / var(--mine-h))
+      );
+  }
+  & .pane {
+    transform: translate(
+        calc(13.83% - 48.4 * var(--u)),
+        calc(6.89% - 39.7 * var(--u))
+      )
+      scale(
+        calc(0.7256 * var(--mine-w) / var(--glass-w)),
+        calc(0.8071 * var(--mine-h) / (var(--mine-h) - 108 * var(--u)))
+      );
+  }
+  & .half {
+    --closed: calc(var(--part, 0.337) * var(--glass-w) + 13.6 * var(--u));
+    transform: scaleX(calc(var(--closed) / (155.6 * var(--u))));
+  }
+}
+.street .shell {
+  clip-path: inset(var(--frame));
+}
+.place:not(.street) {
+  & .frame {
+    clip-path: inset(50%);
+  }
+  & .street {
+    visibility: hidden;
+    opacity: 0;
+    transform-origin: 0 calc(var(--tall) + 104 * var(--u));
+    transform: translate(calc(-1 * var(--far-x)), calc(-1 * var(--far-y)))
+      scale(calc(var(--mine-w) / var(--column)));
+  }
+  & :is(.light, .bars, .half i:last-child) {
+    opacity: 0;
+  }
+}
+.place.room .wallpaper {
+  transform: scale(1.34);
+}
+.door .wallpaper {
+  transform: translateY(-15%) scale(1.34);
+}
+.door .mine {
+  transform: translateY(-100%);
+}
+.place:not(.door) .scene .door {
+  transform: translateY(106%);
+}
+@media not all and (min-width: 60rem) and (min-height: 34rem) {
+  .scene {
+    --mine-w: calc(100cqw + 640 * var(--u));
+  }
+  .scene .street {
+    visibility: hidden;
+  }
+  .place.street .mine {
+    opacity: 0;
+  }
 }
 .scene .door {
-  inset: 0;
   background:
     radial-gradient(ellipse 75% 20% at bottom left, var(--night), transparent),
     url(./pictures/door.avif) 79% 100% / cover;
   mask-image: linear-gradient(transparent, var(--night) 5.5%);
   opacity: 0.18;
-}
-.door > .scene > .door {
-  visibility: visible;
 }
 [data-window] {
   aspect-ratio: 1/1.857;
@@ -537,38 +683,29 @@ rect {
 [data-window="off"] {
   background-image: url(./pictures/off.avif);
 }
-[data-window="you"] {
-  background-image: url(./pictures/you.avif);
-}
-.place.street {
-  --columns: 3;
-  --column: calc(214 * var(--u));
-  --gap: calc(48 * var(--u));
-  --right: calc(38 * var(--u));
-}
 .scene .street {
-  right: var(--right);
-  bottom: calc(92 * var(--u));
+  inset: auto var(--right) calc(92 * var(--u)) auto;
   display: grid;
   grid-template-columns: repeat(var(--columns), var(--column));
   gap: calc(104 * var(--u)) var(--gap);
 }
-.scene i {
-  filter: drop-shadow(0 0 calc(26 * var(--u)) var(--glow));
-}
-.street i:not(:nth-child(4)) {
+.scene .street i {
   filter: brightness(0.72) drop-shadow(0 0 calc(26 * var(--u)) var(--glow));
 }
-.street i:nth-child(3) {
+.scene .street i:nth-child(3) {
   filter: none;
 }
-.scene .room i {
+.away {
   position: fixed;
-  visibility: hidden;
+  aspect-ratio: 1/1.857;
+  contain: size;
+  grid-template: var(--layout, 1fr / 1fr);
   right: 22vw;
   translate: 50%;
   bottom: calc(min(13rem, 20vh) + 3.5rem);
   width: min(284 * var(--u), 28vh);
+  color: var(--linen);
+  z-index: -2;
 }
 .top {
   padding: 1.5rem 5vw 0;
@@ -620,13 +757,17 @@ rect {
   font-weight: 600;
   line-height: 1.2;
 }
-.window i {
+.cell {
+  display: grid;
+}
+.away,
+.cell i {
   display: none;
 }
 .window:hover {
   text-underline-offset: 0.25em;
 }
-.plus::after {
+:is(.cell, .away) [data-window="off"]::after {
   content: "";
   position: absolute;
   left: 50%;
@@ -639,15 +780,6 @@ rect {
     linear-gradient(currentColor, currentColor) 50%/2px 100% no-repeat;
 }
 @media (min-width: 60rem) and (min-height: 34rem) {
-  .street > .scene > .street,
-  .room > .scene > .room i {
-    visibility: visible;
-  }
-  .scene .room {
-    right: calc(44vw + 26 * var(--u));
-    border-image-width: 0 calc(177 * var(--u)) 0 0;
-    box-shadow: calc(4 * var(--u)) 0 calc(10 * var(--u)) var(--ink);
-  }
   @media (aspect-ratio > 1/1) {
     .scene .door {
       opacity: 1;
@@ -667,6 +799,7 @@ rect {
     padding-top: clamp(0rem, 4vh, 3rem);
   }
   .room .people {
+    z-index: -2;
     --text: var(--linen);
     --main: var(--lamp);
     position: sticky;
@@ -678,24 +811,48 @@ rect {
     padding: min(5.8rem, 10vh) 2.6vw 0 0;
     color: var(--text);
   }
+  .away {
+    display: grid;
+  }
+  .grid,
+  .away {
+    gap: min(3.2rem, 5vh) 1.5vw;
+  }
   .grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: min(3.2rem, 5vh) 1.5vw;
     margin-top: min(2rem, 3vh);
   }
+  .cell {
+    grid-template-rows: auto 1fr;
+    row-gap: 0.6rem;
+  }
+  .cell > * {
+    grid-area: 1 / 1;
+  }
+  .away i:only-child {
+    width: 100%;
+  }
   .window {
+    grid-row-end: 3;
+    grid-template-rows: subgrid;
     justify-items: center;
-    align-content: start;
     border: 0;
     border-radius: 0.5rem;
     font-stretch: 86%;
   }
+  .window > * {
+    grid-row: 2;
+  }
   .people h2 {
     margin-left: 0.6vw;
   }
-  .window i {
+  .cell i,
+  .away i {
+    align-self: start;
     display: block;
     position: relative;
+    justify-self: center;
+    pointer-events: none;
     width: min(100%, 16.2vh);
   }
   .place.wall {
@@ -725,11 +882,12 @@ rect {
     width: min(44vw, 38rem);
   }
   @media (max-width: 80rem), (max-aspect-ratio: 4/3) {
-    .place.street {
+    .place {
       --columns: 2;
     }
-    .scene .street i:nth-child(3n + 1) {
+    .scene .street i:is(:first-child, :last-child) {
       position: absolute;
+      visibility: hidden;
     }
   }
 }
@@ -781,10 +939,11 @@ rect {
   }
 }
 @media (forced-colors: active) {
-  .scene {
+  .scene,
+  .away {
     opacity: 0;
   }
-  .window i {
+  .cell i {
     display: none;
   }
   h1,
@@ -796,5 +955,123 @@ rect {
   }
   .place button {
     border: 1px solid currentColor;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .wallpaper i {
+    animation: shade 4.8s ease-in-out;
+  }
+  @keyframes shade {
+    22% {
+      translate: 1.1% 0.5%;
+    }
+    52% {
+      translate: -0.8% -0.3%;
+    }
+    78% {
+      translate: 0.35% 0.1%;
+    }
+  }
+  .moving {
+    --time: 1.15s;
+    --words: 0.57;
+    --glide: cubic-bezier(0.65, 0, 0.35, 1);
+    &.from-street {
+      --time: 1.7s;
+      --words: 0.735;
+    }
+    &.door {
+      --words: 0.66;
+      --end: translateY(-130vh) var(--start);
+    }
+    &:is(.paying, .from-paying) {
+      --time: 0.9s;
+    }
+    & :is(.wallpaper, .mine, .door, .street) {
+      transition:
+        transform var(--time) var(--glide),
+        opacity 0.7s ease-in-out,
+        visibility 0.7s;
+    }
+    & :is(.half, .half i:last-child, .pane, .light, .bars) {
+      transition: calc(var(--for, 0.058) * var(--time))
+        var(--ease, var(--glide)) calc(var(--at) * var(--time));
+      transition-property: transform, opacity;
+    }
+    & :is(.frame, .shell) {
+      transition: clip-path 0s 1.15s;
+    }
+  }
+  .place:not(.room) .half i:first-child {
+    transform: skewX(0.3deg);
+  }
+  .moving.door .half i:first-child {
+    transition: transform var(--time);
+  }
+  .paying .half i:first-child {
+    transition: transform 0s;
+  }
+  .room:not(.paying) .half i:first-child {
+    transition: transform 3.2s calc(var(--time, 1.15s) - 0.45s)
+      linear(0, 0.05, 0.4, 0.95, 1.33, 1.44, 1.35, 1.17, 1.04, 0.98, 0.98, 1);
+  }
+  [data-fade]:not(.paying, .from-paying) > .top,
+  [data-fade] .words,
+  [data-fade] .people :is(h2, button) {
+    animation: fade 0.5s var(--out) calc(var(--words) * var(--time)) backwards;
+  }
+  :is(.paying, .from-paying) .words {
+    --words: 0;
+  }
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+  }
+  @media (min-width: 60rem) and (min-height: 34rem) {
+    .moving.door {
+      --words: 0.5;
+    }
+    .moving.door .top {
+      --words: 0.7;
+    }
+    .moving.room {
+      overflow: clip;
+      min-height: 100dvh;
+    }
+    [data-fade] > :is(.people, .away) {
+      transform-origin: var(--origin);
+      transform: var(--end, none);
+      animation: glide var(--time) var(--glide);
+    }
+    .moving:not([data-fade]) :is(.people, .away) i:not([data-chosen]) {
+      opacity: var(--others, 1);
+    }
+    [data-fade] :is(.people, .away) i:not([data-chosen]) {
+      transition: opacity var(--time) var(--glide);
+    }
+    [data-fade].paying .away i:not([data-chosen]) {
+      opacity: 0;
+    }
+    [data-fade].from-street > :is(.people, .away) {
+      --start: translateX(calc(54 * var(--u)));
+      --opacity: 0;
+      animation: glide 0.85s var(--glide) 0.85s backwards;
+    }
+    @keyframes glide {
+      from {
+        transform: var(--start, translateY(-130vh));
+        opacity: var(--opacity, 1);
+      }
+    }
+  }
+  @media not all and (min-width: 60rem) and (min-height: 34rem) {
+    .moving:is(.paying, .from-paying) {
+      --time: initial;
+    }
+    .moving .people {
+      --words: 0.78;
+    }
   }
 }

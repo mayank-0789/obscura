@@ -44,7 +44,11 @@ async function visit(
   options: BrowserContextOptions = {},
   prepare?: (page: Page) => Promise<unknown>,
 ) {
-  const context = await browser.newContext({ viewport: wide, ...options });
+  const context = await browser.newContext({
+    viewport: wide,
+    reducedMotion: "reduce",
+    ...options,
+  });
   const page = await context.newPage();
   const complaints: string[] = [];
   const requests: string[] = [];
@@ -166,7 +170,7 @@ test("every picture loads at the start and moving around asks the host for nothi
     }
     expect(new Set(lists.map(String)).size).toBe(1);
     const pictures = site.files.filter((file) => file.endsWith(".avif"));
-    expect(pictures).toHaveLength(9);
+    expect(pictures).toHaveLength(12);
     for (const file of pictures)
       expect(lists[0]).toContain(new URL(file, site.url).href);
   }
@@ -433,8 +437,8 @@ test("everyone has a lit window, and the last one is dark", async () => {
       "Corner Café",
       "Someone new",
     ]);
-    const pictures = await people
-      .locator("i")
+    const pictures = await page
+      .locator("nav i")
       .evaluateAll((nodes) =>
         nodes.map((node) => getComputedStyle(node).backgroundImage),
       );
@@ -767,27 +771,24 @@ test.concurrent.each([
 );
 
 const lasts = (page: Page) =>
-  page.evaluate(() =>
-    document
-      .getAnimations()
-      .map((move) => move.effect?.getComputedTiming().endTime),
-  );
+  page
+    .locator("output")
+    .evaluate((status) =>
+      status
+        .getAnimations({ subtree: true })
+        .map((move) => move.effect?.getComputedTiming().endTime),
+    );
 
 test("the waiting sign moves for at most five seconds and never with reduced motion", async () => {
   await visit(async (page) => {
     await places.waiting(page);
+    expect(await lasts(page)).toEqual([]);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
     const [ends, ...more] = await lasts(page);
     expect(ends).toBeGreaterThan(1000);
     expect(ends).toBeLessThanOrEqual(5000);
     expect(more).toEqual([]);
   });
-  await visit(
-    async (page) => {
-      await places.waiting(page);
-      expect(await lasts(page)).toEqual([]);
-    },
-    { reducedMotion: "reduce" },
-  );
 });
 
 test("a translated page still says when a payment has arrived", async () => {
@@ -900,6 +901,7 @@ test("nothing typed is left in the browser's files or comes back", async () => {
     const context = await chromium.launchPersistentContext(folder.path, {
       channel: "chromium",
       viewport: wide,
+      reducedMotion: "reduce",
     });
     const page = await context.newPage();
     await page.clock.install();

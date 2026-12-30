@@ -97,34 +97,166 @@ const Mounted = createContext({ current: false });
 type Part = ReactElement | false | null | undefined;
 export type Parts = Part | readonly Part[];
 
+type Place = "street" | "room" | "door";
+type View = Place | number;
+
+export function windowAt(index: number) {
+  const lit = "abcde";
+  return index < 0 ? "off" : lit[index % lit.length];
+}
+
+function windows(house: HTMLElement, index: number) {
+  const list = house.querySelector(".people, .away");
+  const pictures = Array.from(list?.querySelectorAll("i") ?? []);
+  return { list, pictures, focus: pictures.at(index) ?? pictures[0] };
+}
+
+function capture(house: HTMLElement, from: View, to: View, chosen = 0) {
+  const target = from === "room" ? to : from;
+  const index = typeof target === "number" ? target : chosen;
+  const { pictures, focus } = windows(house, index);
+  const other = pictures.find((node) => node !== focus);
+  const grid = house.querySelector(".grid");
+  const tracks = grid === null ? null : getComputedStyle(grid);
+  const opacity = typeof from === "number" ? "0" : "1";
+  return {
+    from,
+    index,
+    files: pictures.map((node) => node.dataset["window"]),
+    layout:
+      tracks === null
+        ? ""
+        : `${tracks.gridTemplateRows} / ${tracks.gridTemplateColumns}`,
+    box: focus?.getBoundingClientRect(),
+    opacity: other === undefined ? opacity : getComputedStyle(other).opacity,
+  };
+}
+
+type Move = ReturnType<typeof capture>;
+
+function glide(house: HTMLElement, move: Move, to: View) {
+  if (move.from === "street") return undefined;
+  const { list, focus } = windows(house, move.index);
+  if (list === null || focus === undefined) return undefined;
+  const style = house.style;
+  style.setProperty("--layout", move.layout);
+  style.setProperty("--others", move.opacity);
+  focus.toggleAttribute("data-chosen", true);
+  const { x, y, width } = focus.getBoundingClientRect();
+  if (width === 0) return focus;
+  const origin = list.getBoundingClientRect();
+  const align = (r: DOMRect) =>
+    `translate(${r.x - x}px, ${r.y - y}px) scale(${r.width / width})`;
+  style.setProperty("--origin", `${x - origin.x}px ${y - origin.y}px`);
+  if (move.box !== undefined) style.setProperty("--start", align(move.box));
+  if (typeof to === "number") style.setProperty("--end", align(origin));
+  return focus;
+}
+
+function useMove(to: View) {
+  const [house, setHouse] = useState<HTMLDivElement | null>(null);
+  const [{ view, move }, setState] = useState<{ view: View; move?: Move }>({
+    view: to,
+  });
+  if (view !== to) {
+    const moves = to === "room" || (view === "room" && to !== "street");
+    setState(
+      moves && house !== null
+        ? { view: to, move: capture(house, view, to, move?.index) }
+        : { view: to },
+    );
+  }
+  useLayoutEffect(() => {
+    if (house === null || move === undefined) return;
+    let replaced = false;
+    const finish = () => {
+      if (!replaced) setState({ view });
+    };
+    if (getComputedStyle(house).getPropertyValue("--time") === "")
+      return finish();
+    const focus = glide(house, move, view);
+    house.toggleAttribute("data-fade", true);
+    const parts = house.querySelectorAll(
+      ".mine, .words, .top, .people, .people h2, .away",
+    );
+    const moves = [...parts].flatMap((part) => part.getAnimations());
+    void Promise.allSettled(moves.map((one) => one.finished)).then(finish);
+    return () => {
+      replaced = true;
+      house.removeAttribute("data-fade");
+      house.removeAttribute("style");
+      focus?.removeAttribute("data-chosen");
+    };
+  }, [move, view, house]);
+  return { setHouse, move };
+}
+
 export function House({
   place,
+  paying,
   hideAmounts = false,
   people,
   children,
 }: {
-  place: "street" | "room" | "door";
+  place: Place;
+  /** Index in the room's list, or -1 for someone new. */
+  paying?: number | undefined;
   hideAmounts?: boolean;
   people?: Parts;
   children: Parts;
 }) {
   const ready = useRef(false);
+  const view = place === "room" ? (paying ?? place) : place;
+  const { setHouse, move } = useMove(view);
   useLayoutEffect(() => {
     ready.current = true;
   }, []);
+  const list = view === "room" && people;
+  const pictures =
+    move?.from === "room" && move.files.length > 0
+      ? move.files
+      : place === "room" && (list == null || list === false)
+        ? [windowAt(paying ?? 0)]
+        : [];
+  const classes = ["place", place, place === "room" ? "paper" : "wall"];
+  if (typeof view === "number") classes.push("paying");
+  if (move !== undefined) {
+    const from = typeof move.from === "number" ? "paying" : move.from;
+    classes.push("moving", `from-${from}`);
+  }
   return (
     <HideAmounts value={hideAmounts}>
-      <div className={`place ${place} ${place === "room" ? "paper" : "wall"}`}>
+      <div ref={setHouse} className={classes.join(" ")}>
         <div className="scene" aria-hidden="true">
+          <div className="wallpaper">
+            <i />
+          </div>
+          <div className="door" />
           <div className="street">
             {["a", "b", "off", "you", "e", "c"].map((picture) => (
               <i key={picture} data-window={picture} />
             ))}
           </div>
-          <div className="room">
-            {(people == null || people === false) && <i data-window="a" />}
+        </div>
+        <div className="scene near" aria-hidden="true">
+          <div className="mine">
+            <i className="frame" />
+            <div className="pane">
+              <i className="shell" />
+              <div className="glass">
+                <i className="light" />
+                {["left", "right"].map((side) => (
+                  <div key={side} className={side}>
+                    <div className="half">
+                      <i />
+                      <i />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <i className="bars" />
           </div>
-          <div className="door" />
         </div>
         <header className="top">
           <span className="logo">
@@ -135,7 +267,14 @@ export function House({
         <main className="words">
           <Mounted value={ready}>{children}</Mounted>
         </main>
-        {people}
+        {list}
+        {pictures.length > 0 && (
+          <div className="away" inert aria-hidden="true">
+            {pictures.map((file, i) => (
+              <i key={i} data-window={file} />
+            ))}
+          </div>
+        )}
       </div>
     </HideAmounts>
   );

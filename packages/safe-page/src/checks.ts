@@ -38,6 +38,48 @@ export async function atEverySize(page: Page): Promise<string[]> {
   return wrong;
 }
 
+/** Stops every movement at this moment, in milliseconds from its start. */
+export async function hold(page: Page, moment: number): Promise<void> {
+  await page.evaluate(async (time) => {
+    for (const move of document.getAnimations()) {
+      move.pause();
+      move.currentTime = time;
+    }
+    // Large pictures need a moment until they're drawn in their new place.
+    await new Promise((resolve) => {
+      setTimeout(resolve, 100);
+    });
+  }, moment);
+}
+
+/** Checks the page at each of these moments of the move that has just begun. Words may come late or glide in from outside, but must be there at the last one. */
+export async function whileMoving(
+  page: Page,
+  moments: readonly number[],
+): Promise<string[]> {
+  const wrong: string[] = [];
+  for (const moment of moments) {
+    await hold(page, moment);
+    const found = [
+      ...(await readable(page, [], "allow")),
+      ...(await page.evaluate(() => {
+        const { scrollWidth, clientWidth } = document.documentElement;
+        return scrollWidth > clientWidth ? ["wider than the window"] : [];
+      })),
+    ];
+    wrong.push(
+      ...found
+        .filter(
+          (what) =>
+            moment === moments.at(-1) ||
+            !(what === "no words found" || what.endsWith(": never seen")),
+        )
+        .map((what) => `${moment.toString()} ms ${what}`),
+    );
+  }
+  return wrong;
+}
+
 export async function withoutPictures(page: Page): Promise<string[]> {
   const first = await readable(page);
   await page.setViewportSize(narrow);
