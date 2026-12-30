@@ -83,46 +83,65 @@ document.addEventListener(
   },
   true,
 );
-for (const [type, more] of [
-  ["animationend", 0],
-  ["animationcancel", half],
-] as const)
-  document.addEventListener(type, ({ animationName, timeStamp }) => {
-    if (animationName === "fade") wait(timeStamp + more);
-  });
 
-/** While words fade in, no button among them or around them counts. */
-function fading(button: Element) {
-  return document
-    .getAnimations()
-    .some(
-      (move) =>
-        move instanceof CSSAnimation &&
-        move.animationName === "fade" &&
-        move.effect instanceof KeyframeEffect &&
-        move.effect.target !== null &&
-        (move.effect.target.contains(button) ||
-          button.contains(move.effect.target)),
-    );
+/** When the words of this part have been fading in for half a second. */
+function fadeEnd(part: Element) {
+  return Math.max(
+    0,
+    ...part
+      .getAnimations()
+      .filter(
+        (move) => move instanceof CSSAnimation && move.animationName === "fade",
+      )
+      .map(({ startTime, effect }) =>
+        startTime === null
+          ? Infinity
+          : Number(startTime) + Number(effect?.getComputedTiming().endTime),
+      ),
+  );
+}
+document.addEventListener(
+  "animationend",
+  ({ animationName, target, timeStamp }) => {
+    if (animationName === "fade" && target instanceof Element)
+      wait(Math.min(timeStamp, fadeEnd(target)));
+  },
+);
+document.addEventListener("animationcancel", ({ animationName, timeStamp }) => {
+  if (animationName === "fade") wait(timeStamp + half);
+});
+
+function fading(part: Element | null, at: number): boolean {
+  return (
+    part !== null && (at < fadeEnd(part) || fading(part.parentElement, at))
+  );
 }
 
 function usePress(onPress: () => void) {
   const ready = useRef(0);
+  const down = useRef<number | undefined>(undefined);
   const reset = useCallback(() => {
     ready.current = performance.now() + half;
   }, []);
   const button = {
     ref: useWords<HTMLButtonElement>(reset),
+    onPointerDown(event: MouseEvent) {
+      down.current = event.timeStamp;
+    },
     onKeyDown(event: KeyboardEvent) {
       if (event.repeat) event.preventDefault();
+      else if (event.key === "Enter" || event.key === " ")
+        down.current = event.timeStamp;
     },
     onClick(event: MouseEvent) {
       event.stopPropagation();
-      const { detail, timeStamp, currentTarget } = event;
+      const { detail, currentTarget } = event;
+      const timeStamp = down.current ?? event.timeStamp;
+      down.current = undefined;
       if (
         timeStamp < Math.max(ready.current, notBefore) ||
         (detail > 1 && countedInSeries) ||
-        fading(currentTarget)
+        fading(currentTarget, timeStamp)
       )
         return;
       wait(timeStamp + half);

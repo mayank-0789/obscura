@@ -69,7 +69,6 @@ body {
 }
 .place {
   isolation: isolate;
-  overflow-x: clip;
   --columns: 3;
   --column: calc(214 * var(--u));
   --gap: calc(48 * var(--u));
@@ -475,22 +474,6 @@ rect {
 .scene * {
   transition: none;
 }
-@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  #app > p {
-    animation: opening 5s step-end;
-  }
-  .button {
-    transition:
-      transform 0.18s var(--out),
-      background 0.18s;
-  }
-  .button:active {
-    transform: scale(0.975);
-  }
-  .waiting .slit {
-    animation: peek 1.7s cubic-bezier(0.6, 0, 0.4, 1) 2 alternate;
-  }
-}
 .scene {
   position: fixed;
   inset: 0;
@@ -653,7 +636,7 @@ rect {
 }
 .scene .door {
   background:
-    radial-gradient(ellipse 75% 20% at bottom left, var(--night), transparent),
+    radial-gradient(75% 20cqh at bottom left, var(--night), transparent),
     url(./pictures/door.avif) 79% 100% / cover;
   mask-image: linear-gradient(transparent, var(--night) 5.5%);
   opacity: 0.18;
@@ -750,7 +733,6 @@ rect {
   display: grid;
   justify-items: start;
   align-content: center;
-  min-height: 3.5rem;
   border-top: var(--rule);
   gap: 0.6rem;
   font-size: var(--large);
@@ -759,6 +741,7 @@ rect {
 }
 .cell {
   display: grid;
+  min-height: 3.5rem;
 }
 .away,
 .cell i {
@@ -782,6 +765,8 @@ rect {
 @media (min-width: 60rem) and (min-height: 34rem) {
   @media (aspect-ratio > 1/1) {
     .scene .door {
+      top: auto;
+      height: max(100cqh, 56.25cqw);
       opacity: 1;
       background-position: 100% 100%;
     }
@@ -959,6 +944,20 @@ rect {
 }
 
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  #app > p {
+    animation: opening 5s step-end;
+  }
+  .button {
+    transition:
+      transform 0.18s var(--out),
+      background 0.18s;
+  }
+  .button:active {
+    transform: scale(0.975);
+  }
+  .waiting .slit {
+    animation: peek 1.7s cubic-bezier(0.6, 0, 0.4, 1) 2 alternate;
+  }
   .wallpaper i {
     animation: shade 4.8s ease-in-out;
   }
@@ -976,6 +975,7 @@ rect {
   .moving {
     --time: 1.15s;
     --words: 0.57;
+    --above: translateY(min(-130vh, -1 * var(--list-bottom, 100%) - 4rem));
     --glide: cubic-bezier(0.65, 0, 0.35, 1);
     &.from-street {
       --time: 1.7s;
@@ -983,7 +983,7 @@ rect {
     }
     &.door {
       --words: 0.66;
-      --end: translateY(-130vh) var(--start);
+      --end: var(--above) var(--start);
     }
     &:is(.paying, .from-paying) {
       --time: 0.9s;
@@ -1018,8 +1018,8 @@ rect {
   }
   [data-fade]:not(.paying, .from-paying) > .top,
   [data-fade] .words,
-  [data-fade] .people :is(h2, button) {
-    animation: fade 0.5s var(--out) calc(var(--words) * var(--time)) backwards;
+  .people[data-glide] :is(h2, button) {
+    animation: fade 0.5s var(--out) calc(var(--words) * var(--time)) both;
   }
   :is(.paying, .from-paying) .words {
     --words: 0;
@@ -1040,7 +1040,7 @@ rect {
       overflow: clip;
       min-height: 100dvh;
     }
-    [data-fade] > :is(.people, .away) {
+    [data-glide] {
       transform-origin: var(--origin);
       transform: var(--end, none);
       animation: glide var(--time) var(--glide);
@@ -1048,20 +1048,20 @@ rect {
     .moving:not([data-fade]) :is(.people, .away) i:not([data-chosen]) {
       opacity: var(--others, 1);
     }
-    [data-fade] :is(.people, .away) i:not([data-chosen]) {
+    [data-glide] i:not([data-chosen]) {
       transition: opacity var(--time) var(--glide);
     }
     [data-fade].paying .away i:not([data-chosen]) {
       opacity: 0;
     }
-    [data-fade].from-street > :is(.people, .away) {
+    .from-street > [data-glide] {
       --start: translateX(calc(54 * var(--u)));
       --opacity: 0;
       animation: glide 0.85s var(--glide) 0.85s backwards;
     }
     @keyframes glide {
       from {
-        transform: var(--start, translateY(-130vh));
+        transform: var(--start, var(--above));
         opacity: var(--opacity, 1);
       }
     }

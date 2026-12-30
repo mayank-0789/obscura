@@ -108,13 +108,19 @@ export function windowAt(index: number) {
 function windows(house: HTMLElement, index: number) {
   const list = house.querySelector(".people, .away");
   const pictures = Array.from(list?.querySelectorAll("i") ?? []);
-  return { list, pictures, focus: pictures.at(index) ?? pictures[0] };
+  const listed =
+    list?.matches(".people") === true &&
+    (index === -1 || (index >= 0 && index < pictures.length - 1));
+  return { list, pictures, listed, focus: pictures.at(index) ?? pictures[0] };
 }
 
-function capture(house: HTMLElement, from: View, to: View, chosen = 0) {
+function capture(house: HTMLElement | null, from: View, to: View, chosen = 0) {
+  const moves = to === "room" || (from === "room" && to !== "street");
+  if (!moves || house === null) return undefined;
   const target = from === "room" ? to : from;
   const index = typeof target === "number" ? target : chosen;
-  const { pictures, focus } = windows(house, index);
+  const { list, pictures, listed, focus } = windows(house, index);
+  if (typeof to === "number" && !listed) return undefined;
   const other = pictures.find((node) => node !== focus);
   const grid = house.querySelector(".grid");
   const tracks = grid === null ? null : getComputedStyle(grid);
@@ -122,6 +128,7 @@ function capture(house: HTMLElement, from: View, to: View, chosen = 0) {
   return {
     from,
     index,
+    bottom: list?.getBoundingClientRect().bottom ?? 0,
     files: pictures.map((node) => node.dataset["window"]),
     layout:
       tracks === null
@@ -134,23 +141,26 @@ function capture(house: HTMLElement, from: View, to: View, chosen = 0) {
 
 type Move = ReturnType<typeof capture>;
 
-function glide(house: HTMLElement, move: Move, to: View) {
-  if (move.from === "street") return undefined;
-  const { list, focus } = windows(house, move.index);
-  if (list === null || focus === undefined) return undefined;
+function glide(
+  house: HTMLElement,
+  move: NonNullable<Move>,
+  to: View,
+  { list, focus }: ReturnType<typeof windows>,
+) {
+  if (move.from === "street" || list === null || focus === undefined) return;
   const style = house.style;
+  if (to === "door") style.setProperty("--list-bottom", `${move.bottom}px`);
   style.setProperty("--layout", move.layout);
   style.setProperty("--others", move.opacity);
   focus.toggleAttribute("data-chosen", true);
   const { x, y, width } = focus.getBoundingClientRect();
-  if (width === 0) return focus;
+  if (width === 0) return;
   const origin = list.getBoundingClientRect();
   const align = (r: DOMRect) =>
     `translate(${r.x - x}px, ${r.y - y}px) scale(${r.width / width})`;
   style.setProperty("--origin", `${x - origin.x}px ${y - origin.y}px`);
   if (move.box !== undefined) style.setProperty("--start", align(move.box));
   if (typeof to === "number") style.setProperty("--end", align(origin));
-  return focus;
 }
 
 function useMove(to: View) {
@@ -158,14 +168,8 @@ function useMove(to: View) {
   const [{ view, move }, setState] = useState<{ view: View; move?: Move }>({
     view: to,
   });
-  if (view !== to) {
-    const moves = to === "room" || (view === "room" && to !== "street");
-    setState(
-      moves && house !== null
-        ? { view: to, move: capture(house, view, to, move?.index) }
-        : { view: to },
-    );
-  }
+  if (view !== to)
+    setState({ view: to, move: capture(house, view, to, move?.index) });
   useLayoutEffect(() => {
     if (house === null || move === undefined) return;
     let replaced = false;
@@ -174,7 +178,10 @@ function useMove(to: View) {
     };
     if (getComputedStyle(house).getPropertyValue("--time") === "")
       return finish();
-    const focus = glide(house, move, view);
+    const next = windows(house, move.index);
+    if (typeof move.from === "number" && !next.listed) return finish();
+    glide(house, move, view, next);
+    next.list?.toggleAttribute("data-glide", true);
     house.toggleAttribute("data-fade", true);
     const parts = house.querySelectorAll(
       ".mine, .words, .top, .people, .people h2, .away",
@@ -185,7 +192,8 @@ function useMove(to: View) {
       replaced = true;
       house.removeAttribute("data-fade");
       house.removeAttribute("style");
-      focus?.removeAttribute("data-chosen");
+      next.list?.removeAttribute("data-glide");
+      next.focus?.removeAttribute("data-chosen");
     };
   }, [move, view, house]);
   return { setHouse, move };
@@ -199,7 +207,7 @@ export function House({
   children,
 }: {
   place: Place;
-  /** Index in the room's list, or -1 for someone new. */
+  /** Index in the room's list, or -1 for someone who isn't in it. */
   paying?: number | undefined;
   hideAmounts?: boolean;
   people?: Parts;

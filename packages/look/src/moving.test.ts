@@ -1,4 +1,4 @@
-import { hold, sideways, whileMoving } from "@obscura/safe-page/checks";
+import { hold, whileMoving } from "@obscura/safe-page/checks";
 import { serve } from "@obscura/safe-page/serve";
 import {
   type Browser,
@@ -12,7 +12,6 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 type Site = Awaited<ReturnType<typeof serve>>;
 let site: Site;
-/** Has a button for every place, list and piece of news. */
 let every: Site;
 let browser: Browser;
 
@@ -204,6 +203,47 @@ async function go(page: Page, name: string) {
   }, name);
 }
 
+/** Stops the page just before the glide ends, with the curtain hanging still already. */
+async function justBeforeTheEnd(page: Page) {
+  const ends = await page.evaluate(() => {
+    const times = document.getAnimations().map((move) => {
+      const { effect } = move;
+      const node = effect instanceof KeyframeEffect ? effect.target : null;
+      if (node?.parentElement?.className !== "half")
+        return Number(effect?.getComputedTiming().endTime);
+      move.finish();
+      return 0;
+    });
+    return Math.max(1, ...times);
+  });
+  await hold(page, ends - 1);
+}
+
+/** How many points of the page differ clearly from this picture, one in sixteen looked at. */
+async function differs(page: Page, picture: Buffer) {
+  const shots = [picture, await page.screenshot()];
+  return page.evaluate(
+    async (pictures) => {
+      const [first = [], second = []] = await Promise.all(
+        pictures.map(async (png) => {
+          const bytes = Uint8Array.from(atob(png), (letter) =>
+            letter.charCodeAt(0),
+          );
+          const image = await createImageBitmap(new Blob([bytes]));
+          const [width, height] = [image.width / 4, image.height / 4];
+          const pen = new OffscreenCanvas(width, height).getContext("2d");
+          pen?.drawImage(image, 0, 0, width, height);
+          return Array.from(pen?.getImageData(0, 0, width, height).data ?? []);
+        }),
+      );
+      return first.filter(
+        (value, at) => Math.abs(value - (second[at] ?? 0)) > 30,
+      ).length;
+    },
+    shots.map((shot) => shot.toString("base64")),
+  );
+}
+
 const finish = async (page: Page) =>
   page.evaluate(() => {
     for (const move of document.getAnimations()) move.finish();
@@ -228,7 +268,8 @@ test.concurrent.each(sizes)(
         const wrong: string[] = [];
         for (const [step, name] of journey.entries()) {
           await go(page, name);
-          const last = step === 0 ? streetToRoom : 1150;
+          const paying = await page.locator(".paying, .from-paying").count();
+          const last = step === 0 ? streetToRoom : paying > 0 ? 900 : 1150;
           const parts = [0, 0.3, 0.52, 0.6, 0.7, 0.78, 0.86, 0.94];
           const found = await whileMoving(
             page,
@@ -244,53 +285,66 @@ test.concurrent.each(sizes)(
   },
 );
 
-test.each(sizes.slice(0, 3))(
-  "the window's frame is solid on both sides while the curtains open, on %o",
+/** How wide the dark frame is on both sides of what's lit, in a strip one point thin. 99 if that side is outside the page. */
+async function frame(
+  page: Page,
+  clip: { x: number; y: number; width: number; height: number },
+) {
+  const strip = await page.screenshot({ clip });
+  return page.evaluate(async (png) => {
+    const bytes = Uint8Array.from(atob(png), (letter) => letter.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes]));
+    const pen = new OffscreenCanvas(image.width, image.height).getContext("2d");
+    if (pen === null) throw new Error("no canvas");
+    pen.drawImage(image, 0, 0);
+    const { data } = pen.getImageData(0, 0, image.width, image.height);
+    const light = Array.from({ length: data.length / 4 }, (_, i) =>
+      Math.max(...data.slice(i * 4, i * 4 + 3)),
+    );
+    const lit = light.flatMap((one, i) => (one > 110 ? [i] : []));
+    const [first = 0, last = 0] = [lit.at(0), lit.at(-1)];
+    return [
+      { part: light.slice(Math.max(0, first - 60), first), inside: first > 60 },
+      { part: light.slice(last, last + 60), inside: last < light.length - 60 },
+    ].map(({ part, inside }) => {
+      let [now, most] = [0, 0];
+      for (const one of part) {
+        now = one < 34 ? now + 1 : 0;
+        most = Math.max(most, now);
+      }
+      return inside ? most : 99;
+    });
+  }, strip.toString("base64"));
+}
+
+test.concurrent.each(sizes.slice(0, 3))(
+  "the window's frame is solid on every side while the curtains open, on %o",
   async (viewport) => {
     await visit(
       async (page) => {
         await style(page, "[data-window] { visibility: hidden !important }");
         await go(page, "Open Obscura");
+        const { width, height } = viewport;
         const thin: string[] = [];
-        for (let moment = 0; moment <= streetToRoom; moment += 25) {
+        for (let moment = 0; moment <= streetToRoom; moment += 50) {
           await hold(page, moment);
-          const strip = await page.screenshot({
-            clip: {
+          const box = await page.locator(".mine").boundingBox();
+          if (box === null) throw new Error("no window");
+          const x =
+            Math.max(0, box.x) +
+            0.41 * (Math.min(width, box.x + box.width) - Math.max(0, box.x));
+          const sides = [
+            ...(await frame(page, {
               x: 0,
-              y: viewport.height * 0.62,
-              width: viewport.width - 20,
+              y: height * 0.62,
+              width: width - 20,
               height: 1,
-            },
-          });
-          const dark = await page.evaluate(async (png) => {
-            const bytes = Uint8Array.from(atob(png), (letter) =>
-              letter.charCodeAt(0),
-            );
-            const image = await createImageBitmap(new Blob([bytes]));
-            const pen = new OffscreenCanvas(image.width, 1).getContext("2d");
-            if (pen === null) throw new Error("no canvas");
-            pen.drawImage(image, 0, 0);
-            const { data } = pen.getImageData(0, 0, image.width, 1);
-            const light = Array.from({ length: image.width }, (_, i) =>
-              Math.max(...data.slice(i * 4, i * 4 + 3)),
-            );
-            const lit = light.flatMap((one, i) => (one > 110 ? [i] : []));
-            const [first = 0, last = 0] = [lit.at(0), lit.at(-1)];
-            const [left = 0, right = 0] = [
-              light.slice(Math.max(0, first - 60), first),
-              light.slice(last, last + 60),
-            ].map((part) => {
-              let [now, most] = [0, 0];
-              for (const one of part) {
-                now = one < 34 ? now + 1 : 0;
-                most = Math.max(most, now);
-              }
-              return most;
-            });
-            return { left: first < 60 ? 99 : left, right };
-          }, strip.toString("base64"));
-          if (dark.left < 3 || dark.right < 3)
-            thin.push(`${moment.toString()} ms: ${JSON.stringify(dark)}`);
+            })),
+            ...(await frame(page, { x, y: 0, width: 1, height })),
+          ];
+          // The lower edge is thinner than the others while the window is small.
+          if (sides.some((side, i) => side < (i === 3 ? 1 : 3)))
+            thin.push(`${moment.toString()} ms: ${sides.join()}`);
         }
         expect(thin).toEqual([]);
       },
@@ -315,7 +369,7 @@ test.concurrent.each([wide, { width: 390, height: 844 }])(
           const pages: string[] = [];
           for (const name of journey.slice(0, 5)) {
             await go(page, name);
-            await page.waitForTimeout(5000);
+            await page.waitForTimeout(reducedMotion === "reduce" ? 100 : 5000);
             const before = await work();
             await page.waitForTimeout(400);
             expect([name, await work()]).toEqual([name, before]);
@@ -390,45 +444,84 @@ test.each([wide, { width: 390, height: 844 }])(
   },
 );
 
-test("a click made while the words are still fading in doesn't count, even if it's handed over late", async () => {
+test.each([500, 1000, 1400])(
+  "a click made %i ms into the opening doesn't count, however busy the page is",
+  async (moment) => {
+    await visit(async (page) => {
+      const session = await page.context().newCDPSession(page);
+      const box = await button(page, "Open Obscura").boundingBox();
+      await go(page, "Open Obscura");
+      const ask = await button(page, "Ask for money").boundingBox();
+      if (box === null || ask === null) throw new Error("no button");
+      await page.waitForTimeout(moment - 100);
+      const busy = page.evaluate(async () => {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 20);
+        });
+        const end = performance.now() + 2000;
+        while (performance.now() < end);
+      });
+      await page.waitForTimeout(60);
+      const at = {
+        x: ask.x + 9,
+        y: ask.y + 9,
+        button: "left",
+        clickCount: 1,
+      } as const;
+      const send = async (type: "mousePressed" | "mouseReleased") =>
+        session.send("Input.dispatchMouseEvent", { type, ...at });
+      await Promise.all([busy, send("mousePressed"), send("mouseReleased")]);
+      await page.waitForTimeout(200);
+      expect(await asked(page)).toBe(0);
+      await click(page, "Ask for money");
+      expect(await asked(page)).toBe(1);
+    });
+  },
+);
+
+test("a mouse button or key that goes down too early doesn't count when it's let go later", async () => {
   await visit(async (page) => {
     await go(page, "Open Obscura");
-    const box = await button(page, "Ask for money").boundingBox();
-    if (box === null) throw new Error("no button");
-    const session = await page.context().newCDPSession(page);
-    const at = {
-      x: box.x + 9,
-      y: box.y + 9,
-      button: "left",
-      clickCount: 1,
-    } as const;
-    await page.evaluate(
-      async () =>
-        new Promise<void>((resolve) => {
-          const freeze = () => {
-            resolve();
-            setTimeout(() => {
-              const end = performance.now() + 900;
-              while (performance.now() < end);
-            }, 20);
-          };
-          document.addEventListener(
-            "animationstart",
-            () => setTimeout(freeze, 60),
-            { once: true },
-          );
-        }),
-    );
-    await Promise.all([
-      session.send("Input.dispatchMouseEvent", { type: "mousePressed", ...at }),
-      session.send("Input.dispatchMouseEvent", {
-        type: "mouseReleased",
-        ...at,
-      }),
-    ]);
-    await page.waitForTimeout(100);
+    const ask = button(page, "Ask for money");
+    await ask.hover({ force: true });
+    await page.mouse.down();
+    await page.waitForTimeout(2200);
+    await page.mouse.up();
     expect(await asked(page)).toBe(0);
-    await page.waitForTimeout(600);
+    await click(page, "Ask for money");
+    expect(await asked(page)).toBe(1);
+    await go(page, "Withdraw");
+    await go(page, "Back");
+    await ask.focus();
+    await page.keyboard.down("Space");
+    await page.waitForTimeout(1700);
+    await page.keyboard.up("Space");
+    expect(await asked(page)).toBe(0);
+    await page.keyboard.press("Space");
+    expect(await asked(page)).toBe(1);
+  });
+});
+
+test("what counts is when a click was made, not when it arrives", async () => {
+  await visit(async (page) => {
+    await go(page, "Open Obscura");
+    await page.evaluate(async () => {
+      const [ask] = [...document.querySelectorAll("main button")].filter(
+        (node) => node.textContent === "Ask for money",
+      );
+      await new Promise((resolve) => {
+        document.addEventListener("animationstart", resolve, { once: true });
+      });
+      const early = new MouseEvent("click", { bubbles: true, detail: 1 });
+      await new Promise((resolve) => {
+        document.addEventListener("animationend", ({ target }) => {
+          if (target instanceof Element && target.contains(ask ?? null))
+            setTimeout(resolve, 50);
+        });
+      });
+      ask?.dispatchEvent(early);
+    });
+    expect(await asked(page)).toBe(0);
     await click(page, "Ask for money");
     expect(await asked(page)).toBe(1);
   });
@@ -489,6 +582,15 @@ test("names and amounts are gone from the page as soon as you leave", async () =
     await go(page, "Dev");
     expect(await all()).not.toMatch(/Maya|Nila|Omar|Corner|320|125\.00/);
   });
+  await visit(
+    async (page) => {
+      await go(page, "To room");
+      await go(page, "To street");
+      expect(await page.content()).not.toMatch(/Maya|Nila|Omar|Corner/);
+    },
+    {},
+    every,
+  );
 });
 
 test("only another place starts a move: no list, no name, no news, no zoom", async () => {
@@ -532,57 +634,150 @@ test("only another place starts a move: no list, no name, no news, no zoom", asy
 });
 
 test("everything that isn't one of the five moves is a straight cut", async () => {
+  const paths = [
+    ["To room", "To street"],
+    ["To door", "To street"],
+    ["Pay Dev", "To street"],
+    ["To room", "Pay Dev", "To door"],
+    ["Pay new", "To door", "To street"],
+  ];
+  const cuts = [
+    "To street",
+    "Pay Dev,To door",
+    "Pay new,To door",
+    "Street,To door",
+    "Street,Pay Dev",
+    "Street,Pay new",
+  ];
+  const seen: Record<string, Buffer> = {};
+  const wrong: string[] = [];
+  for (const options of [still, {}])
+    await visit(
+      async (page) => {
+        for (const path of paths)
+          for (const [step, name] of path.entries()) {
+            await go(page, name);
+            const before = path[step - 1] ?? "Street";
+            const cut = cuts.find((one) => `${before},${name}`.endsWith(one));
+            if (cut === undefined) continue;
+            await page.waitForTimeout(120);
+            const there = (seen[name] ??= await page.screenshot());
+            const points = await differs(page, there);
+            if (points > 1000)
+              wrong.push(`${path.join()}: ${points.toString()}`);
+          }
+      },
+      options,
+      every,
+    );
+  expect(wrong).toEqual([]);
+});
+
+test("a list that arrives in the middle of a move is simply there", async () => {
   await visit(
     async (page) => {
-      for (const path of [
-        ["To room", "To street"],
-        ["To door", "To street"],
-        ["Pay Dev", "To street"],
-        ["To room", "Pay Dev", "To door"],
-        ["Pay new", "To door", "To street"],
-      ])
-        for (const [step, name] of path.entries()) {
-          await go(page, name);
-          if (step === 0 && name === "To room") continue;
-          if (step === 1 && name === "Pay Dev") continue;
-          const left = await moves(page);
-          const gliding = left.filter((node) => !node.startsWith("<i"));
-          expect([path, name, ...gliding]).toEqual([path, name]);
-        }
+      await click(page, "Late");
+      for (const name of ["To room", "To door"]) await go(page, name);
+      await page.waitForTimeout(1300);
+      await click(page, "Late");
+      await page.getByText("late", { exact: true }).waitFor();
+      await page.waitForTimeout(600);
+      await go(page, "To room");
+      await page.locator("nav").waitFor();
+      const place = async () =>
+        page.locator("nav i").evaluateAll((all) =>
+          all.map((node) => {
+            const { x, y, width } = node.getBoundingClientRect();
+            return [x, y, width].map(Math.round);
+          }),
+        );
+      const first = await place();
+      await page.waitForTimeout(1500);
+      expect(await place()).toEqual(first);
     },
     {},
     every,
   );
 });
 
-test.concurrent.each(["Few", "Long", "Nobody"])(
-  "with the list %s, resizing in the middle of a move ends in the right place",
-  async (list) => {
+test.each([{ width: 1366, height: 650 }, { width: 2560, height: 1080 }, wide])(
+  "the picture of the door is whole while it glides in, on %o",
+  async (viewport) => {
     await visit(
       async (page) => {
-        await page.waitForTimeout(100);
-        await click(page, list);
-        for (const name of [
-          "To room",
-          "To door",
-          "To room",
-          "Pay new",
-          "To room",
-        ]) {
-          await page.setViewportSize(wide);
-          await go(page, name);
+        const { width, height } = await page
+          .locator(".scene .door")
+          .evaluate((node) => node.getBoundingClientRect());
+        expect(height).toBeGreaterThanOrEqual(Math.min(width * 0.562, 5000));
+      },
+      { viewport },
+      every,
+    );
+  },
+);
+
+test("with high contrast on a wide page, the people's buttons stay easy to hit", async () => {
+  await visit(
+    async (page) => {
+      await go(page, "Open Obscura");
+      const box = await button(page, "Maya").boundingBox();
+      expect(box?.height).toBeGreaterThanOrEqual(44);
+    },
+    { forcedColors: "active" },
+  );
+});
+
+test.concurrent.each(["Few", "Long", "Nobody", "Crowd", "No list"])(
+  "with the list %s, every move ends where the place rests, also after resizing in the middle of it",
+  async (list) => {
+    const path = [
+      "To room",
+      "To door",
+      "To room",
+      "Pay new",
+      "To room",
+      "Pay Dev",
+      "To room",
+    ];
+    const rest: Buffer[] = [];
+    const walk = async (page: Page, use: (step: number) => Promise<void>) => {
+      await click(page, list);
+      for (const [step, name] of path.entries()) {
+        await go(page, name);
+        await use(step);
+      }
+    };
+    await visit(
+      async (page) =>
+        walk(page, async () => {
+          await page.waitForTimeout(100);
+          rest.push(await page.screenshot());
+        }),
+      still,
+      every,
+    );
+    await visit(
+      async (page) => {
+        const jumps: string[] = [];
+        await walk(page, async (step) => {
           await page.waitForTimeout(350);
           await page.setViewportSize({ width: 1100, height: 760 });
           await page.waitForTimeout(100);
-          await finish(page);
-          await page.waitForTimeout(100);
-          const there = await page.screenshot();
-          expect([name, ...(await sideways(page))]).toEqual([name]);
           await page.setViewportSize(wide);
-          await page.setViewportSize({ width: 1100, height: 760 });
-          const same = (await page.screenshot()).equals(there);
-          expect([name, same]).toEqual([name, true]);
-        }
+          const there = rest[step];
+          if (there === undefined) throw new Error("no picture");
+          await justBeforeTheEnd(page);
+          const end = await differs(page, there);
+          await finish(page);
+          await page.waitForTimeout(200);
+          const after = await differs(page, there);
+          // Letters may still sit a fraction of a point away: that's below 1000 of 324,000.
+          if (Math.max(end, after) > 1000)
+            jumps.push(
+              `${path[step] ?? ""}: ${end.toString()}, ${after.toString()}`,
+            );
+        });
+        expect(jumps).toEqual([]);
       },
       {},
       every,

@@ -58,8 +58,14 @@ export async function whileMoving(
   moments: readonly number[],
 ): Promise<string[]> {
   const wrong: string[] = [];
+  const bars: boolean[] = [];
   for (const moment of moments) {
     await hold(page, moment);
+    bars.push(
+      await page.evaluate(
+        () => innerWidth > document.documentElement.clientWidth,
+      ),
+    );
     const found = [
       ...(await readable(page, [], "allow")),
       ...(await page.evaluate(() => {
@@ -77,6 +83,8 @@ export async function whileMoving(
         .map((what) => `${moment.toString()} ms ${what}`),
     );
   }
+  if (new Set(bars).size > 1)
+    wrong.push(`a scrollbar comes or goes: ${bars.join()}`);
   return wrong;
 }
 
