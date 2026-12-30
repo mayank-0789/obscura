@@ -191,6 +191,7 @@ async function go(page: Page, name: string) {
         return {
           before,
           after: pictures(),
+          at: now,
           waited: now - words,
           all: now - began,
         };
@@ -508,24 +509,34 @@ test("a press isn't lost because other words finish fading in while it's held", 
     await go(page, "Dev");
     await go(page, "Back");
     await page.evaluate(async () => {
+      const withdraw = [...document.querySelectorAll("main button")].find(
+        (node) => node.textContent === "Withdraw",
+      );
+      const names = document.querySelector("nav h2");
       for (let left = Infinity; left > 100;) {
         await new Promise((resolve) => {
           requestAnimationFrame(resolve);
         });
-        const [fade] = document.querySelector("nav h2")?.getAnimations() ?? [];
+        const [fade] = names?.getAnimations() ?? [];
         if (typeof fade?.startTime === "number")
           left =
             Number(fade.effect?.getComputedTiming().endTime) -
             Number(fade.currentTime);
       }
+      const over = new Promise((resolve) => {
+        names?.addEventListener("animationend", resolve, { once: true });
+      });
+      const [down, up] = [
+        new PointerEvent("pointerdown", { bubbles: true }),
+        { bubbles: true, detail: 1 },
+      ];
+      withdraw?.dispatchEvent(down);
+      await over;
+      await new Promise((resolve) => {
+        requestAnimationFrame(resolve);
+      });
+      withdraw?.dispatchEvent(new MouseEvent("click", up));
     });
-    const withdraw = button(page, "Withdraw");
-    const box = await withdraw.boundingBox();
-    if (box === null) throw new Error("no button");
-    await page.mouse.move(box.x + 9, box.y + 9);
-    await page.mouse.down();
-    await page.waitForTimeout(250);
-    await page.mouse.up();
     expect(await page.locator("h1").innerText()).toBe("Withdraw");
   });
 });
@@ -716,32 +727,48 @@ test("everything that isn't one of the five moves is a straight cut", async () =
   expect(wrong).toEqual([]);
 });
 
-test("a list that arrives in the middle of a move is simply there", async () => {
-  await visit(
-    async (page) => {
-      await click(page, "Late");
-      for (const name of ["To room", "To door"]) await go(page, name);
-      await page.waitForTimeout(1300);
-      await click(page, "Late");
-      await page.getByText("late", { exact: true }).waitFor();
-      await page.waitForTimeout(600);
-      await go(page, "To room");
-      await page.locator("nav").waitFor();
-      const place = async () =>
-        page.locator("nav i").evaluateAll((all) =>
-          all.map((node) => {
-            const { x, y, width } = node.getBoundingClientRect();
-            return [x, y, width].map(Math.round);
-          }),
-        );
-      const first = await place();
-      await page.waitForTimeout(1500);
-      expect(await place()).toEqual(first);
-    },
-    {},
-    every,
-  );
-});
+test.each([wide, { width: 390, height: 844 }])(
+  "a list that arrives in the middle of a move waits until it's over, and a press on it half a second more, on %o",
+  async (viewport) => {
+    await visit(
+      async (page) => {
+        const list = page.locator("nav");
+        for (const from of ["To street", "To door"]) {
+          if (from === "To door") {
+            await go(page, "To room");
+            await go(page, from);
+          }
+          await page.waitForTimeout(1300);
+          await click(page, "Late");
+          await page.getByText("late", { exact: true }).waitFor();
+          await page.waitForTimeout(600);
+          const appears = page.evaluate(
+            async () =>
+              new Promise<number>((resolve) => {
+                const seen = new MutationObserver(() => {
+                  if (document.querySelector("nav") === null) return;
+                  seen.disconnect();
+                  resolve(performance.now());
+                });
+                seen.observe(document.body, { childList: true, subtree: true });
+              }),
+          );
+          await go(page, "To room");
+          await page.getByText("many", { exact: true }).waitFor();
+          expect([from, await list.count()]).toEqual([from, 0]);
+          await list.waitFor();
+          const left = (await moves(page)).filter((node) => node !== "<i></i>");
+          expect([from, ...left]).toEqual([from]);
+          const { at } = await go(page, "Maya");
+          expect([from, at - (await appears) > 480]).toEqual([from, true]);
+          await go(page, "To street");
+        }
+      },
+      { viewport },
+      every,
+    );
+  },
+);
 
 test.each([
   { width: 1366, height: 650 },

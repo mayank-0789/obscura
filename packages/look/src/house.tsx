@@ -163,13 +163,21 @@ function glide(
   if (typeof to === "number") style.setProperty("--end", align(origin));
 }
 
-function useMove(to: View) {
+function useMove(to: View, listThere: boolean) {
   const [house, setHouse] = useState<HTMLDivElement | null>(null);
-  const [{ view, move }, setState] = useState<{ view: View; move?: Move }>({
+  const [{ view, move }, setState] = useState<{
+    view: View;
+    move?: (NonNullable<Move> & { listThere: boolean }) | undefined;
+  }>({
     view: to,
   });
-  if (view !== to)
-    setState({ view: to, move: capture(house, view, to, move?.index) });
+  if (view !== to) {
+    const next = capture(house, view, to, move?.index);
+    setState({
+      view: to,
+      move: next === undefined ? undefined : { ...next, listThere },
+    });
+  }
   useLayoutEffect(() => {
     if (house === null || move === undefined) return;
     let replaced = false;
@@ -181,7 +189,6 @@ function useMove(to: View) {
     const next = windows(house, move.index);
     if (typeof move.from === "number" && !next.listed) return finish();
     glide(house, move, view, next);
-    next.list?.toggleAttribute("data-glide", true);
     house.toggleAttribute("data-fade", true);
     const parts = house.querySelectorAll(
       ".mine, .words, .top, .people, .people h2, .away",
@@ -192,7 +199,6 @@ function useMove(to: View) {
       replaced = true;
       house.removeAttribute("data-fade");
       house.removeAttribute("style");
-      next.list?.removeAttribute("data-glide");
       next.focus?.removeAttribute("data-chosen");
     };
   }, [move, view, house]);
@@ -215,11 +221,13 @@ export function House({
 }) {
   const ready = useRef(false);
   const view = place === "room" ? (paying ?? place) : place;
-  const { setHouse, move } = useMove(view);
+  const listThere = people != null && people !== false;
+  const { setHouse, move } = useMove(view, listThere);
   useLayoutEffect(() => {
     ready.current = true;
   }, []);
-  const list = view === "room" && people;
+  // A list that comes late waits until the move is over.
+  const list = view === "room" && move?.listThere !== false && people;
   const pictures =
     move?.from === "room" && move.files.length > 0
       ? move.files
