@@ -18,7 +18,7 @@ type Room = Readonly<{
 export type Payment = Pick<U.Quote, "order" | "leaves" | "arrives"> &
   Readonly<{
     id: U.PaymentId;
-    /** Slot read before sending. */
+    /** Last slot the history covered before sending. */
     since: bigint;
     /** Last slot in which it can land, or null while unknown. */
     landBy: bigint | null;
@@ -486,7 +486,8 @@ function createPayments(umbra: U.Umbra, room: Room, token: string) {
     }
     const id = crypto.randomUUID();
     const { leaves, arrives, landBy } = quote;
-    const terms = { order, leaves, arrives, landBy, since: slot };
+    const since = state.behind ? slot : through;
+    const terms = { order, leaves, arrives, landBy, since };
     const entry: Payment = { ...terms, id, state: "open", notes: null };
     const required = !seen.unsaved;
     const written = await save([...list, entry], required);

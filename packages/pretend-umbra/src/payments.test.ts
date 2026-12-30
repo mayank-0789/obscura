@@ -1264,6 +1264,47 @@ describe("what counts as arrived", () => {
     },
   );
 
+  test("a deposit that lands in the very slot it was started in is found", async () => {
+    const { enter, order, world, see, slot } = await desk({ landBy: "before" });
+    const { list } = enter();
+    await list.settle();
+    await world.wait(1n);
+    await world.set({ behind: 1n });
+    const start = await slot();
+    await world.next({ answer: "none", lands: 1n });
+    await pay(list, order("deposit"));
+    see.account = (view) => ({
+      ...view,
+      history: view.history.map((entry) =>
+        entry.slot === start + 1n ? { ...entry, slot: start } : entry,
+      ),
+    });
+    await world.wait(50_000n);
+    await list.settle();
+    expect(states(list)).toEqual(["paid"]);
+    const again = enter().list;
+    await again.settle();
+    expect(states(again)).toEqual(["paid"]);
+  });
+
+  test("on the way out with a silent history, an older equal withdrawal casts no doubt", async () => {
+    const { enter, order, world, see, app } = await desk({ landBy: "before" });
+    const quote = await app.quote(order("home"));
+    if (typeof quote === "string") throw new Error(quote);
+    await app.pay(quote, other);
+    await world.wait(10n);
+    const { list } = enter();
+    see.account = () => null;
+    await world.next(lost);
+    const offer = await offered(list, order("home"));
+    expect(offer.behind).toBe(true);
+    expect(await list.pay(offer)).toEqual({ state: "unknown" });
+    see.account = (view) => ({ ...view, payments: [] });
+    await world.wait(50_000n);
+    await list.settle();
+    expect(states(list)).toEqual(["not-paid"]);
+  });
+
   test("an equal payment from before the list was lost isn't this one", async () => {
     for (const kind of ["deposit", "withdraw"] as const) {
       const { enter, order, world, shelf, see } = await desk({
