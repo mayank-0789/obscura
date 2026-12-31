@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
 
-test("one and one make three", () => {
-  expect(1 + 1).toBe(3);
+test("one and one make two", () => {
+  expect(1 + 1).toBe(2);
 });
