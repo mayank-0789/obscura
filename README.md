@@ -1,8 +1,14 @@
 # Obscura
 
-A non-custodial app for private USDC payments on Solana, for people, shops and AI agents. Your keys stay on your device. Obscura never holds your money.
+We're building a non-custodial app for people to send USDC privately on Solana. Your keys stay on your device. Obscura never holds your money.
 
 **Status:** early rebuild. There is no usable app here yet, and nothing here should handle real money. The first version, built for the Colosseum Solana Frontier hackathon in 2026, was custodial. It remains in this repository's history at commit `2d7ee20`.
+
+## Run the checks
+
+Install pnpm and run `pnpm install`.
+Then run `pnpm run lint`, `pnpm run typecheck` and `pnpm run test`.
+GitHub runs the same checks on every pull request.
 
 ## How it is built
 

@@ -1,0 +1,204 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import * as fs from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { expect, test } from "vitest";
+import manifest from "../../package.json" with { type: "json" };
+
+const lint = manifest.scripts.lint.split(" ");
+const commands = {
+  oxlint: [...lint.slice(1, lint.indexOf("&&")), "--format", "unix"],
+  tsc: ["--noEmit", "-p", "."],
+  vitest: ["run", "--config", resolve("vitest.config.ts"), "--no-cache"],
+};
+
+async function run(tool: keyof typeof commands, files: Record<string, string>) {
+  await using folder = await fs.mkdtempDisposable(join(tmpdir(), "checks-"));
+  const cwd = folder.path;
+  await fs.symlink(resolve("node_modules"), join(cwd, "node_modules"));
+  await fs.writeFile(join(cwd, ".gitignore"), "node_modules\n");
+  if (tool !== "vitest")
+    await fs.copyFile("tsconfig.json", join(cwd, "tsconfig.json"));
+  if (tool === "oxlint")
+    await fs.copyFile(".oxlintrc.json", join(cwd, ".oxlintrc.json"));
+  for (const [file, source] of Object.entries(files)) {
+    const path = join(cwd, file);
+    await fs.mkdir(dirname(path), { recursive: true });
+    await fs.writeFile(path, source);
+  }
+
+  const log = join(cwd, "output.log");
+  await using output = await fs.open(log, "w");
+  const child = spawn(resolve("node_modules/.bin", tool), commands[tool], {
+    cwd,
+    stdio: ["ignore", output.fd, output.fd],
+    env: { PATH: process.env["PATH"], TMPDIR: tmpdir(), NO_COLOR: "1" },
+  });
+  await once(child, "close");
+  return { status: child.exitCode, output: await fs.readFile(log, "utf8") };
+}
+
+const payment = "declare function pay(): Promise<void>;";
+const recipient =
+  "declare function pay(recipient: string): void; declare const raw: string;";
+const state = "declare const state: 'Pending' | 'Moved';";
+const incomplete = state + "switch (state) { case 'Pending': break; }";
+const complete =
+  state + "switch (state) { case 'Pending': break; case 'Moved': break; }";
+const nested = {
+  "app/.oxlintrc.json": "{}",
+  ".eslintignore": "app/payment.mts",
+  "index.ts": "export const state = 'Pending';",
+};
+const amount = "declare const amount: bigint;";
+const amounts =
+  "declare const amounts: bigint[]; declare function pay(amount: bigint): void;";
+const imports = 'import { test, expect } from "vitest";\n';
+const passing = "test('works', () => expect(true).toBe(true));";
+
+test.concurrent.each([
+  [
+    "an unawaited payment",
+    "oxlint",
+    "typescript(no-floating-promises)",
+    { "payment.mts": payment + "pay();" },
+    { "payment.mts": payment + "await pay();" },
+  ],
+  [
+    "an untyped recipient passed to a payment",
+    "oxlint",
+    "typescript(no-unsafe-argument)",
+    { "payment.mts": recipient + "pay(JSON.parse(raw));" },
+    {
+      "payment.mts":
+        recipient +
+        "const recipient: unknown = JSON.parse(raw); if (typeof recipient === 'string') pay(recipient);",
+    },
+  ],
+  [
+    "a switch missing a payment state",
+    "oxlint",
+    "typescript(switch-exhaustiveness-check)",
+    { "payment.mts": incomplete },
+    { "payment.mts": complete },
+  ],
+  [
+    "a missing payment state under a nested Oxlint config",
+    "oxlint",
+    "typescript(switch-exhaustiveness-check)",
+    { ...nested, "app/payment.mts": incomplete },
+    { ...nested, "app/payment.mts": complete },
+  ],
+  [
+    "a zero bigint amount treated as missing",
+    "oxlint",
+    "typescript(strict-boolean-expressions)",
+    {
+      "payment.mts":
+        amount + "export const label = amount ? amount.toString() : 'missing';",
+    },
+    { "payment.mts": amount + "export const label = amount.toString();" },
+  ],
+  [
+    "a possibly missing list entry used as an amount",
+    "tsc",
+    "TS2345",
+    { "payment.mts": amounts + "pay(amounts[0]);" },
+    {
+      "payment.mts":
+        amounts +
+        "const amount = amounts[0]; if (amount !== undefined) pay(amount);",
+    },
+  ],
+  [
+    "an unknown type in a declaration file",
+    "tsc",
+    "TS2304",
+    { "payment.d.ts": "export declare const amount: MissingType;" },
+    { "payment.d.ts": "export declare const amount: bigint;" },
+  ],
+  [
+    "a wrong argument in JavaScript",
+    "tsc",
+    "TS2345",
+    { "index.ts": "", "payment.js": "BigInt.asUintN(64, '1');" },
+    { "index.ts": "", "payment.js": "BigInt.asUintN(64, 1n);" },
+  ],
+  [
+    "a misnamed test file",
+    "oxlint",
+    "no-restricted-imports",
+    { "pay_test.ts": imports + passing },
+    { "pay.test.ts": imports + passing },
+  ],
+] as const)("rejects %s", async (_, tool, diagnostic, broken, fixed) => {
+  const result = await run(tool, broken);
+  expect(result.output).toContain(diagnostic);
+  expect(result.status).toBeGreaterThan(0);
+  expect(await run(tool, fixed)).toEqual({ status: 0, output: "" });
+});
+
+test.concurrent.each([
+  ["accepts a passing file", passing, 0, "1 passed"],
+  [
+    "rejects a failing test",
+    "test('fails', () => { throw new Error('fixture failure'); });",
+    1,
+    "Error: fixture failure",
+  ],
+  [
+    "rejects a test that passes only on retry",
+    "let attempts = 0; test('flaky', { retry: 1 }, () => expect(++attempts).toBe(2));",
+    1,
+    "1 passed",
+  ],
+  [
+    "rejects a skipped test alongside a pass",
+    passing + "test.skip('skipped', () => {});",
+    1,
+    "1 skipped",
+  ],
+  [
+    "rejects a broken test whose retry count stops it from running",
+    passing + "test('never runs', { retry: -1 }, () => expect(1).toBe(2));",
+    1,
+    "1 passed (2)",
+  ],
+  ["rejects a todo test", "test.todo('unfinished');", 1, "1 todo"],
+  [
+    "rejects a focused test",
+    "test('focused', { only: true }, () => {});",
+    1,
+    "Unexpected .only modifier",
+  ],
+  ["rejects an empty folder", "", 1, "No test files found"],
+])("Vitest %s", async (_, source, status, reason) => {
+  const files = source === "" ? {} : { "sample.test.ts": imports + source };
+  const result = await run("vitest", files);
+  expect(result.output).toContain(reason);
+  expect(result.status).toBe(status);
+});
+
+test("every downloaded package in the lockfile comes from npm", async () => {
+  const lockfile = await fs.readFile("pnpm-lock.yaml", "utf8");
+  expect(lockfile).not.toMatch(/\b(?:tarball|repo):/);
+});
+
+test("the workflow enables all required gates and their scripts contain commands", async () => {
+  const gates = await fs.readFile("tools/workflow/gates.txt", "utf8");
+  expect(gates.split("\n")).toEqual(
+    expect.arrayContaining([
+      "diff-check",
+      "secret scan",
+      "lint",
+      "typecheck",
+      "changed tests",
+      "dependency audit",
+    ]),
+  );
+
+  for (const script of ["lint", "typecheck", "test:changed"] as const) {
+    expect(manifest.scripts[script]).toMatch(/\S/);
+  }
+});

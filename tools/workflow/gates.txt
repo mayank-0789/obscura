@@ -1,2 +1,6 @@
 diff-check
 secret scan
+lint
+typecheck
+changed tests
+dependency audit

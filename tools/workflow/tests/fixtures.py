@@ -44,6 +44,7 @@ class Repo(unittest.TestCase):
             shutil.copytree(ROOT / d, self.tools / d, ignore=shutil.ignore_patterns("__pycache__"))
         for source in [*ROOT.glob("*.txt"), ROOT / "worker.md", ROOT / "scenarios.md", ROOT / "gitleaks.toml"]:
             shutil.copy(source, self.tools)
+        put(self.tools / "gates.txt", "diff-check\nsecret scan\n")
         put(self.repo / "AGENTS.md", "Shared rules")
         put(self.repo / ".gitignore", "__pycache__/\n")
         put(self.repo / "app.ts", "export const ready = true\n")
