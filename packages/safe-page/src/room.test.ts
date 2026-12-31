@@ -925,7 +925,8 @@ test("a crashed tab doesn't keep the room", async () => {
     expect(await holders(other)).toBe(1);
     const session = await context.newCDPSession(page);
     void session.send("Page.crash").catch(() => {});
-    await expect.poll(async () => holders(other)).toBe(0);
+    // A system that writes a crash report keeps the crashed tab for seconds.
+    await expect.poll(async () => holders(other), { timeout: 20_000 }).toBe(0);
     await page.close();
     await openRoom(other, first.address);
     expect(await holders(other)).toBe(1);
