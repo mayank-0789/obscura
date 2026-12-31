@@ -1,0 +1,18 @@
+{
+  "name": "@obscura/safe-page",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/safe-page.ts",
+    "./serve": "./src/serve.ts",
+    "./checks": "./src/checks.ts"
+  },
+  "dependencies": {
+    "@wallet-standard/app": "1.1.1",
+    "vite": "8.4.4"
+  },
+  "devDependencies": {
+    "axe-core": "4.14.1",
+    "playwright-core": "1.63.0"
+  }
+}

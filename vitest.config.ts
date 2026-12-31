@@ -11,7 +11,8 @@ export default defineConfig({
         onTestCaseResult(test) {
           if (
             test.result().state !== "passed" ||
-            test.diagnostic()?.flaky === true
+            test.diagnostic()?.flaky === true ||
+            test.options.fails === true
           ) {
             process.exitCode = 1;
           }

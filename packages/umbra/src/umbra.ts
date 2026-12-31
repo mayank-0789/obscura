@@ -183,6 +183,12 @@ export function quoteMatches(
   if (quote.landBy !== null && quote.landBy < quote.expires) return false;
   const { order: offered, leaves, protocolFee, relayerFee, arrives } = quote;
   const { action } = offered;
+  if (
+    [leaves, protocolFee, relayerFee, arrives].some(
+      ({ raw }) => BigInt.asUintN(64, raw) !== raw,
+    )
+  )
+    return false;
   if (action === "merge") {
     return (
       order.action === "merge" &&

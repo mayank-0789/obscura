@@ -23,7 +23,7 @@ CASES = {
     "html-sink": (VAULT, "node.innerHTML = message", "node.textContent = message"),
     "third-party-script": ("apps/app/index.html", '<script src="//cdn.invalid/ad.js"></script>',
                            '<script src="/bundle.js"></script>'),
-    "fetch-allowlist": (VAULT, 'fetch("https://api.obscura.app.invalid")', 'fetch("https://api.obscura.app/v1")'),
+    "fetch-allowlist": (VAULT, 'fetch("https://api.obscura.invalid.invalid")', 'fetch("https://api.obscura.invalid/v1")'),
     "log-sensitive": (VAULT, 'logger.info("send", {address})', 'logger.info("address", {count})'),
     "any-cast": (VAULT, "amount as unknown as bigint", "amount as bigint"),
     "vault-dependency": ("packages/vault/package.json", '{"dependencies":{"dep":"1"}}', '{"scripts":{"check":"test"}}'),
@@ -69,7 +69,7 @@ class Rules(unittest.TestCase):
         self.assertFalse(rules("Math.log(tokenFrequency); const o = {debugger: false}"))
         self.assertIn("debug-leftover", rules("if (enabled) debugger;"))
         self.assertIn("float-money", rules("<p>{name}'s {Number(amount)}</p>"))
-        self.assertFalse(rules('new WebSocket("wss://relay.obscura.app")'))
+        self.assertFalse(rules('new WebSocket("wss://relay.obscura.invalid")'))
         self.assertIn("fetch-allowlist", rules('new WebSocket("wss://other.invalid")'))
         for name in ("privateKey", "mnemonic", "token", "wallet", "request.url", "req.url", "requestUrl"):
             self.assertIn("log-sensitive", rules(f"logger.error({name})"))
@@ -90,21 +90,36 @@ class Rules(unittest.TestCase):
         self.assertNotIn("secret-random", rules("const secret = secure()\nconst id = Math.random()"))
         for name in ("signature", "ip", "secret", "seed", "amount", "walletAddress", "ipAddress"):
             self.assertIn("log-sensitive", rules(f"console.warn(\n{{ {name} }})"))
+        for expr in ("node.outerHTML = x", "node.outerHTML += x", "node.outerHTML ||= x", "node.insertAdjacentHTML('beforeend', x)",
+                     "node.setHTMLUnsafe(x)", "document.writeln(x)", "range.createContextualFragment(x)",
+                     "Document.parseHTMLUnsafe(x)", "frame.srcdoc = x", "<iframe srcDoc={x} />"):
+            self.assertIn("html-sink", rules(expr))
+        for expr in ("wrong.push(node.outerHTML.slice(0, 80))", "node.outerHTML === seen", "const outerHTML = node.outerHTML"):
+            self.assertNotIn("html-sink", rules(expr))
         self.assertIn("vault-storage", rules("localStorage.getItem('draft')"))
         self.assertNotIn("vault-storage", rules("localStorage.getItem('draft')", "apps/site/ui.ts"))
         self.assertNotIn("log-sensitive", rules("logger.info('amount', receipt)"))
 
+    def test_unlock_folders(self):
+        for folder in ("apps/app", "packages/look", "packages/safe-page"):
+            source = folder + "/src/room.ts"
+            self.assertIn("vault-storage", rules("localStorage.setItem('draft', x)", source))
+            self.assertIn("fetch-allowlist", rules('fetch("https://outside.invalid/x")', source))
+            self.assertIn("third-party-script", rules('<script src="//outside.invalid/x"></script>', folder + "/index.html"))
+            self.assertNotIn("vault-storage", rules("localStorage.setItem('log', x)", folder + "/src/room.test.ts"))
+        self.assertNotIn("vault-storage", rules("localStorage.clear()", "packages/lookup/src/ui.ts"))
+
     def test_origins(self):
-        for url in ("https://other.invalid", "//other.invalid", "https://api.obscura.app@bad.invalid", "http://api.obscura.app"):
+        for url in ("https://other.invalid", "//other.invalid", "https://api.obscura.invalid@bad.invalid", "http://api.obscura.invalid"):
             self.assertIn("fetch-allowlist", rules(f'fetch("{url}")'))
-        for url in ("/local", "https://relay.obscura.app/path", "https://app.obscura.app/start"):
+        for url in ("/local", "https://relay.obscura.invalid/path", "https://app.obscura.invalid/start"):
             self.assertNotIn("fetch-allowlist", rules(f'fetch("{url}")'))
-        self.assertIn("third-party-script", rules('<Script src={"https://api.obscura.app/bad.js"}/>'))
+        self.assertIn("third-party-script", rules('<Script src={"https://api.obscura.invalid/bad.js"}/>'))
         self.assertIn("third-party-script", rules('script.src = "https://tracker.invalid"'))
         self.assertIn("third-party-script", rules('const s = document.createElement("script"); s.src = "//tracker.invalid"'))
         self.assertNotIn("third-party-script", rules('<script data-src="//tracker.invalid"/>'))
         self.assertIn("fetch-allowlist", rules('fetch(new URL("https://tracker.invalid"))'))
-        self.assertNotIn("third-party-script", rules('<script src="https://app.obscura.app/app.js" />'))
+        self.assertNotIn("third-party-script", rules('<script src="https://app.obscura.invalid/app.js" />'))
         self.assertNotIn("third-party-script", rules('<script src="//cdn.invalid"/>', "marketing/index.html"))
         self.assertNotIn("fetch-allowlist", rules('fetch("https://elsewhere.invalid")', "apps/site/page.ts"))
 
@@ -124,7 +139,10 @@ class Rules(unittest.TestCase):
         self.assertFalse(rules("new Date(2030, 2, 1)", "date.test.ts"))
         self.assertIn("literal-date-in-code", rules('let u = "https://a"; new Date(2031, 3, 1)'))
         self.assertIn("date-in-comment", rules("// February 3, 2031"))
-        self.assertIn("focused-test", rules("it.only.each(rows)(fn)", "e2e/retry.ts"))
+        for focus in ("it.only.each(rows)(fn)", "test.fails('pays once', run)", "test.concurrent.fails.each(rows)(fn)"):
+            self.assertIn("focused-test", rules(focus, "e2e/retry.ts"))
+        for honest in ("test.each(rows)('fails', run)", "const rows = [{ name: 'a', fails: true }]"):
+            self.assertNotIn("focused-test", rules(honest, "e2e/retry.ts"))
 
     def test_suppressions(self):
         for directive in ("@ts-ignore", "@ts-expect-error"):
@@ -156,14 +174,15 @@ class Snapshots(Repo):
                f'const apiKey = "{secrets.token_urlsafe(30)}"', f'const url = process.env.RPC_KEY ?? "{key}"',
                f'"https://rpc.example.com/?api-key={key}"', f'"wss://rpc.example.com/?api-key={key}"',
                f'apiKey: {secrets.token_urlsafe(30)}\nseed: {seed}', 'const mnemonic = "' + " ".join(word() for _ in range(12)) + '"',
+               f'const demo = "{b58(87)}"', f"demo: {b58(88)}", f'["{b58(88)}"]',
                'const t = "' + TOKEN + '" // gitleaks:allow']
         good = ['const tokenLabel = "Select a supported token"', '{"passwordHint":"Please use at least twelve characters"}',
-                "UPDATE t SET token_label = 'Select a supported token';", "[install](https://docs.obscura.app/guide#installation)",
+                "UPDATE t SET token_label = 'Select a supported token';", "[install](https://docs.obscura.invalid/guide#installation)",
                 "Number(unitsPerPixel)", "{secret: generateLinkSecret(), seed: SessionSeedBytes}",
-                "const u = `https://rpc.example.com/?api-key=${env.RPC_KEY}`", "const u = `https://app.obscura.app/claim#${secret}`",
+                "const u = `https://rpc.example.com/?api-key=${env.RPC_KEY}`", "const u = `https://app.obscura.invalid/claim#${secret}`",
                 'const TOKEN_PROGRAM_ID = "Token' + 'A'*38 + '"', f'const USDC = "{b58(44)}"', '{invalid_token: "This token is not supported here yet"}',
                 "const feeBps = 10n; const amount = parseUnits(text, 6)", f'const wasmSha256 = "{seed}"',
-                f'<script integrity="sha384-{b64(48)}" src="/a.js"></script>', "- uses: actions/checkout@" + key + "12345678",
+                f'<script integrity="sha384-{b64(48)}" src="/a.js"></script>', f"integrity: sha512-{b58(86)}==", f'const note = "{b58(89)}"', "- uses: actions/checkout@" + key + "12345678",
                 "const key = process.env.HELIUS_API_KEY"]
         for i, text in enumerate(bad + good):
             self.stage(f"{i}.ts", text)

@@ -933,19 +933,27 @@ describe.each(connections)("%s", (_label, connect) => {
     expect(view.through).toBe(start + 2n);
   });
 
-  test("landing in the sending slot is visible at sent even with a pending answer", async () => {
-    const { app, world, quote, receiver } = await setup();
+  test("nothing lands in a slot that history has already covered", async () => {
+    const { app, world, quote } = await setup();
     const offer = await quote();
-    const start = (await account(app)).through;
+    const covered = (await account(app)).through;
     await world.next({ answer: "pending", lands: 0n });
-    await world.during("sent", async () => {
-      expect(balance(await account(receiver))).toBe(offer.arrives.raw);
-    });
-    expect((await app.pay(offer, id)).state).toBe("pending");
-    const view = await account(app);
-    expect(view.through).toBe(start);
-    expect(view.history[0]?.slot).toBe(start);
-    expect(view.payments).toMatchObject([{ id, held: false }]);
+    await expect(app.pay(offer, id)).rejects.toThrow("Landing outside window");
+    await world.next({ answer: "pending", lands: 1n });
+    const again = await quote();
+    expect((await app.pay(again, other)).state).toBe("pending");
+    await world.wait(1n);
+    const [first] = (await account(app)).history;
+    expect(first?.slot).toBe(covered + 1n);
+  });
+
+  test("the rules name exactly what is paused", async () => {
+    const { app, world } = await setup();
+    const each = actions.map((action) => [action]);
+    for (const paused of [...each, actions, []]) {
+      await world.set({ paused });
+      expect(required(await app.rules()).paused).toEqual(paused);
+    }
   });
 
   test("a merge needs two free notes and something left after the fee", async () => {

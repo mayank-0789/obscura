@@ -11,8 +11,9 @@
     }
   },
   "scripts": {
+    "app": "node packages/safe-page/src/serve.ts",
     "lint": "oxlint --disable-nested-config --no-ignore=cli --max-warnings=0 && prettier --check .",
-    "typecheck": "tsc --noEmit -p .",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p packages/look && tsc --noEmit -p packages/look/page && tsc --noEmit -p packages/safe-page && tsc --noEmit -p apps/app",
     "test": "vitest run",
     "test:changed": "vitest run"
   },

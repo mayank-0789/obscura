@@ -1,8 +1,9 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
 import { expect, test, vi } from "vitest";
 import manifest from "../../package.json" with { type: "json" };
 
@@ -14,6 +15,8 @@ const commands = {
   tsc: ["--noEmit", "-p", "."],
   vitest: ["run", "--config", resolve("vitest.config.ts"), "--no-cache"],
 };
+
+const execute = promisify(execFile);
 
 async function run(tool: keyof typeof commands, files: Record<string, string>) {
   await using folder = await fs.mkdtempDisposable(join(tmpdir(), "checks-"));
@@ -60,6 +63,8 @@ const numberImport = (source: string) =>
   `import { decimalFixedPointToNumber as convert } from "${source}"; export { convert };`;
 const stringImport = (source: string) =>
   `import { decimalFixedPointToString as convert } from "${source}"; export { convert };`;
+const compared = (first: string, sign: string, second = first) =>
+  `import { usdcUnits } from "${resolve("packages/money/src/money.ts")}"; const [balance, price] = [usdcUnits(5n), usdcUnits(10n)]; export const enough = ${first.replace("$", "balance")} ${sign} ${second.replace("$", "price")};`;
 const imports = 'import { test, expect } from "vitest";\n';
 const passing = "test('works', () => expect(true).toBe(true));";
 const nodeTest =
@@ -140,6 +145,16 @@ test.concurrent.each([
         "const amount = amounts[0]; if (amount !== undefined) pay(amount);",
     },
   ],
+  ...(["<", ">", "<=", ">="] as const).map(
+    (sign) =>
+      [
+        `two amounts compared with ${sign}`,
+        "tsc",
+        "TS2469",
+        { "index.mts": compared("$", sign) },
+        { "index.mts": compared("$.raw", sign) },
+      ] as const,
+  ),
   [
     "an unknown type in a declaration file",
     "tsc",
@@ -208,6 +223,13 @@ test.concurrent.each([
     1,
     "Unexpected .only modifier",
   ],
+  [
+    "rejects a test that is meant to fail",
+    passing +
+      "test('broken', { fails: true }, () => expect(true).toBe(false));",
+    1,
+    "1 expected fail",
+  ],
   ["rejects an empty folder", "", 1, "No test files found"],
 ])("Vitest %s", async (_, source, status, reason) => {
   const files = source === "" ? {} : { "sample.test.ts": imports + source };
@@ -237,4 +259,59 @@ test("the workflow enables all required gates and their scripts contain commands
   for (const script of ["lint", "typecheck", "test:changed"] as const) {
     expect(manifest.scripts[script]).toMatch(/\S/);
   }
+});
+
+test("a new file in any folder is type-checked", async () => {
+  const { stdout } = await execute("git", [
+    "ls-files",
+    ":!tools/workflow",
+    ":!.claude",
+  ]);
+  const files = stdout.split("\n");
+  const folders = files
+    .filter((file) => /(^|\/)package\.json$|\.[cm]?[jt]sx?$/.test(file))
+    .map((file) => dirname(file));
+  const strays = [...new Set(folders)].flatMap((folder) =>
+    ["stray.ts", "stray.mjs"].map((name) => join(folder, name)),
+  );
+  await using folder = await fs.mkdtempDisposable(join(tmpdir(), "projects-"));
+  for (const file of files.filter((name) => /^[^.].*\.json$/.test(name))) {
+    await fs.mkdir(join(folder.path, dirname(file)), { recursive: true });
+    await fs.copyFile(file, join(folder.path, file));
+    if (file.endsWith("package.json")) {
+      const modules = join(dirname(file), "node_modules");
+      await fs.symlink(resolve(modules), join(folder.path, modules));
+    }
+  }
+  for (const stray of strays) {
+    await fs.mkdir(join(folder.path, dirname(stray)), { recursive: true });
+    await fs.writeFile(join(folder.path, stray), "export {};");
+  }
+  const checked: string[] = [];
+  for (const command of manifest.scripts.typecheck.split(" && ")) {
+    const [tool = "", ...options] = command.split(" ");
+    const listed = await execute(
+      resolve("node_modules/.bin", tool),
+      [...options, "--listFilesOnly"],
+      { cwd: folder.path },
+    );
+    checked.push(...listed.stdout.split("\n"));
+  }
+  const real = await fs.realpath(folder.path);
+  expect(strays.length).toBeGreaterThan(10);
+  expect(strays.filter((file) => !checked.includes(join(real, file)))).toEqual(
+    [],
+  );
+});
+
+test("the protections for installing packages stay as agreed", async () => {
+  expect(await fs.readFile("pnpm-workspace.yaml", "utf8")).toBe(`packages:
+  - "apps/*"
+  - "packages/*"
+  - "services/*"
+savePrefix: ""
+minimumReleaseAge: 10080
+minimumReleaseAgeIgnoreMissingTime: false
+trustPolicy: no-downgrade
+`);
 });

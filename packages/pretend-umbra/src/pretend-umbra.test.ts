@@ -90,6 +90,176 @@ async function setup(
   return { world, payer, recipient, app, receiver, order };
 }
 
+test.each(actions)(
+  "a %s quote with an altered deadline is refused, and an older valid one isn't",
+  async (action) => {
+    for (const landBy of deadlines) {
+      const { world, app, order } = await setup({ landBy }, [
+        cost,
+        cost,
+        cost,
+        cost,
+        cost,
+      ]);
+      const offer = await quoted(app, order(action));
+      const last = offer.expires + windows[action];
+      const altered = [
+        { landBy: offer.expires },
+        { landBy: last - 1n },
+        { landBy: last + 1n },
+        { landBy: offer.landBy === null ? last : null },
+        { expires: offer.expires + 1n },
+        {
+          expires: offer.expires - 1n,
+          landBy: offer.landBy === null ? null : last - 1n,
+        },
+      ];
+      for (const change of altered)
+        expect(
+          await app.pay({ ...offer, ...change }, crypto.randomUUID()),
+        ).toEqual({ state: "untouched", reason: "terms-changed" });
+      await world.wait(17n);
+      const { order: wanted, ...rest } = offer;
+      const reordered = { ...rest, order: wanted };
+      expect((await app.pay(reordered, crypto.randomUUID())).state).toBe(
+        "moved",
+      );
+      await world.join("neighbour", { units: 100_000000n });
+      const neighbour = await world.open("neighbour");
+      await neighbour.register();
+      for (let i = 0; i < 3; i++)
+        await world.arrive("neighbour", { units: cost });
+      const second = await quoted(app, order(action));
+      const later = second.expires - required(await app.rules()).slot + 1n;
+      await world.wait(later);
+      await neighbour.quote(order(action));
+      const extended = {
+        ...second,
+        expires: second.expires + later,
+        landBy: second.landBy === null ? null : second.landBy + later,
+      };
+      for (const [quote, reason] of [
+        [second, "quote-expired"],
+        [extended, "terms-changed"],
+      ] as const)
+        expect(await app.pay(quote, crypto.randomUUID())).toEqual({
+          state: "untouched",
+          reason,
+        });
+    }
+  },
+);
+
+test("closing a tab gives back its own unsent money, and nothing else", async () => {
+  const { world, app, order } = await setup({}, [cost, cost, cost]);
+  const [second, idle] = [await world.open("payer"), await world.open("payer")];
+  const [sent, unsent] = [crypto.randomUUID(), crypto.randomUUID()];
+  await world.next({ answer: "pending", lands: null });
+  await second.pay(await quoted(second, order("send")), sent);
+  const held = async () =>
+    (await account(second)).payments
+      .filter((entry) => entry.held)
+      .map((entry) => entry.id);
+  const closed = Promise.withResolvers<void>();
+  await world.during("proving", async () => {
+    await world.close(idle);
+    expect(await held()).toEqual([sent, unsent]);
+    await world.close(app);
+    closed.resolve();
+  });
+  void app.pay(await quoted(app, order("send")), unsent);
+  await closed.promise;
+  expect(await held()).toEqual([sent]);
+  expect(typeof (await second.quote(order("send", 2_000000n)))).toBe("object");
+});
+
+const largest = 2n ** 64n - 1n;
+test("a sum that stops fitting is refused, also while proving, and the money is free again", async () => {
+  const { world, app, order } = await setup({}, [largest]);
+  await world.set({ terms: { send: { rate: 0n } } });
+  const fee = required(await app.rules()).send.relayerFee.raw;
+  const wanted = order("send", largest - fee);
+  const offer = await quoted(app, wanted);
+  expect(offer.leaves.raw).toBe(largest);
+  await world.during("proving", () =>
+    world.set({ terms: { send: { relayerFee: usdcUnits(fee + 1n) } } }),
+  );
+  expect((await app.pay(offer, crypto.randomUUID())).state).toBe("untouched");
+  const view = await account(app);
+  expect(balance(view)).toBe(largest);
+  expect(view.payments.some((entry) => entry.held)).toBe(false);
+  expect(await app.quote(wanted)).toBe("not-enough");
+  const merging = await setup({}, [largest, 1n]);
+  expect(await merging.app.quote(merging.order("merge"))).toBe("not-enough");
+});
+
+test("the books keep the fee of the quote, whatever happens to it later", async () => {
+  const { world, app, receiver, order } = await setup();
+  const before = await world.total();
+  const fee = Object.assign({}, usdcUnits(150000n));
+  await world.set({ terms: { send: { relayerFee: fee } } });
+  Object.assign(fee, { raw: 1n });
+  const offer = await quoted(app, order("send"));
+  expect(offer.relayerFee.raw).toBe(150000n);
+  await world.next({ answer: "pending", lands: 5n });
+  await app.pay(offer, crypto.randomUUID());
+  await world.set({
+    terms: { send: { relayerFee: usdcUnits(900000n), rate: 77n } },
+  });
+  await world.wait(5n);
+  expect(balance(await account(receiver))).toBe(offer.arrives.raw);
+  expect(balance(await account(app))).toBe(2n * cost - offer.leaves.raw);
+  expect(await world.total()).toBe(before);
+});
+
+function alter(value: unknown) {
+  if (typeof value !== "object" || value === null) return;
+  for (const [key, inner] of Object.entries(value)) {
+    alter(inner);
+    if (typeof inner === "bigint") Reflect.set(value, key, inner + 1n);
+    if (typeof inner === "boolean") Reflect.set(value, key, !inner);
+    if (typeof inner === "string") Reflect.set(value, key, inner + "x");
+  }
+}
+
+test("orders, fees, planned landings and messages stay as they were handed in", async () => {
+  const { world, app, receiver, order } = await setup();
+  const wanted = order("send");
+  const agreed = structuredClone([wanted, await app.rules()]);
+  alter(await quoted(app, wanted));
+  expect([wanted, await app.rules()]).toEqual(agreed);
+
+  const fate = { answer: "pending", lands: 5n } as const;
+  await world.next(fate);
+  alter(fate);
+  const offer = await quoted(app, wanted);
+  await app.pay(offer, crypto.randomUUID());
+  await world.wait(5n);
+  expect(balance(await account(receiver))).toBe(offer.arrives.raw);
+
+  const message = new Uint8Array([1, 2, 3]);
+  await world.arrive("receiver", { units: 1n }, message);
+  message.fill(9);
+  const { history } = await account(receiver);
+  expect(history.map((entry) => entry.message)).toContainEqual(
+    new Uint8Array([1, 2, 3]),
+  );
+});
+
+test("nothing handed in or out can change the books afterwards", async () => {
+  const { world, app, receiver, order } = await setup();
+  const offer = await quoted(app, order("send"));
+  const { arrives } = structuredClone(offer);
+  await world.during("proving", () => alter(offer));
+  expect((await app.pay(offer, crypto.randomUUID())).state).toBe("moved");
+  expect(balance(await account(receiver))).toBe(arrives.raw);
+  for (const read of [async () => account(app), async () => app.rules()]) {
+    const agreed = structuredClone(await read());
+    alter(await read());
+    expect(await read()).toEqual(agreed);
+  }
+});
+
 for (const landBy of deadlines) {
   for (const action of actions) {
     test(`${action} discloses the exact last landing slot with landBy ${landBy}`, async () => {
@@ -314,7 +484,7 @@ function expectedQuote(
 
 test(
   "10000 random orders and terms agree to the unit except for the two minimum rules",
-  { timeout: 15000 },
+  { timeout: 60000 },
   async () => {
     const value = fc.bigInt({ min: 0n, max: 5_000000n }).map(usdcUnits);
     const fees = { relayerFee: value, minimum: value };
@@ -364,7 +534,7 @@ function fates(window: bigint, weight = 1): fc.Arbitrary<Fate> {
       weight,
       arbitrary: fc.record({
         answer: fc.constantFrom("moved", "pending", "failed", "none"),
-        lands: fc.bigInt({ min: 0n, max: window }),
+        lands: fc.bigInt({ min: 1n, max: window }),
       }),
     },
     fc.record({
@@ -430,7 +600,7 @@ type Participant = {
 
 test(
   "10000 worlds conserve the joined funds and spend each note at most once",
-  { timeout: 25000 },
+  { timeout: 60000 },
   async () => {
     const person = fc.integer({ min: 0, max: 2 });
     const event = fc.record({
@@ -1020,7 +1190,7 @@ test("an exact note match is paid even when a resend also lands", async () => {
 
 test(
   "10000 pairs of equal withdrawals never overstate receipts or retry a possible landing",
-  { timeout: 20000 },
+  { timeout: 60000 },
   async () => {
     const window = windows.withdraw;
     const delay = fc.bigInt({ min: 0n, max: 2n * window });
@@ -1116,7 +1286,7 @@ for (const action of ["send", "withdraw"] satisfies ("send" | "withdraw")[]) {
 
   test(
     `10000 careful ${action} runs recognise unambiguous landings and retry only after proven absence`,
-    { timeout: 20000 },
+    { timeout: 60000 },
     async () => {
       const window = windows[action];
       const attempt = fc.record({

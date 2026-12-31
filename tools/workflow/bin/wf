@@ -78,9 +78,13 @@ def plan_problems(task):
             issues.append(name + " applies but names no test")
     return issues
 
+REVIEWS = ("codex", "fresh")
+
 def evidence(task, cmd, a):
     key, *args = a
-    if cmd == "proof" or cmd == "fail" and key in task["scenarios"]:
+    if key in REVIEWS:
+        item = task.setdefault("reviews", {}).setdefault(key, {})
+    elif cmd == "proof" or cmd == "fail" and key in task["scenarios"]:
         if not task["scenarios"][key]["applies"]: sys.exit("wf: scenario must apply")
         item = task["proofs"].setdefault(key, {})
     else:
@@ -96,6 +100,9 @@ def evidence(task, cmd, a):
         item["evidence"] = required(" ".join(args))
         return save(task, f"FAIL {key} {item['evidence']}")
     head = snapshot(task)
+    verdict = re.match(r"PASS on ([0-9a-f]{7,40})\b", args[1]) if manual else None
+    if key in REVIEWS and not (verdict and head.startswith(verdict[1])):
+        sys.exit(f'wf: only a PASS counts. Write --manual "PASS on {head[:7]}, ..." for the commit that was reviewed')
     if manual: text, status = required(args[1]), None
     else:
         r = subprocess.run(args[1:], cwd=task["worktree"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -138,6 +145,7 @@ def ready(task):
                 issues.append(name + " missing")
     items = {f"done {i}": d for i, d in enumerate(task["done_means"], 1)}
     items.update({k: task["proofs"].get(k, {}) for k, v in task["scenarios"].items() if v["applies"]})
+    items.update({"review " + k: task.get("reviews", {}).get(k, {}) for k in REVIEWS})
     for label, item in items.items():
         if not item.get("passes"): issues.append(label + " FAILED or missing")
         elif item["snapshot"] != head: issues.append(label + " passed on another commit")
@@ -181,6 +189,7 @@ def manage(cmd, t, a):
         for k, v in rows.items():
             print(k, names[k], {None:"?", True:"yes", False:"no"}[v["applies"]], v["why"], v["test"])
             display(k, task["proofs"].get(k))
+        for k, v in task.get("reviews", {}).items(): display("review " + k, v)
         if cmd == "show":
             for kind, grant in task["approvals"].items():
                 tag = "live" if state.approved(task["worktree"], kind) else "inactive"

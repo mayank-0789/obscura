@@ -1,0 +1,21 @@
+{
+  "name": "@obscura/look",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/look.tsx",
+    "./jsx-runtime": "./src/jsx-runtime.ts"
+  },
+  "dependencies": {
+    "@obscura/money": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@obscura/safe-page": "workspace:*",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "playwright-core": "1.63.0",
+    "vite": "8.4.4"
+  }
+}

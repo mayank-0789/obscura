@@ -3,6 +3,14 @@ name: ob-verify
 description: Prove the vault journey and privacy checks twice on the exact task commit.
 ---
 
+**Not usable yet.** The journey here belongs to an app that doesn't exist. Until it drives `apps/app`, prove a change this way and record each step with `tools/workflow/bin/wf`:
+
+1. Run the new tests on the base commit and see them fail for the intended reason.
+2. Run all tests from a clean clone of HEAD, twice.
+3. Drive the running app (`pnpm run app`). After wallet or room changes use the real extensions.
+
+The rest describes the runner for when it's switched on.
+
 From a clean task root with Playwright, Chromium and a populated offline pnpm store, run the committed journey on both versions.
 
 ```sh
