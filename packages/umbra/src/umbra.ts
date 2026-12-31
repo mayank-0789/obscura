@@ -2,8 +2,12 @@ import { payment, type Terms, type Usdc, usdcUnits } from "@obscura/money";
 
 export type Action = "deposit" | "send" | "withdraw" | "merge";
 
+export type WalletAddress = string & { readonly kind?: "wallet" };
+export type UmbraAddress = string & { readonly kind?: "umbra" };
+
 export type Order = Readonly<
-  | { action: "deposit" | "send" | "withdraw"; amount: Usdc; to: string }
+  | { action: "deposit" | "send"; amount: Usdc; to: UmbraAddress }
+  | { action: "withdraw"; amount: Usdc; to: WalletAddress }
   | { action: "merge" }
 >;
 
@@ -75,7 +79,7 @@ export type Entry = Readonly<{
   received: readonly Note[];
   public: Readonly<{
     direction: "in" | "out";
-    wallet: string;
+    wallet: WalletAddress;
     token: string;
     units: bigint;
   }> | null;
@@ -92,7 +96,7 @@ export type Account = Readonly<{
   payments: readonly Readonly<{
     id: PaymentId;
     notes: readonly string[];
-    /** `held: false` does not prove the payment failed. */
+    /** `held: false` means it landed before this read, or Umbra let it go. On its own it proves neither. */
     held: boolean;
   }>[];
   /** Final entries only, newest first. */
@@ -100,6 +104,7 @@ export type Account = Readonly<{
 }>;
 
 export type Rules = Readonly<{
+  /** The current slot. Never older than anything an `account()` answered before it knew, `held` included. */
   slot: bigint;
   paused: readonly Action[];
   deposit: Omit<Terms, "rate">;
@@ -110,7 +115,7 @@ export type Rules = Readonly<{
 
 /** Methods never reject. A null response means no answer. */
 export interface Umbra {
-  readonly address: string;
+  readonly address: UmbraAddress;
   rules(): Promise<Rules | null>;
   register(): Promise<Result>;
   quote(order: Order): Promise<Quote | Refusal>;
@@ -121,11 +126,15 @@ export interface Umbra {
 const paymentId =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
+export function isPaymentId(value: unknown): value is PaymentId {
+  return typeof value === "string" && paymentId.test(value);
+}
+
 export function packMessage(
   id: string,
   text = "",
 ): Uint8Array | "bad-id" | "message-too-long" {
-  if (!paymentId.test(id)) return "bad-id";
+  if (!isPaymentId(id)) return "bad-id";
   // Umbra carries at most 128 message bytes.
   const bytes = new Uint8Array(128);
   const { read, written } = new TextEncoder().encodeInto(
@@ -148,7 +157,7 @@ export function readMessage(
       byte.toString(16).padStart(2, "0"),
     ).join("");
   const candidate: PaymentId = `${hex(0, 4)}-${hex(4, 6)}-${hex(6, 8)}-${hex(8, 10)}-${hex(10, 16)}`;
-  const id = paymentId.test(candidate) ? candidate : null;
+  const id = isPaymentId(candidate) ? candidate : null;
   const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
   const text = decoder.decode(id === null ? bytes : bytes.subarray(16), {
     stream: true,

@@ -12,6 +12,9 @@
     "vite": "8.4.4"
   },
   "devDependencies": {
+    "@obscura/money": "workspace:*",
+    "@obscura/pretend-umbra": "workspace:*",
+    "@obscura/umbra": "workspace:*",
     "axe-core": "4.14.1",
     "playwright-core": "1.63.0"
   }

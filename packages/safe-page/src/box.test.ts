@@ -1,5 +1,5 @@
 import { createPrivateKey, generateKeyPairSync, sign } from "node:crypto";
-import { mkdtempDisposable, readdir, readFile } from "node:fs/promises";
+import { mkdtempDisposable, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "playwright-core";
@@ -8,6 +8,8 @@ import { expect, test, vi } from "vitest";
 import { base58, person, withWallets } from "./fake-wallets.ts";
 import { serve } from "./serve.ts";
 import {
+  enter,
+  everyFile,
   openRoom,
   press,
   title,
@@ -18,7 +20,10 @@ import {
 
 vi.setConfig({ testTimeout: 60_000 });
 
-async function onTheParts(use: (page: Page) => Promise<void>) {
+async function onTheParts(
+  use: (page: Page) => Promise<void>,
+  before?: (page: Page) => Promise<void>,
+) {
   await using stack = new AsyncDisposableStack();
   vi.stubEnv("NODE_ENV", "production");
   const site = await serve("packages/safe-page/page");
@@ -28,6 +33,7 @@ async function onTheParts(use: (page: Page) => Promise<void>) {
   const context = await browser.newContext();
   await withTools(context);
   const page = await context.newPage();
+  await before?.(page);
   await page.goto(site.url);
   await page.waitForFunction(() => "parts" in window);
   await use(page);
@@ -71,6 +77,79 @@ test("the box gives back what went in, and overwrites the secret it was given", 
       missing: undefined,
     });
   });
+});
+
+test("the open room hands over its box, who signed and a signal, and locking ends all three", async () => {
+  const { address, key } = person();
+  await onTheParts(
+    async (page) => {
+      await enter(page, address);
+      const handed = await page.evaluate(async () => {
+        const { room } = window;
+        const state = room.state();
+        if (state.step !== "open" || state.box === undefined)
+          throw new Error("no box");
+        const { box, signal } = state;
+        await box.write("payment", "50 to bob");
+        const before = [await box.read("payment"), signal.aborted];
+        const waiting = box.write("payment", "late");
+        room.lock();
+        return {
+          before,
+          address: state.address,
+          aborted: signal.aborted,
+          late: (
+            await Promise.allSettled([
+              waiting,
+              box.read("payment"),
+              box.write("payment", "later"),
+            ])
+          ).map(({ status }) => status),
+          left: Object.keys(room.state()),
+        };
+      });
+      expect(handed).toEqual({
+        before: ["50 to bob", false],
+        address,
+        aborted: true,
+        late: ["rejected", "rejected", "rejected"],
+        left: ["step"],
+      });
+    },
+    async (page) => {
+      await withWallets(page, [{ name: "Phantom", keys: { [address]: key } }]);
+      let visits = 0;
+      await page.route("**/*", async (route) =>
+        route.request().isNavigationRequest() && visits++ > 0
+          ? route.abort("aborted")
+          : route.continue(),
+      );
+    },
+  );
+});
+
+test("a room whose box can't be opened hands over none", async () => {
+  const { address, key } = person();
+  await onTheParts(
+    async (page) => {
+      await page.evaluate(() => {
+        crypto.subtle.deriveKey = async () => {
+          throw new Error("no key");
+        };
+      });
+      await enter(page, address);
+      const state = await page.evaluate(() => {
+        const { room } = window;
+        const open = room.state();
+        return open.step === "open"
+          ? { before: open.before, box: open.box, address: open.address }
+          : open.step;
+      });
+      expect(state).toEqual({ before: "trouble", box: undefined, address });
+    },
+    async (page) =>
+      withWallets(page, [{ name: "Phantom", keys: { [address]: key } }]),
+  );
 });
 
 test("an entry that was changed, cut or put under another name is refused", async () => {
@@ -382,13 +461,6 @@ test("only a signature by the address itself, for exactly this message, is accep
     );
   });
 });
-
-async function everyFile(folder: string): Promise<string[]> {
-  const files = await readdir(folder, { recursive: true, withFileTypes: true });
-  return files
-    .filter((file) => file.isFile())
-    .map((file) => join(file.parentPath, file.name));
-}
 
 test("after a restart the room remembers, and nothing in the whole browser folder says whose it is", async () => {
   await using stack = new AsyncDisposableStack();

@@ -12,12 +12,14 @@ import {
   type Result,
   type Rules,
   type Umbra,
+  type WalletAddress,
 } from "@obscura/umbra";
 
 export type Settings = Readonly<{
   landBy: "before" | "with-answer" | "never";
   messages: "sends" | "all";
   showsPayer: boolean;
+  keepsStopped: boolean;
   parallel: boolean;
   registeringNeedsSol: boolean;
   picks: "fresh" | "largest";
@@ -97,6 +99,7 @@ const defaults: Settings = {
   landBy: "never",
   messages: "sends",
   showsPayer: false,
+  keepsStopped: false,
   parallel: true,
   registeringNeedsSol: true,
   picks: "fresh",
@@ -177,10 +180,10 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
     return owner.registered !== null && owner.registered <= at;
   }
 
-  function held({ sent, notes: inputs }: Reservation) {
+  function held({ sent, tab, notes: inputs }: Reservation) {
     return (
       !inputs.some(used) &&
-      (sent === null || (sent.landed === null && slot <= sent.end))
+      (sent === null ? tabs.has(tab) : sent.landed === null && slot <= sent.end)
     );
   }
 
@@ -280,7 +283,11 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
       if (receiver === null || !registered(receiver, slot))
         return "recipient-not-registered";
     }
-    if (action === "withdraw" && addressName(order.to, "wallet_") === null)
+    if (
+      action === "withdraw" &&
+      addressName(order.to, "wallet_") === null &&
+      !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(order.to)
+    )
       return "bad-address";
     if (
       (action === "deposit" && conditions.refused.includes(owner.wallet)) ||
@@ -619,11 +626,15 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
     open,
     async join(
       name: string,
-      { units, sol = true }: { units: bigint; sol?: boolean },
+      {
+        units,
+        sol = true,
+        wallet: supplied,
+      }: { units: bigint; sol?: boolean; wallet?: WalletAddress },
     ) {
-      const wallet = `wallet_${name}`;
-      const address = prefix + name;
       const existing = people.get(name);
+      const wallet = existing?.wallet ?? supplied ?? `wallet_${name}`;
+      const address = prefix + name;
       if (existing === undefined) {
         people.set(name, {
           wallet,
@@ -643,6 +654,7 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
       const computer = tabs.get(app);
       if (computer === undefined) throw new Error("Closed tab");
       tabs.delete(app);
+      if (options.keepsStopped) return;
       computer.payments = computer.payments.filter(
         (p) => p.sent !== null || p.tab !== app,
       );
@@ -655,6 +667,11 @@ export function pretendUmbra(settings: Partial<Settings> = {}) {
     },
     async during(step: Step, act: Hook) {
       hooks[step].push(act);
+    },
+    async forget() {
+      fates.length = 0;
+      hooks.proving.length = 0;
+      hooks.sent.length = 0;
     },
     async set(changes: Changes) {
       const { terms: update, ...change } = structuredClone(changes);

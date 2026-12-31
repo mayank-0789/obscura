@@ -23,8 +23,9 @@ Follow the [workflow map](tools/workflow/README.md).
 - Confirm the full resolved recipient, token, amount, fees and net effect in the vault before signing.
 - Save the intent before proving. Durably mark it Pending before broadcast.
 - Make money APIs idempotent and state transitions atomic.
-- Retry only after landing is impossible at expiry and a fresh history read covering expiry proves absence.
-- Count pending spends against budgets. Never repay while pending.
+- Retry only after proof that the first try can't land any more and a fresh history read covering that moment shows it didn't.
+- Count pending spends against budgets. Never repay while pending. The one exception is a withdrawal to the wallet that signed in, and the merge it needs, after a warning and a yes.
+- A second device reads history first and warns. Never promise that two devices can't both pay.
 - Distinguish Untouched, Pending, Moved and Unknown. Never show Failed while payment might still land.
 - A payer report can only start processing. Only a verified, successful, `finalized` payment can be Paid.
 

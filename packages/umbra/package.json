@@ -2,7 +2,10 @@
   "name": "@obscura/umbra",
   "private": true,
   "type": "module",
-  "exports": "./src/umbra.ts",
+  "exports": {
+    ".": "./src/umbra.ts",
+    "./payments": "./src/payments.ts"
+  },
   "dependencies": {
     "@obscura/money": "workspace:*"
   }

@@ -2,6 +2,7 @@ import { usdcUnits } from "@obscura/money";
 import * as fc from "fast-check";
 import { describe, expect, expectTypeOf, test } from "vitest";
 import {
+  type Entry,
   type Note,
   noteValue,
   type Order,
@@ -12,6 +13,9 @@ import {
   type Refusal,
   type Result,
   type Rules,
+  type Umbra,
+  type UmbraAddress,
+  type WalletAddress,
 } from "./umbra.ts";
 
 test("only state is readable until the result is narrowed", () => {
@@ -19,6 +23,20 @@ test("only state is readable until the result is narrowed", () => {
   type Untouched = Extract<Result, { state: "untouched" }>;
   expectTypeOf<Untouched["reason"]>().toEqualTypeOf<Refusal>();
   expectTypeOf<Refusal>().not.toExtend<Quote>();
+});
+
+test("a wallet address and an Umbra address can't be swapped", () => {
+  type Withdraw = Order & { action: "withdraw" };
+  type Send = Order & { action: "send" };
+  type Deposit = Order & { action: "deposit" };
+  expectTypeOf<WalletAddress>().not.toExtend<UmbraAddress>();
+  expectTypeOf<UmbraAddress>().not.toExtend<WalletAddress>();
+  expectTypeOf<Withdraw["to"]>().toEqualTypeOf<WalletAddress>();
+  expectTypeOf<Send["to"]>().toEqualTypeOf<UmbraAddress>();
+  expectTypeOf<Deposit["to"]>().toEqualTypeOf<UmbraAddress>();
+  expectTypeOf<Umbra["address"]>().toEqualTypeOf<UmbraAddress>();
+  type Public = NonNullable<Entry["public"]>;
+  expectTypeOf<Public["wallet"]>().toEqualTypeOf<WalletAddress>();
 });
 
 const id = "00010203-0405-4607-8809-0a0b0c0d0e0f";
@@ -233,10 +251,10 @@ describe.each([...priced, merge])(
     );
 
     test("refuses a different kind of order", () => {
-      const requested: Order =
-        order.action === "merge"
-          ? { action: "send", amount: example.leaves, to: "recipient" }
-          : { ...order, action: order.action === "send" ? "withdraw" : "send" };
+      const to: string = order.action === "merge" ? "recipient" : order.to;
+      const amount = order.action === "merge" ? example.leaves : order.amount;
+      const action = order.action === "send" ? "withdraw" : "send";
+      const requested: Order = { action, amount, to };
       expect(quoteMatches(example, requested, rules)).toBe(false);
     });
 
