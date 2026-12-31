@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { chromium } from "playwright-core";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { allLoaded } from "./checks.ts";
 import { person, withWallets } from "./fake-wallets.ts";
 import { serve } from "./serve.ts";
 import {
@@ -61,7 +62,11 @@ declare global {
 }
 
 const start = new Date("2027-03-04T09:12:10Z");
-const inKolkata = { timezoneId: "Asia/Kolkata" };
+// The clock in these tests is artificial, and movement doesn't follow it.
+const inKolkata = {
+  timezoneId: "Asia/Kolkata",
+  reducedMotion: "reduce",
+} as const;
 
 async function visit(context: BrowserContext, kinds: Kinds = [phantom]) {
   const page = await context.newPage();
@@ -243,7 +248,7 @@ test("when a room locks, the host sees only that the page is loaded again", asyn
     });
     const loads = async () => {
       await title(page, "Which wallet is yours?");
-      await page.waitForLoadState("networkidle");
+      await allLoaded(page);
       return asked.splice(0);
     };
     await page.reload();
@@ -633,6 +638,7 @@ test("a browser that blocks site data keeps the room shut and says why", async (
   );
   const context = await chromium.launchPersistentContext(folder.path, {
     channel: "chromium",
+    reducedMotion: "reduce",
   });
   await withClock(context, start);
   const page = await visit(context);
@@ -647,6 +653,34 @@ test("a browser that blocks site data keeps the room shut and says why", async (
     await title(page, "Phantom is connected");
     expect(await button(page, "Lock").count()).toBe(0);
   }
+  await context.close();
+});
+
+test("while the curtains open, Lock waits for its words, and then it locks the room", async () => {
+  const context = await browser.newContext();
+  const page = await visit(context);
+  const go = async (name: string) => {
+    await button(page, name).waitFor();
+    await page.waitForTimeout(600);
+    await button(page, name).click();
+  };
+  await go("Phantom");
+  await title(page, "Look for Phantom");
+  await page.evaluate((one) => window.fakes[0]?.answer(one), first.address);
+  await title(page, "Phantom is connected");
+  await go("Open my room");
+  await title(page, "Look for Phantom");
+  await answer(page);
+  await title(page, "Your room is open");
+  const moves = async () =>
+    page.evaluate(() => document.getAnimations().length);
+  expect(await moves()).toBeGreaterThan(5);
+  await button(page, "Lock").click();
+  expect(await button(page, "Lock").count()).toBe(1);
+  await page.waitForTimeout(2000);
+  await button(page, "Lock").click();
+  await title(page, "Which wallet is yours?");
+  expect(await page.content()).not.toContain(first.address.slice(0, 4));
   await context.close();
 });
 

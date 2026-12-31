@@ -256,6 +256,11 @@ function App() {
             ? "door"
             : "room"
       }
+      paying={
+        transfer?.target.action === "send"
+          ? names.indexOf(transfer.target.name)
+          : undefined
+      }
       hideAmounts={hidden}
       people={
         screen.kind === "room" && (

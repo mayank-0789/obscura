@@ -57,6 +57,13 @@ async function words(page: Page): Promise<Box[]> {
         add(text, area, getComputedStyle(node).color, node);
     }
     for (const box of root.querySelectorAll("textarea")) {
+      if (
+        !box.checkVisibility({
+          visibilityProperty: true,
+          opacityProperty: true,
+        })
+      )
+        continue;
       const text = box.value === "" ? box.placeholder : box.value;
       const area = box.getBoundingClientRect();
       if (text !== "") add(text, area, getComputedStyle(box).color, box);
@@ -79,6 +86,7 @@ const quiet =
 export async function readable(
   page: Page,
   more: readonly Box[] = [],
+  animations: "disabled" | "allow" = "disabled",
 ): Promise<string[]> {
   const found = await words(page);
   if (found.length === 0) return ["no words found"];
@@ -103,7 +111,7 @@ export async function readable(
     );
     if (here.length === 0) continue;
     for (const box of here) left.delete(box);
-    const picture = await page.screenshot({ animations: "disabled" });
+    const picture = await page.screenshot({ animations });
     const shown = here.map((box) => ({ ...box, y: box.y - at }));
     faint.push(...(await compare(page, picture, shown)));
   }

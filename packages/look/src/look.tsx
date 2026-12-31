@@ -9,7 +9,14 @@ import {
   useRef,
 } from "react";
 import { createRoot } from "react-dom/client";
-import { type Parts, TheirText, useWords, Words } from "./house.tsx";
+import {
+  type Parts,
+  TheirText,
+  useArrived,
+  useWords,
+  windowAt,
+  Words,
+} from "./house.tsx";
 import { Dollars, LineAmount } from "./money.tsx";
 import "./look.css";
 
@@ -65,19 +72,90 @@ export function PublicStep({ children }: Content) {
   );
 }
 
+const half = 500;
+/** Presses made before this moment don't count, on any button. */
+let notBefore = 0;
+let countedInSeries = false;
+
+function wait(until: number) {
+  notBefore = Math.max(notBefore, until);
+}
+document.addEventListener("visibilitychange", ({ timeStamp }) => {
+  wait(timeStamp + half);
+});
+document.addEventListener(
+  "click",
+  ({ detail }) => {
+    if (detail === 1) countedInSeries = false;
+  },
+  true,
+);
+
+/** When the words of this part have been fading in for half a second. */
+function fadeEnd(part: Element) {
+  return Math.max(
+    0,
+    ...part
+      .getAnimations()
+      .filter(
+        (move) => move instanceof CSSAnimation && move.animationName === "fade",
+      )
+      .map(({ startTime, effect }) =>
+        startTime === null
+          ? Infinity
+          : Number(startTime) + Number(effect?.getComputedTiming().endTime),
+      ),
+  );
+}
+/** The same moment, for fades that are over and gone. */
+const faded = new WeakMap<Element, number>();
+for (const type of ["animationend", "animationcancel"] as const)
+  document.addEventListener(type, ({ animationName, target, timeStamp }) => {
+    if (animationName !== "fade" || !(target instanceof Element)) return;
+    const cancelled = type === "animationcancel";
+    faded.set(
+      target,
+      cancelled ? timeStamp + half : Math.min(timeStamp, fadeEnd(target)),
+    );
+  });
+
+function fading(part: Element | null, at: number): boolean {
+  if (part === null) return false;
+  const end = Math.max(fadeEnd(part), faded.get(part) ?? 0);
+  return at < end || fading(part.parentElement, at);
+}
+
 function usePress(onPress: () => void) {
   const ready = useRef(0);
+  const down = useRef<{ pointer?: number; key?: number }>({});
   const reset = useCallback(() => {
-    ready.current = performance.now() + 500;
+    ready.current = performance.now() + half;
   }, []);
   const button = {
     ref: useWords<HTMLButtonElement>(reset),
+    onPointerDown(event: MouseEvent) {
+      down.current.pointer = event.timeStamp;
+    },
     onKeyDown(event: KeyboardEvent) {
       if (event.repeat) event.preventDefault();
+      else if (event.key === "Enter" || event.key === " ")
+        down.current.key = event.timeStamp;
     },
     onClick(event: MouseEvent) {
       event.stopPropagation();
-      if (event.detail <= 1 && event.timeStamp >= ready.current) onPress();
+      const { detail, timeStamp, currentTarget } = event;
+      const by = detail > 0 ? "pointer" : "key";
+      const pressed = down.current[by] ?? timeStamp;
+      delete down.current[by];
+      if (
+        pressed < Math.max(ready.current, notBefore) ||
+        (detail > 1 && countedInSeries) ||
+        fading(currentTarget, pressed)
+      )
+        return;
+      wait(timeStamp + half);
+      countedInSeries = true;
+      onPress();
     },
   };
   return { button, reset };
@@ -241,8 +319,6 @@ export function Payments({ payments }: { payments: readonly Row[] }) {
   );
 }
 
-const windows = ["a", "b", "c", "d", "e"];
-
 export function People({
   title,
   people,
@@ -252,25 +328,31 @@ export function People({
   people: readonly Person[];
   onNew: () => void;
 }) {
+  if (!useArrived()) return null;
   return (
     <nav className="people" aria-label={title}>
       <h2>
         <Words>{title}</Words>
       </h2>
       <div className="grid">
-        {people.map(({ id, name, onPress }, index) => (
-          <Press key={id} kind="window" onPress={onPress}>
+        {[...people, undefined].map((person, index) => (
+          <div
+            className="cell"
+            key={person === undefined ? "" : `person-${person.id}`}
+          >
             <i
-              data-window={windows[index % windows.length]}
+              data-window={windowAt(person === undefined ? -1 : index)}
               aria-hidden="true"
             />
-            <TheirText>{name}</TheirText>
-          </Press>
+            <Press kind="window" onPress={person?.onPress ?? onNew}>
+              {person === undefined ? (
+                <span>Someone new</span>
+              ) : (
+                <TheirText>{person.name}</TheirText>
+              )}
+            </Press>
+          </div>
         ))}
-        <Press kind="window" onPress={onNew}>
-          <i data-window="off" className="plus" aria-hidden="true" />
-          <span>Someone new</span>
-        </Press>
       </div>
     </nav>
   );

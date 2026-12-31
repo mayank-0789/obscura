@@ -19,9 +19,27 @@ const sizes = [
   [320, 640],
 ] as const;
 
+const askedFor = async (page: Page) =>
+  (await page.requests()).filter((request) => !request.isNavigationRequest());
+
+/** Everything this page asked for has come or failed, and it asked for nothing new for half a second. The browser's own word for that sometimes never comes. */
+export async function allLoaded(page: Page): Promise<void> {
+  for (;;) {
+    const requests = await askedFor(page);
+    await Promise.all(
+      requests.map(async (request) => {
+        // Its sizes are known once it's here. `finished` would miss what ended before anybody listened.
+        if ((await request.response()) !== null) await request.sizes();
+      }),
+    );
+    await page.waitForTimeout(500);
+    if ((await askedFor(page)).at(-1) === requests.at(-1)) return;
+  }
+}
+
 export async function atEverySize(page: Page): Promise<string[]> {
   const wrong: string[] = [];
-  await page.waitForLoadState("networkidle");
+  await allLoaded(page);
   for (const [width, height] of sizes) {
     await page.setViewportSize({ width, height });
     const found = [
@@ -35,6 +53,56 @@ export async function atEverySize(page: Page): Promise<string[]> {
       ),
     );
   }
+  return wrong;
+}
+
+/** Stops every movement at this moment, in milliseconds from its start. */
+export async function hold(page: Page, moment: number): Promise<void> {
+  await page.evaluate(async (time) => {
+    for (const move of document.getAnimations()) {
+      move.pause();
+      move.currentTime = time;
+    }
+    // Large pictures need a moment until they're drawn in their new place.
+    await new Promise((resolve) => {
+      setTimeout(resolve, 100);
+    });
+  }, moment);
+}
+
+/** Checks the page at each of these moments of the move that has just begun. Words may come late or glide in from outside, but must be there at the last one. */
+export async function whileMoving(
+  page: Page,
+  moments: readonly number[],
+): Promise<string[]> {
+  const wrong: string[] = [];
+  const bars: boolean[] = [];
+  for (const moment of moments) {
+    await hold(page, moment);
+    bars.push(
+      await page.evaluate(
+        () => innerWidth > document.documentElement.clientWidth,
+      ),
+    );
+    const found = [
+      ...(await readable(page, [], "allow")),
+      ...(await page.evaluate(() => {
+        const { scrollWidth, clientWidth } = document.documentElement;
+        return scrollWidth > clientWidth ? ["wider than the window"] : [];
+      })),
+    ];
+    wrong.push(
+      ...found
+        .filter(
+          (what) =>
+            moment === moments.at(-1) ||
+            !(what === "no words found" || what.endsWith(": never seen")),
+        )
+        .map((what) => `${moment.toString()} ms ${what}`),
+    );
+  }
+  if (new Set(bars).size > 1)
+    wrong.push(`a scrollbar comes or goes: ${bars.join()}`);
   return wrong;
 }
 

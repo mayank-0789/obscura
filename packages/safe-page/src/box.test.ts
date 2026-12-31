@@ -477,6 +477,7 @@ test("after a restart the room remembers, and nothing in the whole browser folde
     const context = await chromium.launchPersistentContext(folder.path, {
       channel: "chromium",
       timezoneId: "Asia/Kolkata",
+      reducedMotion: "reduce",
     });
     await withClock(context, time);
     const page = await context.newPage();
