@@ -19,21 +19,21 @@ const sizes = [
   [320, 640],
 ] as const;
 
-/** Everything this page asked for is here, and nothing new for half a second. The browser's own word for that sometimes never comes. */
+const askedFor = async (page: Page) =>
+  (await page.requests()).filter((request) => !request.isNavigationRequest());
+
+/** Everything this page asked for has come or failed, and it asked for nothing new for half a second. The browser's own word for that sometimes never comes. */
 export async function allLoaded(page: Page): Promise<void> {
-  let seen = -1;
   for (;;) {
-    const all = await page.requests();
-    const requests = all.filter((request) => !request.isNavigationRequest());
+    const requests = await askedFor(page);
     await Promise.all(
       requests.map(async (request) => {
         // Its sizes are known once it's here. `finished` would miss what ended before anybody listened.
         if ((await request.response()) !== null) await request.sizes();
       }),
     );
-    if (requests.length === seen) return;
-    seen = requests.length;
     await page.waitForTimeout(500);
+    if ((await askedFor(page)).at(-1) === requests.at(-1)) return;
   }
 }
 

@@ -227,10 +227,10 @@ async function drawn(page: Page) {
   for (let more = 0; more < 20; more++) {
     await page.waitForTimeout(200);
     const next = await page.screenshot();
-    if (next.equals(last)) break;
+    if (next.equals(last)) return next;
     last = next;
   }
-  return last;
+  throw new Error("the stopped move keeps changing");
 }
 
 /** How many points of the page differ clearly from this picture, one in sixteen looked at. */
