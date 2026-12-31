@@ -221,9 +221,21 @@ async function justBeforeTheEnd(page: Page) {
   await hold(page, ends - 1);
 }
 
+/** The page once two pictures in a row are the same. A slow machine draws a stopped move late. */
+async function drawn(page: Page) {
+  let last = await page.screenshot();
+  for (let more = 0; more < 20; more++) {
+    await page.waitForTimeout(200);
+    const next = await page.screenshot();
+    if (next.equals(last)) break;
+    last = next;
+  }
+  return last;
+}
+
 /** How many points of the page differ clearly from this picture, one in sixteen looked at. */
-async function differs(page: Page, picture: Buffer) {
-  const shots = [picture, await page.screenshot()];
+async function differs(page: Page, picture: Buffer, now?: Buffer) {
+  const shots = [picture, now ?? (await page.screenshot())];
   return page.evaluate(
     async (pictures) => {
       const [first = [], second = []] = await Promise.all(
@@ -865,12 +877,7 @@ test.concurrent.each(["Few", "Long", "Nobody", "Crowd", "No list"])(
           const there = rest[step];
           if (there === undefined) throw new Error("no picture");
           await justBeforeTheEnd(page);
-          // It's stopped there, so a picture that is only drawn late gets right by itself.
-          let end = await differs(page, there);
-          for (let more = 0; end > 1000 && more < 10; more++) {
-            await page.waitForTimeout(200);
-            end = await differs(page, there);
-          }
+          const end = await differs(page, there, await drawn(page));
           await finish(page);
           await page.waitForTimeout(200);
           const after = await differs(page, there);

@@ -26,7 +26,10 @@ export async function allLoaded(page: Page): Promise<void> {
     const all = await page.requests();
     const requests = all.filter((request) => !request.isNavigationRequest());
     await Promise.all(
-      requests.map(async (request) => (await request.response())?.finished()),
+      requests.map(async (request) => {
+        // Its sizes are known once it's here. `finished` would miss what ended before anybody listened.
+        if ((await request.response()) !== null) await request.sizes();
+      }),
     );
     if (requests.length === seen) return;
     seen = requests.length;
