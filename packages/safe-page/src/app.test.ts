@@ -4,6 +4,7 @@ import type { Browser, BrowserContextOptions, Page } from "playwright-core";
 import { chromium } from "playwright-core";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import {
+  allLoaded,
   atEverySize,
   byKeyboard,
   inHighContrast,
@@ -689,13 +690,13 @@ test("the host gets the same requests with every wallet, and nothing after the s
   const lists: string[][] = [];
   for (const kinds of [[], [phantom], [phantom, backpack], [phantom, phantom]])
     await open(kinds, async (page, requests) => {
-      await page.waitForLoadState("networkidle");
+      await allLoaded(page);
       const start = requests.toSorted();
       if (kinds.length === 1) {
         await connect(page);
         await press(page, "Use another wallet");
         await press(page, "Mine isn't here");
-        await page.waitForLoadState("networkidle");
+        await allLoaded(page);
       }
       expect(requests.toSorted()).toEqual(start);
       expect(page.url()).toBe(site.url);

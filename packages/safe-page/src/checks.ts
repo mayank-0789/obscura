@@ -19,9 +19,24 @@ const sizes = [
   [320, 640],
 ] as const;
 
+/** Everything this page asked for is here, and nothing new for half a second. The browser's own word for that sometimes never comes. */
+export async function allLoaded(page: Page): Promise<void> {
+  let seen = -1;
+  for (;;) {
+    const all = await page.requests();
+    const requests = all.filter((request) => !request.isNavigationRequest());
+    await Promise.all(
+      requests.map(async (request) => (await request.response())?.finished()),
+    );
+    if (requests.length === seen) return;
+    seen = requests.length;
+    await page.waitForTimeout(500);
+  }
+}
+
 export async function atEverySize(page: Page): Promise<string[]> {
   const wrong: string[] = [];
-  await page.waitForLoadState("networkidle");
+  await allLoaded(page);
   for (const [width, height] of sizes) {
     await page.setViewportSize({ width, height });
     const found = [

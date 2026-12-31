@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { chromium } from "playwright-core";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { allLoaded } from "./checks.ts";
 import { person, withWallets } from "./fake-wallets.ts";
 import { serve } from "./serve.ts";
 import {
@@ -247,7 +248,7 @@ test("when a room locks, the host sees only that the page is loaded again", asyn
     });
     const loads = async () => {
       await title(page, "Which wallet is yours?");
-      await page.waitForLoadState("networkidle");
+      await allLoaded(page);
       return asked.splice(0);
     };
     await page.reload();

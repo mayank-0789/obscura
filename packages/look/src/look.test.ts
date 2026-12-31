@@ -2,6 +2,7 @@ import { mkdtempDisposable, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  allLoaded,
   atEverySize,
   byKeyboard,
   inHighContrast,
@@ -157,10 +158,10 @@ test("every picture loads at the start and moving around asks the host for nothi
     for (const go of [places.strangers, places.waiting, places.door]) {
       await visit(
         async (page, requests) => {
-          await page.waitForLoadState("networkidle");
+          await allLoaded(page);
           const start = [...requests];
           await go(page);
-          await page.waitForLoadState("networkidle");
+          await allLoaded(page);
           expect(requests).toEqual(start);
           expect(start.every((url) => url.startsWith(site.url))).toBe(true);
           lists.push(start.toSorted());
@@ -868,7 +869,7 @@ test("a browser that turns every page dark leaves ours as it is", async () => {
       await page.getByRole("button", { name: "Open Obscura" }).click();
       await page.getByRole("button", { name: "Hide" }).waitFor();
       await page.mouse.move(0, 0);
-      await page.waitForLoadState("networkidle");
+      await allLoaded(page);
       const picture = await page.screenshot({ animations: "disabled" });
       await other.close();
       return picture;

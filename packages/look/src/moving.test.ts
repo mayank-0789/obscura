@@ -1,4 +1,4 @@
-import { hold, whileMoving } from "@obscura/safe-page/checks";
+import { allLoaded, hold, whileMoving } from "@obscura/safe-page/checks";
 import { serve } from "@obscura/safe-page/serve";
 import {
   type Browser,
@@ -44,7 +44,8 @@ async function visit(
   const wrong: string[] = [];
   page.on("console", (message) => wrong.push(message.text()));
   page.on("pageerror", (error) => wrong.push(error.message));
-  await page.goto(url, { waitUntil: "networkidle" });
+  await page.goto(url);
+  await allLoaded(page);
   await page.waitForTimeout(600);
   await use(page);
   await context.close();
@@ -864,7 +865,12 @@ test.concurrent.each(["Few", "Long", "Nobody", "Crowd", "No list"])(
           const there = rest[step];
           if (there === undefined) throw new Error("no picture");
           await justBeforeTheEnd(page);
-          const end = await differs(page, there);
+          // It's stopped there, so a picture that is only drawn late gets right by itself.
+          let end = await differs(page, there);
+          for (let more = 0; end > 1000 && more < 10; more++) {
+            await page.waitForTimeout(200);
+            end = await differs(page, there);
+          }
           await finish(page);
           await page.waitForTimeout(200);
           const after = await differs(page, there);
