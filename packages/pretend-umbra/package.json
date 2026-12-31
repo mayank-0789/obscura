@@ -1,0 +1,10 @@
+{
+  "name": "@obscura/pretend-umbra",
+  "private": true,
+  "type": "module",
+  "exports": "./src/pretend-umbra.ts",
+  "dependencies": {
+    "@obscura/money": "workspace:*",
+    "@obscura/umbra": "workspace:*"
+  }
+}
